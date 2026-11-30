@@ -364,23 +364,66 @@ class SplatsDialog extends React.Component {
     });
   }
 
-  handleDeleteModel = () => {
-    if (!window.confirm(_('Are you sure you want to delete the splats model?'))) return;
+  versions = () => {
+    const ls6 = this.state.ls6 || {};
+    return (ls6.runs || []).filter(r => r.has_model);
+  }
 
+  handleDeleteModel = () => {
+    const active = (this.state.ls6 || {}).active_run_id;
+    if (!active){ this.setState({error: _('Cannot delete splats model.')}); return; }
+    this.handleDeleteVersion(this.versions().find(r => r.id === active) || {id: active});
+  }
+
+  handleDeleteVersion = (run) => {
+    if (!window.confirm(_('Delete this splat version? This cannot be undone.'))) return;
     this.setState({deleting: true, error: ""});
-    $.ajax({
-      url: this.apiUrl("delete"),
-      type: 'POST',
-      dataType: 'json',
-    }).done(resp => {
-      this.setState({deleting: false});
-      if (resp.success){
-        this.setState({hasModel: false, showSteps: true});
+    $.ajax({url: this.apiUrl(`runs/${run.id}/delete`), type: 'POST', dataType: 'json'})
+      .done(resp => {
+        if (!this._mounted) return;
+        this.setState({deleting: false, error: resp.warning || ""});
+        if (!resp.active_run_id) this.setState({hasModel: false, showSteps: true});
+        this.loadLs6();
         if (this.props.onTaskChanged) this.props.onTaskChanged();
-      }
-    }).fail(() => {
-      this.setState({deleting: false, error: _('Cannot delete splats model.')});
-    });
+      })
+      .fail(e => { if (this._mounted) this.setState({deleting: false, error: this.ls6Error(e) || _('Cannot delete splats model.')}); });
+  }
+
+  handleActivateVersion = (run) => {
+    this.setState({ls6Busy: true, error: ""});
+    $.ajax({url: this.apiUrl(`runs/${run.id}/activate`), type: 'POST', dataType: 'json'})
+      .done(() => {
+        if (!this._mounted) return;
+        this.setState({ls6Busy: false, hasModel: true, showSteps: false});
+        this.loadLs6();
+        if (this.props.onTaskChanged) this.props.onTaskChanged();
+      })
+      .fail(e => { if (this._mounted) this.setState({ls6Busy: false, error: this.ls6Error(e)}); });
+  }
+
+  renderVersions = () => {
+    const versions = this.versions();
+    if (!versions.length) return null;
+    const active = (this.state.ls6 || {}).active_run_id;
+    const viewer = `/3d/project/${this.props.projectId}/task/${this.props.task.id}/?t=splats`;
+    return <div className="splat-versions">
+      <h5>{_("Versions")}</h5>
+      <ul className="list-unstyled">
+        {versions.map(r => <li key={r.id} className={r.id === active ? "active-version" : ""}>
+          <span className="version-label">
+            {r.id === active ? <i className="fa fa-check-circle fa-fw" title={_("Shown in the 3D view")}></i> : <i className="fa fa-fw"></i>}
+            {new Date(r.created_at).toLocaleString()} — {r.backend === 'upload' ? _("uploaded") : `${(r.settings || {}).num_iterations} ${_("iterations")}`}
+          </span>
+          <span className="version-actions">
+            <a className="btn btn-xs btn-default" href={r.id === active ? viewer : `${viewer}&run=${r.id}`}><i className="fa fa-splat"></i> {_("View")}</a>
+            {this.props.canEdit && r.id !== active ?
+              <button type="button" className="btn btn-xs btn-default" disabled={this.state.ls6Busy} onClick={() => this.handleActivateVersion(r)}>{_("Make active")}</button> : null}
+            {this.props.canEdit ?
+              <button type="button" className="btn btn-xs btn-danger" disabled={this.state.deleting} onClick={() => this.handleDeleteVersion(r)}><i className="fa fa-trash"></i></button> : null}
+          </span>
+        </li>)}
+      </ul>
+    </div>;
   }
 
   handleClose = () => {
@@ -642,10 +685,11 @@ class SplatsDialog extends React.Component {
           <button key="upload" type="button" className="btn btn-default" disabled={!this.assetsInfo().hasPointCloud} onClick={() => this.setState({showSteps: true})}>
             <i className="glyphicon glyphicon-upload"></i> {_("Upload New")}
           </button>,
-          <button key="delete" type="button" className="btn btn-danger" onClick={this.handleDeleteModel} disabled={deleting}>
+          <button key="delete" type="button" className="btn btn-danger" onClick={this.handleDeleteModel} disabled={deleting} title={_("Delete the active version")}>
             <i className={deleting ? "fa fa-circle-notch fa-spin" : "fa fa-trash"}></i>
           </button>
         ] : ""}
+        {this.renderVersions()}
       </div>
     );
   }

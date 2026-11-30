@@ -114,7 +114,7 @@ class TaskSerializer(serializers.ModelSerializer):
         exclude = ('orthophoto_extent', 'dsm_extent', 'dtm_extent', )
         read_only_fields = ('processing_time', 'status', 'last_error', 'created_at', 'pending_action', 'available_assets', 'size', 'ckan_url',
                             'parent_task', 'parent_task_ref', 'parent_task_uuid', 'parent_task_name', 'parent_options',
-                            'version', 'images_from_parent', 'resume_info', )
+                            'version', 'images_from_parent', 'resume_info', 'active_splat_run', )
 
 
 def check_processing_node_perms(request):

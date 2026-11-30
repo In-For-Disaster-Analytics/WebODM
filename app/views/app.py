@@ -1,4 +1,5 @@
 import json
+import re
 
 from django.contrib.auth import login
 from django.contrib.auth.hashers import make_password
@@ -128,6 +129,8 @@ def model_display(request, project_pk=None, task_pk=None):
                 'public': 'false',
                 'share-buttons': 'true',
                 'model-type': request.GET.get('t', 'cloud'),
+                # A specific splat version to show; anything that is not a UUID falls back to the active one
+                'splat-run': request.GET.get('run', '') if re.match(r'^[0-9a-f-]{36}$', request.GET.get('run', '')) else '',
             }.items()
         })
 

@@ -24,9 +24,13 @@ class SplatRun(models.Model):
     READY = 'ready'
     FAILED = 'failed'
     CANCELED = 'canceled'
+    REMOVED = 'removed'          # a version the user deleted; the row stays for provenance
 
     ACTIVE_STATES = (PREPARING, AWAITING_SIGNIN, SUBMITTING, SUBMISSION_UNKNOWN, QUEUED, RUNNING, RESULT_READY, CANCEL_PENDING, IMPORTING)
-    STATE_CHOICES = tuple((s, s) for s in ACTIVE_STATES + (READY, FAILED, CANCELED))
+    STATE_CHOICES = tuple((s, s) for s in ACTIVE_STATES + (READY, FAILED, CANCELED, REMOVED))
+
+    # A model the user uploaded rather than trained; it has no run output on the splat roots
+    UPLOAD_BACKEND = 'upload'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name='splat_runs')
@@ -42,6 +46,8 @@ class SplatRun(models.Model):
     settings = JSONField(default=dict, blank=True)
     snapshot_path = models.CharField(max_length=1024, blank=True, default='')
     output_path = models.CharField(max_length=1024, blank=True, default='')
+    model_path = models.CharField(max_length=1024, blank=True, default='',
+                                  help_text="The converted model for this version, relative to the task assets directory")
     conversion_celery_id = models.CharField(max_length=64, blank=True, default='')
     error = models.TextField(blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -58,6 +64,10 @@ class SplatRun(models.Model):
     @property
     def is_active(self):
         return self.state in self.ACTIVE_STATES
+
+    @property
+    def has_model(self):
+        return self.state == self.READY and bool(self.model_path)
 
     def __str__(self):
         return "SplatRun {} ({})".format(self.id, self.state)

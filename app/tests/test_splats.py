@@ -14,7 +14,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from app.api.common import get_asset_download_filename
-from app.models import Project, Task
+from app.models import SplatRun, Project, Task
 from .classes import BootTestCase
 
 
@@ -24,6 +24,84 @@ class TestSplats(BootTestCase):
 
     def tearDown(self):
         pass
+
+    def test_uploaded_models_are_versions(self):
+        """Every upload is a version; activate switches, delete falls back, nothing else is touched"""
+        user = User.objects.get(username="testuser")
+        project = Project.objects.create(owner=user, name="versions")
+        task = Task.objects.create(project=project)
+        os.makedirs(task.assets_path("odm_georeferencing"), exist_ok=True)
+        with open(task.get_asset_file_or_stream('georeferenced_model.laz'), 'wb') as f:
+            f.write(b'laz')
+        task.update_available_assets_field(commit=True)
+        api = APIClient()
+        api.force_authenticate(user=user)
+        base = "/api/projects/{}/tasks/{}/splats".format(project.id, task.id)
+
+        def upload(content):
+            rad = io.BytesIO(content)
+            rad.name = 'model.rad'
+            res = api.post(base + "/upload", {'file': rad}, format='multipart')
+            self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+            return res.data['run']
+
+        def active_model():
+            with open(task.get_asset_file_or_stream('splats.rad'), 'rb') as f:
+                return f.read()
+
+        one = upload(b"model one")
+        two = upload(b"model two")
+        task.refresh_from_db()
+        self.assertEqual(str(task.active_splat_run_id), two['id'])
+        self.assertTrue(two['is_active_model'])
+        self.assertEqual(active_model(), b"model two")
+        self.assertIn('splats.rad', task.available_assets)
+        runs = {str(r.id): r for r in task.splat_runs.all()}
+        self.assertEqual(set(runs), {one['id'], two['id']})
+        for r in runs.values():
+            self.assertEqual((r.backend, r.state, r.model_path), (SplatRun.UPLOAD_BACKEND, SplatRun.READY, 'splats/runs/{}/model.rad'.format(r.id)))
+        # Each version's file is served under its own immutable path
+        res = api.get("/api/projects/{}/tasks/{}/assets/{}".format(project.id, task.id, runs[one['id']].model_path))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(b''.join(res.streaming_content) if getattr(res, 'streaming', False) else res.content, b"model one")
+        # The run list says which one is shown
+        data = api.get(base + "/runs").data
+        self.assertEqual(data['active_run_id'], two['id'])
+        self.assertEqual({r['id']: r['is_active_model'] for r in data['runs']}, {one['id']: False, two['id']: True})
+
+        # Activate the older one: the materialized model follows the pointer
+        res = api.post(base + "/runs/{}/activate".format(one['id']))
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertEqual(res.data['active_run_id'], one['id'])
+        self.assertEqual(active_model(), b"model one")
+
+        # Other users (even authenticated) see neither the task nor its versions
+        other = APIClient()
+        other.force_authenticate(user=User.objects.create_user("other-versions", password="pw"))
+        self.assertEqual(other.post(base + "/runs/{}/delete".format(one['id'])).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(APIClient().post(base + "/runs/{}/delete".format(one['id'])).status_code, status.HTTP_404_NOT_FOUND)
+
+        # Deleting the active version falls back to the newest remaining one and frees its file
+        size_before = Task.objects.get(pk=task.pk).size
+        res = api.post(base + "/runs/{}/delete".format(one['id']))
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertEqual((res.data['run']['state'], res.data['active_run_id']), ('removed', two['id']))
+        self.assertNotIn('warning', res.data)
+        self.assertFalse(os.path.exists(task.assets_path(runs[one['id']].model_path)))
+        self.assertEqual(active_model(), b"model two")
+        task.refresh_from_db()
+        self.assertIn('splats.rad', task.available_assets)
+        self.assertLess(task.size, size_before)
+        self.assertEqual(api.post(base + "/runs/{}/activate".format(one['id'])).status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(api.post(base + "/runs/{}/delete".format(one['id'])).status_code, status.HTTP_409_CONFLICT)
+
+        # Removing the last version leaves the task without a model
+        res = api.post(base + "/runs/{}/delete".format(two['id']))
+        self.assertIsNone(res.data['active_run_id'])
+        task.refresh_from_db()
+        self.assertIsNone(task.active_splat_run_id)
+        self.assertNotIn('splats.rad', task.available_assets)
+        self.assertFalse(os.path.isfile(task.get_asset_file_or_stream('splats.rad')))
 
     def test_splats(self):
         user = User.objects.get(username="testuser")
@@ -269,6 +347,18 @@ class TestSplats(BootTestCase):
         task.refresh_from_db()
         self.assertIn('splats.rad', task.available_assets)
 
+        # Every upload is a version of its own: the newest is active, the earlier ones stay viewable
+        self.assertTrue(res.data['run']['is_active_model'])
+        self.assertEqual(str(task.active_splat_run_id), res.data['run']['id'])
+        versions = task.splat_runs.filter(state=SplatRun.READY).order_by('created_at')
+        self.assertEqual(versions.count(), 3)   # converted PLY, chunked .rad, plain .rad
+        self.assertTrue(all(v.backend == SplatRun.UPLOAD_BACKEND and v.model_path == 'splats/runs/{}/model.rad'.format(v.id) for v in versions))
+        with open(task.assets_path(versions[1].model_path), 'rb') as f:
+            self.assertEqual(f.read(), payload)
+        res = client.get("/api/projects/{}/tasks/{}/assets/{}".format(project.id, task.id, versions[1].model_path))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(b''.join(res.streaming_content), payload)
+
         # Can download splats.rad assets
         res = client.get("/api/projects/{}/tasks/{}/download/splats.rad".format(project.id, task.id))
         self.assertEqual(res.status_code, status.HTTP_200_OK)
@@ -348,7 +438,10 @@ class TestSplats(BootTestCase):
                           {'file': create_splat_ply()}, format='multipart')
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
-        delete_url = "/api/projects/{}/tasks/{}/splats/delete".format(project.id, task.id)
+        task.refresh_from_db()
+        versions = list(task.splat_runs.filter(state=SplatRun.READY).order_by('created_at'))
+        active, older = versions[-1], versions[1]
+        delete_url = "/api/projects/{}/tasks/{}/splats/runs/{}/delete".format(project.id, task.id, active.id)
 
         # No access from another user (delete)
         res = user2_client.post(delete_url)
@@ -358,17 +451,37 @@ class TestSplats(BootTestCase):
         res = other_client.post(delete_url)
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
 
-        # User should be able to delete the splat model
-        size_before_delete = task.size
-        res = client.post(delete_url)
+        # An older version can be made the active one again
+        res = client.post("/api/projects/{}/tasks/{}/splats/runs/{}/activate".format(project.id, task.id, older.id))
         self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertTrue(res.data['success'])
+        self.assertEqual(res.data['active_run_id'], str(older.id))
+        with open(task.get_asset_file_or_stream('splats.rad'), 'rb') as f:
+            self.assertEqual(f.read(), payload)
+
+        # Deleting the active version falls back to the newest remaining one and removes its file
+        size_before_delete = task.size
+        res = client.post("/api/projects/{}/tasks/{}/splats/runs/{}/delete".format(project.id, task.id, older.id))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['run']['state'], 'removed')
+        self.assertEqual(res.data['active_run_id'], str(active.id))
+        self.assertFalse(os.path.exists(task.assets_path(older.model_path)))
+        with open(task.get_asset_file_or_stream('splats.rad'), 'rb') as f:
+            self.assertEqual(f.read(), b"mock rad model")
+        task.refresh_from_db()
+        self.assertIn('splats.rad', task.available_assets)
+        self.assertLess(task.size, size_before_delete)
+
+        # A removed version cannot be activated or deleted twice
+        self.assertEqual(client.post("/api/projects/{}/tasks/{}/splats/runs/{}/activate".format(project.id, task.id, older.id)).status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(client.post("/api/projects/{}/tasks/{}/splats/runs/{}/delete".format(project.id, task.id, older.id)).status_code, status.HTTP_409_CONFLICT)
+
+        # Deleting every version leaves the task without a splat model
+        for v in task.splat_runs.filter(state=SplatRun.READY):
+            self.assertEqual(client.post("/api/projects/{}/tasks/{}/splats/runs/{}/delete".format(project.id, task.id, v.id)).status_code, status.HTTP_200_OK)
         self.assertFalse(os.path.isfile(task.get_asset_file_or_stream('splats.rad')))
         task.refresh_from_db()
         self.assertNotIn('splats.rad', task.available_assets)
-
-        # The task size should have decreased
-        self.assertLess(task.size, size_before_delete)
+        self.assertIsNone(task.active_splat_run_id)
 
         # Cannot delete a model that no longer exists
         res = client.post(delete_url)

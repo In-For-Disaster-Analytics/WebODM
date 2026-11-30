@@ -1,4 +1,5 @@
 from app.api.permissions import HasRequiredAllocation
+import logging
 import os
 import re
 import shutil
@@ -19,6 +20,8 @@ from worker.tasks import export_splats, process_splats, TestSafeAsyncResult
 from .common import check_project_perms, get_asset_download_filename
 from app.security import sanitize_filename
 from webodm import settings
+
+logger = logging.getLogger('app.logger')
 
 MAX_SPLAT_FILE_SIZE = 128 * 1024 * 1024 * 1024  # 128 GB
 SPLAT_EXTENSIONS = ('.ply', '.spz', '.splat', '.ksplat', '.sog', '.sogs', '.zip', '.rad')
@@ -145,51 +148,68 @@ class TaskSplatsUpload(TaskNestedView):
             raise exceptions.ValidationError(detail=_("File exceeds maximum allowed size"))
 
         if ext == '.rad':
-            # No processing needed
-            os.makedirs(task.assets_path('splats'), exist_ok=True)
-            shutil.move(uploaded_file, task.get_asset_file_or_stream('splats.rad'))
-
-            task.update_available_assets_field()
-            task.update_size()
-            task.save()
-
-            return Response({'success': True, 'celery_task_id': None}, status=status.HTTP_200_OK)
+            # No processing needed: the file becomes a new, active version
+            try:
+                run = opensplat.install_uploaded_model(task, request.user, uploaded_file)
+            except opensplat.OpenSplatError as e:
+                return _opensplat_error_response(e)
+            task.refresh_from_db()
+            return Response({'success': True, 'celery_task_id': None,
+                             'run': opensplat.run_status(run, True, task.active_splat_run_id)}, status=status.HTTP_200_OK)
         else:
             tmp_splats_file = tempfile.mktemp('_splats' + ext, dir=settings.MEDIA_TMP)
             shutil.move(uploaded_file, tmp_splats_file)
 
-            celery_task_id = process_splats.delay(task.id, tmp_splats_file).task_id
+            celery_task_id = process_splats.delay(task.id, tmp_splats_file, request.user.id).task_id
             return Response({'success': True, 'celery_task_id': celery_task_id}, status=status.HTTP_200_OK)
-
-
-class TaskSplatsDelete(TaskNestedView):
-    def post(self, request, pk=None, project_pk=None):
-        """
-        Delete a task's splats model
-        """
-        task = self.get_and_check_task(request, pk)
-        check_project_perms(request, task.project, perms=("change_project", ))
-
-        model_rad = task.get_asset_file_or_stream('splats.rad')
-        if not os.path.isfile(model_rad):
-            raise exceptions.NotFound(_("Asset does not exist"))
-        
-        if os.path.isfile(model_rad):
-            os.unlink(model_rad)
-
-        task.update_available_assets_field()
-        task.update_size()
-        task.save()
-
-        return Response({'success': True}, status=status.HTTP_200_OK)
 
 
 def _opensplat_error_response(e):
     if isinstance(e, opensplat.SigninRequired):
         return Response({'detail': str(e), 'signin_required': True, 'signin_url': opensplat.signin_url()}, status=status.HTTP_401_UNAUTHORIZED)
-    if isinstance(e, opensplat.ActiveRunExists):
+    if isinstance(e, (opensplat.ActiveRunExists, opensplat.VersionUnavailable)):
         return Response({'detail': str(e)}, status=status.HTTP_409_CONFLICT)
     return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaskSplatsVersionAction(TaskNestedView):
+    """
+    Editor mutations of one version (activate/delete). Runs are always looked up through the task,
+    so a run id from another task is a 404, never a cross-task write.
+    """
+    action = None
+
+    def post(self, request, pk=None, project_pk=None, run_pk=None):
+        task = self.get_and_check_task(request, pk)
+        check_project_perms(request, task.project, perms=("change_project", ))
+        try:
+            run = task.splat_runs.select_related('task').get(pk=run_pk)
+        except (ObjectDoesNotExist, DjangoValidationError):
+            raise exceptions.NotFound()
+
+        failed = []
+        try:
+            if self.action == 'activate':
+                run = opensplat.activate_run(run)
+            else:
+                run, failed = opensplat.delete_run(run)
+        except opensplat.OpenSplatError as e:
+            return _opensplat_error_response(e)
+
+        task.refresh_from_db()
+        data = {'run': opensplat.run_status(run, run.user_id == request.user.id, task.active_splat_run_id),
+                'active_run_id': str(task.active_splat_run_id) if task.active_splat_run_id else None}
+        if failed:
+            data['warning'] = _("The version was removed, but %(count)d of its files could not be deleted.") % {'count': len(failed)}
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class TaskSplatsRunActivate(TaskSplatsVersionAction):
+    action = 'activate'
+
+
+class TaskSplatsRunDelete(TaskSplatsVersionAction):
+    action = 'delete'
 
 
 class TaskSplatsRuns(TaskNestedView):
@@ -204,12 +224,21 @@ class TaskSplatsRuns(TaskNestedView):
 
     def get(self, request, pk=None, project_pk=None):
         task = self.get_and_check_task(request, pk)
-        run = task.splat_runs.first()
+        # A model converted before versions existed becomes the first version the first time
+        # anyone looks at the list (attributed to the project owner, never to a viewer).
+        try:
+            if opensplat.adopt_legacy_model(task, task.project.owner):
+                task.refresh_from_db()
+        except Exception:
+            logger.exception("Cannot adopt the legacy splat model of task %s", task.id)
+        active_id = task.active_splat_run_id
+        run = task.splat_runs.exclude(state=SplatRun.REMOVED).first()
         return Response({
             'enabled': opensplat.is_configured(),
             'signin_url': opensplat.signin_url(),
-            'runs': [opensplat.run_status(r, r.user_id == request.user.id) for r in task.splat_runs.all()[:50]],
-            'run': opensplat.run_status(run, run.user_id == request.user.id) if run else None
+            'active_run_id': str(active_id) if active_id else None,
+            'runs': [opensplat.run_status(r, r.user_id == request.user.id, active_id) for r in task.splat_runs.all()[:50]],
+            'run': opensplat.run_status(run, run.user_id == request.user.id, active_id) if run else None
         }, status=status.HTTP_200_OK)
 
     def post(self, request, pk=None, project_pk=None):
