@@ -19,6 +19,14 @@
         .model-type-selector{
             flex: none;
         }
+
+        .splat-version-selector{
+            flex: 0 1 auto;
+            width: auto;
+            max-width: 40%;
+            margin-left: 8px;
+            align-self: center;
+        }
     }
 
     #potree_render_area{

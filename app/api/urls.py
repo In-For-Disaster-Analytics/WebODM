@@ -6,7 +6,7 @@ from .projects import ProjectViewSet
 from .tasks import TaskViewSet, TaskDownloads, TaskThumbnail, TaskAssets, TaskBackup, \
   TaskAssetsImport, TaskExternalImportInit, TaskExternalImportUpload, TaskExternalImportCommit, TaskSafeTexturedModel, TaskRtc
 from .media import TaskMediaUpload, TaskMediaManage, TaskMediaDownload, TaskMediaThumbnail, TaskMediaList, TaskMediaGeoJSON, TaskVideoFlightPath
-from .splats import TaskSplatsDownload, TaskSplatsUpload, TaskSplatsRuns, TaskSplatsRunSync, TaskSplatsRunCancel, TaskSplatsRunOutput, TaskSplatsRunActivate, TaskSplatsRunDelete
+from .splats import TaskSplatsDownload, TaskSplatsUpload, TaskSplatsRuns, TaskSplatsRunSync, TaskSplatsRunCancel, TaskSplatsRunOutput, TaskSplatsRunActivate, TaskSplatsRunDelete, TaskSplatsRunPin, TaskSplatsRunModel
 from .overlays import TaskOverlayConvert, TaskOverlaysSync, TaskOverlay, overlayStamp
 from .panorama import TaskPanoramaTiles
 from .imageuploads import Thumbnail, ImageDownload
@@ -98,6 +98,8 @@ urlpatterns = [
     url(r'projects/(?P<project_pk>[^/.]+)/tasks/(?P<pk>[^/.]+)/splats/runs/(?P<run_pk>[^/.]+)/cancel$', TaskSplatsRunCancel.as_view()),
     url(r'projects/(?P<project_pk>[^/.]+)/tasks/(?P<pk>[^/.]+)/splats/runs/(?P<run_pk>[^/.]+)/activate$', TaskSplatsRunActivate.as_view()),
     url(r'projects/(?P<project_pk>[^/.]+)/tasks/(?P<pk>[^/.]+)/splats/runs/(?P<run_pk>[^/.]+)/delete$', TaskSplatsRunDelete.as_view()),
+    url(r'projects/(?P<project_pk>[^/.]+)/tasks/(?P<pk>[^/.]+)/splats/runs/(?P<run_pk>[^/.]+)/pin$', TaskSplatsRunPin.as_view()),
+    url(r'projects/(?P<project_pk>[^/.]+)/tasks/(?P<pk>[^/.]+)/splats/runs/(?P<run_pk>[^/.]+)/model\.ply$', TaskSplatsRunModel.as_view()),
     url(r'projects/(?P<project_pk>[^/.]+)/tasks/(?P<pk>[^/.]+)/splats/runs/(?P<run_pk>[^/.]+)/output$', TaskSplatsRunOutput.as_view()),
 
     url(r'projects/(?P<project_pk>[^/.]+)/tasks/(?P<pk>[^/.]+)/images/thumbnail/(?P<image_filename>.+)$', Thumbnail.as_view()),

@@ -15,7 +15,7 @@ from django.http import HttpResponse
 from app import splats
 from app.models import SplatRun
 from app.services import opensplat
-from app.api.tasks import TaskNestedView, flatten_files, download_file_stream
+from app.api.tasks import TaskNestedView, flatten_files, download_file_stream, download_file_response
 from worker.tasks import export_splats, process_splats, TestSafeAsyncResult
 from .common import check_project_perms, get_asset_download_filename
 from app.security import sanitize_filename
@@ -167,15 +167,15 @@ class TaskSplatsUpload(TaskNestedView):
 def _opensplat_error_response(e):
     if isinstance(e, opensplat.SigninRequired):
         return Response({'detail': str(e), 'signin_required': True, 'signin_url': opensplat.signin_url()}, status=status.HTTP_401_UNAUTHORIZED)
-    if isinstance(e, (opensplat.ActiveRunExists, opensplat.VersionUnavailable)):
+    if isinstance(e, (opensplat.ActiveRunExists, opensplat.VersionUnavailable, opensplat.PinLimitReached)):
         return Response({'detail': str(e)}, status=status.HTTP_409_CONFLICT)
     return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class TaskSplatsVersionAction(TaskNestedView):
     """
-    Editor mutations of one version (activate/delete). Runs are always looked up through the task,
-    so a run id from another task is a 404, never a cross-task write.
+    Editor mutations of one version (activate/pin/delete). Runs are always looked up through the
+    task, so a run id from another task is a 404, never a cross-task write.
     """
     action = None
 
@@ -191,6 +191,9 @@ class TaskSplatsVersionAction(TaskNestedView):
         try:
             if self.action == 'activate':
                 run = opensplat.activate_run(run)
+            elif self.action == 'pin':
+                pinned = str(request.data.get('pinned', '1')).lower() not in ('0', 'false', 'no', '')
+                run = opensplat.pin_run(run, pinned)
             else:
                 run, failed = opensplat.delete_run(run)
         except opensplat.OpenSplatError as e:
@@ -212,6 +215,30 @@ class TaskSplatsRunDelete(TaskSplatsVersionAction):
     action = 'delete'
 
 
+class TaskSplatsRunPin(TaskSplatsVersionAction):
+    action = 'pin'
+
+
+class TaskSplatsRunModel(TaskNestedView):
+    """The trained PLY kept with a version, for anyone who can view the task. Uploads have none."""
+    def get(self, request, pk=None, project_pk=None, run_pk=None):
+        task = self.get_and_check_task(request, pk)
+        try:
+            run = task.splat_runs.get(pk=run_pk)
+        except (ObjectDoesNotExist, DjangoValidationError):
+            raise exceptions.NotFound()
+        try:
+            path, _size = opensplat.run_result_file(run)
+            filename = get_asset_download_filename(task, "splats-{}.ply".format(str(run.id)[:8]))
+            response = download_file_response(request, path, 'attachment', download_filename=filename)
+        except opensplat.OpenSplatError as e:
+            raise exceptions.NotFound(str(e))
+        except OSError:
+            raise exceptions.NotFound(_("The training output of this version is no longer available."))
+        response['Content-Type'] = 'application/octet-stream'
+        return response
+
+
 class TaskSplatsRuns(TaskNestedView):
     """
     GET: latest LS6 training run for the task (sanitized). POST: start a new run.
@@ -224,20 +251,32 @@ class TaskSplatsRuns(TaskNestedView):
 
     def get(self, request, pk=None, project_pk=None):
         task = self.get_and_check_task(request, pk)
+        active_id = task.active_splat_run_id
+        if request.query_params.get('active') == '1':
+            # Lightweight poll for the task card's training chip: the in-progress run, if any, and
+            # the pointer. No adoption, no list, no file access.
+            run = task.splat_runs.filter(state__in=SplatRun.ACTIVE_STATES).first()
+            return Response({
+                'active_run_id': str(active_id) if active_id else None,
+                'run': opensplat.run_status(run, run.user_id == request.user.id, active_id) if run else None
+            }, status=status.HTTP_200_OK)
         # A model converted before versions existed becomes the first version the first time
         # anyone looks at the list (attributed to the project owner, never to a viewer).
         try:
             if opensplat.adopt_legacy_model(task):
                 task.refresh_from_db()
+                active_id = task.active_splat_run_id
         except Exception:
             logger.exception("Cannot adopt the legacy splat model of task %s", task.id)
-        active_id = task.active_splat_run_id
         run = task.splat_runs.exclude(state=SplatRun.REMOVED).first()
         return Response({
             'enabled': opensplat.is_configured(),
             'signin_url': opensplat.signin_url(),
             'active_run_id': str(active_id) if active_id else None,
-            'runs': [opensplat.run_status(r, r.user_id == request.user.id, active_id) for r in task.splat_runs.all()[:50]],
+            'presets': opensplat.PRESETS,
+            'max_pinned': opensplat.MAX_PINNED,
+            'keep_versions': opensplat.KEEP_VERSIONS,
+            'runs': [opensplat.run_status(r, r.user_id == request.user.id, active_id, with_output=True) for r in task.splat_runs.all()[:50]],
             'run': opensplat.run_status(run, run.user_id == request.user.id, active_id) if run else None
         }, status=status.HTTP_200_OK)
 

@@ -114,14 +114,31 @@
   label { margin: .5em; }
   select { max-width: 100%; }
 }
-.splat-training-settings label { margin-right: 1em; }
-.splat-training-settings input { width: 7em; }
-.splat-training-settings .advanced-toggle { display: inline-block; margin: .5em 0; }
-.splat-training-advanced { margin: .25em 0 .75em; padding: .5em .75em; border-left: 3px solid #ddd; }
+.splats-dialog .splat-tabs { margin-bottom: 14px; }
+.splats-dialog .splat-tabs .badge { margin-left: .4em; }
+.splats-dialog .splat-tabs .tab-busy { margin-left: .3em; }
+.splats-dialog .splat-tabs .view-3d { border: none; }
+
+.splat-presets { margin: .25em 0 .5em; }
+.splat-presets .preset-hint { display: inline-block; margin-left: .75em; opacity: .75; }
+.splat-training-settings .advanced-toggle { display: inline-block; margin: .25em 0 .5em; }
+.splat-training-advanced { margin: 0 0 .75em; padding: .5em .75em; border-left: 3px solid #ddd; }
 .splat-training-advanced label { display: block; margin: .35em 0; }
 .splat-training-advanced input[type=number], .splat-training-advanced select { width: 9em; margin-left: .5em; }
+// Plain checkbox rows: no Bootstrap .checkbox-inline, whose absolutely positioned box overlapped
+// the label text inside this block
+.splat-checkbox { font-weight: normal; }
+.splat-checkbox input[type=checkbox] { position: static; width: auto; margin: 0 .4em 0 0; vertical-align: middle; }
+.splat-train-actions { display: flex; align-items: center; flex-wrap: wrap; }
+.splat-train-actions .time-hint { opacity: .75; margin-left: .25em; }
 
-.splat-versions { margin-top: 1em; }
-.splat-versions li { display: flex; align-items: center; justify-content: space-between; padding: .25em 0; border-bottom: 1px solid #eee; }
-.splat-versions li.active-version .version-label { font-weight: bold; }
-.splat-versions .version-actions > * { margin-left: .4em; }
+.splat-versions-tab .splats-upload-area { margin: .5em 0 1em; }
+.splat-versions-tab .train-elsewhere { margin-top: .5em; }
+.splat-versions-tab .train-elsewhere .splats-step { margin-top: 12px; }
+.splat-versions-empty { margin: .5em 0 1em; }
+.splat-versions { margin-top: .25em; }
+.splat-versions td { vertical-align: middle !important; }
+.splat-versions tr.active-version td { font-weight: bold; }
+.splat-versions tr.in-progress td { font-style: italic; opacity: .8; }
+.splat-versions .version-actions { text-align: right; white-space: nowrap; }
+.splat-versions .version-actions > * { margin-left: .3em; }

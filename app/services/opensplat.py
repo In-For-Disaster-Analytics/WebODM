@@ -43,6 +43,16 @@ HASH_BLOCK = 1024 * 1024
 STALE_IMPORT_SECONDS = 600
 # Trained versions kept per task besides the active one; uploads are never evicted automatically
 KEEP_VERSIONS = 5
+MAX_PINNED = 3                        # pinned versions per task; pinned versions are never auto-evicted
+PRESET_CUSTOM = 'custom'
+# Quality presets are bundles of the levers above. The resolved settings are what is stored and
+# trained; the preset name is kept for display. Starting values from the design spec; one run per
+# preset on the acceptance task is still owed before they are frozen.
+PRESETS = {
+    'fast': {'num_iterations': 7000, 'image_size': 1920, 'sh_degree': 1, 'seed_points': 125000, 'max_gaussians': 2000000, 'densify_until': 0},
+    'balanced': {'num_iterations': 15000, 'image_size': 2560, 'sh_degree': 2, 'seed_points': 250000, 'max_gaussians': 5000000, 'densify_until': 0},
+    'best': {'num_iterations': 30000, 'image_size': 3840, 'sh_degree': 3, 'seed_points': 500000, 'max_gaussians': 0, 'densify_until': 0},
+}
 UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 
 # Tapis job status -> SplatRun state (BLOCKED/PAUSED keep the current state)
@@ -133,11 +143,22 @@ class VersionUnavailable(OpenSplatError):
     """The version cannot be activated or shown (no model, still running, removed)"""
 
 
+class PinLimitReached(OpenSplatError):
+    """The task already has MAX_PINNED pinned versions"""
+
+
 def _link_or_copy(source, destination):
     try:
         os.link(source, destination)
     except OSError:
         shutil.copyfile(source, destination)
+
+
+def _file_size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
 
 
 def _materialize(task, source):
@@ -215,7 +236,8 @@ def adopt_legacy_model(task):
         _link_or_copy(legacy, target)
         try:
             run = SplatRun.objects.create(id=run_id, task=task, user=task.project.owner, state=SplatRun.READY,
-                                          backend=SplatRun.UPLOAD_BACKEND, settings={}, model_path=version_relpath(run_id))
+                                          backend=SplatRun.UPLOAD_BACKEND, settings={}, model_path=version_relpath(run_id),
+                                          model_bytes=_file_size(target))
             Task.objects.filter(pk=task.pk).update(active_splat_run=run)
         except Exception:
             shutil.rmtree(os.path.dirname(target), ignore_errors=True)
@@ -236,7 +258,8 @@ def finalize_model(run, state_from=SplatRun.IMPORTING):
         if not os.path.isfile(task.assets_path(relpath)):
             raise OpenSplatError(_("The converted model is missing."))
         if not SplatRun.objects.filter(pk=run.pk, state=state_from) \
-                .update(state=SplatRun.READY, error='', model_path=relpath, updated_at=timezone.now()):
+                .update(state=SplatRun.READY, error='', model_path=relpath, updated_at=timezone.now(),
+                        model_bytes=_file_size(task.assets_path(relpath))):
             raise OpenSplatError(_("This run is no longer being imported."))
         run.refresh_from_db()
         _point_task_at(task, run)
@@ -253,7 +276,8 @@ def register_uploaded_model(task, user, run_id):
         if not os.path.isfile(task.assets_path(relpath)):
             raise OpenSplatError(_("The converted model is missing."))
         run = SplatRun.objects.create(id=run_id, task=task, user=user, state=SplatRun.READY,
-                                      backend=SplatRun.UPLOAD_BACKEND, settings={}, model_path=relpath)
+                                      backend=SplatRun.UPLOAD_BACKEND, settings={}, model_path=relpath,
+                                      model_bytes=_file_size(task.assets_path(relpath)))
         _point_task_at(task, run)
     _refresh_task_size(task)
     return run
@@ -285,6 +309,40 @@ def activate_run(run):
     return run
 
 
+def pin_run(run, pinned=True):
+    """
+    A pinned version is never evicted by retention (the user can still delete it). At most
+    MAX_PINNED per task, counted under the task lock.
+    """
+    with transaction.atomic():
+        task = _locked_task(run.task_id)
+        run = task.splat_runs.get(pk=run.pk)
+        if pinned:
+            if not run.has_model:
+                raise VersionUnavailable(_("Only a version with a model can be pinned."))
+            if not run.pinned and task.splat_runs.filter(pinned=True, state=SplatRun.READY).count() >= MAX_PINNED:
+                raise PinLimitReached(_("At most %(count)d versions can be pinned per task.") % {'count': MAX_PINNED})
+        SplatRun.objects.filter(pk=run.pk).update(pinned=bool(pinned))
+    run.refresh_from_db()
+    return run
+
+
+def run_result_file(run):
+    """
+    The trained PLY kept with a version (for download). Uploaded versions have none; a version
+    whose output directory was cleaned is reported as unavailable, never guessed.
+    """
+    if run.state != SplatRun.READY or run.backend == SplatRun.UPLOAD_BACKEND:
+        raise VersionUnavailable(_("This version has no training output."))
+    root = run_output_dir(run)
+    name = 'model.ply' if run.backend == 'clusterodx' else 'opensplat-{}.ply'.format(run.tapis_job_uuid)
+    try:
+        path, st = _regular_file_within(os.path.join(root, name), root)
+    except (OSError, OpenSplatError):
+        raise VersionUnavailable(_("The training output of this version is no longer available."))
+    return path, st.st_size
+
+
 def _remove_version_files(run, model_file):
     """Unlink a removed version's model and its run directories. Returns (removed, failed) paths."""
     removed, failed = [], []
@@ -313,7 +371,7 @@ def _delete_locked(task, run):
     if run.state == SplatRun.REMOVED:
         raise VersionUnavailable(_("This version was already removed."))
     model_file = task.assets_path(run.model_path) if run.model_path else None
-    SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.REMOVED, updated_at=timezone.now())
+    SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.REMOVED, pinned=False, updated_at=timezone.now())
     if task.active_splat_run_id == run.id:
         _point_task_at(task, _newest_version(task, exclude=run.pk))
     return lambda: _remove_version_files(run, model_file)
@@ -336,15 +394,15 @@ def delete_run(run):
 
 def apply_retention(task, keep=KEEP_VERSIONS):
     """
-    Keep the newest `keep` trained versions plus the active one; uploaded versions and runs that are
-    still active are never candidates. Best effort: a failure is logged and never raised, because
-    this runs after an import has already succeeded. Returns the removed run ids.
+    Keep the newest `keep` trained versions plus the active one; uploaded, pinned and still-active
+    runs are never candidates. Best effort: a failure is logged and never raised, because this
+    runs after an import has already succeeded. Returns the removed run ids.
     """
     removed, cleanups = [], []
     try:
         with transaction.atomic():
             task = _locked_task(task.pk)
-            candidates = task.splat_runs.filter(state=SplatRun.READY).exclude(model_path='') \
+            candidates = task.splat_runs.filter(state=SplatRun.READY, pinned=False).exclude(model_path='') \
                 .exclude(backend=SplatRun.UPLOAD_BACKEND).exclude(pk=task.active_splat_run_id).order_by('-created_at')
             for run in list(candidates[keep:]):
                 cleanups.append(_delete_locked(task, run))
@@ -437,6 +495,19 @@ def clean_settings(data):
         'seed_points': to_int('seed_points', DEFAULT_SEED_POINTS, MIN_SEED_POINTS, MAX_SEED_POINTS),
         'validate': to_int('validate', 0, 0, 1),
     }
+
+
+def preset_for(run_settings, requested=None):
+    """
+    The preset whose levers the resolved settings match, else 'custom'. A name the client sends is
+    kept only when it is true for these settings, so the label never disagrees with the quality
+    levers that trained. `validate` is a diagnostic and not part of any preset.
+    """
+    candidates = [requested] if requested in PRESETS else list(PRESETS)
+    for name in candidates:
+        if all(run_settings.get(key) == value for key, value in PRESETS[name].items()):
+            return name
+    return PRESET_CUSTOM
 
 
 def get_user_token(user):
@@ -783,6 +854,7 @@ def create_run(task, user, data):
         if SplatRun.objects.filter(task=task, state__in=SplatRun.ACTIVE_STATES).exists():
             raise ActiveRunExists(_("This task already has a training run in progress."))
         run = SplatRun.objects.create(task=task, user=user, settings=run_settings,
+            preset=preset_for(run_settings, (data or {}).get('preset')),
             backend=settings.OPENSPLAT_BACKEND,
             backend_profile=settings.NODESPLAT_PROFILE if settings.OPENSPLAT_BACKEND == 'clusterodx' else '')
 
@@ -1046,10 +1118,12 @@ def import_run(run_id):
         _discard_version_file(run)
 
 
-def run_status(run, is_owner, active_run_id=None):
+def run_status(run, is_owner, active_run_id=None, with_output=False):
     """
     Sanitized status for the API; internal paths and job identifiers are owner-only.
     `active_run_id` is the task's pointer when the caller already has it (avoids a query per run).
+    `with_output` adds the size of the trained PLY kept with the version (one stat per READY run,
+    so only the full list asks for it).
     """
     if active_run_id is None:
         active_run_id = run.task.active_splat_run_id
@@ -1059,6 +1133,7 @@ def run_status(run, is_owner, active_run_id=None):
         'active': run.is_active,
         'error': run.error,
         'settings': run.settings,
+        'preset': run.preset,
         'backend': run.backend,
         'phase': run.phase,
         'progress': run.progress,
@@ -1067,8 +1142,15 @@ def run_status(run, is_owner, active_run_id=None):
         'is_owner': is_owner,
         'has_model': run.has_model,
         'model_path': run.model_path if run.has_model else None,
+        'model_bytes': run.model_bytes if run.has_model else 0,
         'is_active_model': run.has_model and run.id == active_run_id,
+        'pinned': run.pinned,
     }
+    if with_output:
+        try:
+            data['ply_bytes'] = run_result_file(run)[1]
+        except OpenSplatError:
+            data['ply_bytes'] = 0
     if is_owner:
         data['tapis_job_uuid'] = run.tapis_job_uuid
     return data

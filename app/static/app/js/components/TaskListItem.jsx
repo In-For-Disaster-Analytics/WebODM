@@ -62,6 +62,7 @@ class TaskListItem extends React.Component {
       copiedToClipboard: false,
       showMediaDialog: false,
       showSplatsDialog: false,
+      splatRun: null, // the in-progress LS6 training run, from a dedicated lightweight poll
     }
 
     for (let k in props.data){
@@ -116,6 +117,39 @@ class TaskListItem extends React.Component {
 
     // Load timer if we are in running state
     if (this.state.task.status === statusCodes.RUNNING) this.loadTimer(this.state.task.processing_time);
+
+    if (this.canHaveSplatRun()) this.probeSplatRun();
+  }
+
+  canHaveSplatRun(){
+    const task = this.state.task;
+    const assets = task.available_assets || [];
+    return task.status === statusCodes.COMPLETED && assets.indexOf("georeferenced_model.laz") !== -1 && assets.indexOf("cameras.json") !== -1;
+  }
+
+  // Completed tasks never poll their task JSON, and the task list must not query runs per task, so the
+  // training chip asks one cheap endpoint: once on mount, then every 15 s only while a run is active.
+  probeSplatRun(){
+    if (this.splatRunTimeout) clearTimeout(this.splatRunTimeout);
+    if (this.splatRunRequest) this.splatRunRequest.abort();
+    this.splatRunRequest = $.getJSON(`/api/projects/${this.state.task.project}/tasks/${this.state.task.id}/splats/runs?active=1`)
+      .done(json => {
+        const run = json && json.run && json.run.active ? json.run : null;
+        const previous = this.state.splatRun;
+        this.setState({splatRun: run});
+        if (run){
+          this.splatRunTimeout = setTimeout(() => this.probeSplatRun(), 15000);
+        }else if (previous){
+          // The run just finished (or failed): the task's assets may have changed
+          this.refresh();
+        }
+      })
+      .fail((xhr, textStatus) => {
+        // Aborted on unmount or re-probe: nothing to do. Otherwise keep polling only while a chip
+        // is showing, so a transient failure cannot freeze it on a stale state.
+        if (textStatus === "abort") return;
+        if (this.state.splatRun) this.splatRunTimeout = setTimeout(() => this.probeSplatRun(), 15000);
+      });
   }
 
   refresh(){
@@ -138,6 +172,9 @@ class TaskListItem extends React.Component {
             this.setState({time: this.state.task.processing_time});
             this.unloadTimer();
           }
+
+          // A task that just completed can now carry a splat training chip
+          if (this.canHaveSplatRun()) this.probeSplatRun();
 
           if (this.state.task.status !== statusCodes.FAILED){
             this.setState({memoryError: false, friendlyTaskError: ""});
@@ -167,6 +204,29 @@ class TaskListItem extends React.Component {
     this.unloadTimer();
     if (this.refreshRequest) this.refreshRequest.abort();
     if (this.refreshTimeout) clearTimeout(this.refreshTimeout);
+    if (this.splatRunRequest) this.splatRunRequest.abort();
+    if (this.splatRunTimeout) clearTimeout(this.splatRunTimeout);
+  }
+
+  splatRunChip(){
+    const run = this.state.splatRun;
+    if (!run) return "";
+    const labels = {
+      preparing: _("Preparing splats"),
+      submitting: _("Submitting splats to LS6"),
+      submission_unknown: _("Checking splat submission"),
+      queued: _("Splats queued on LS6"),
+      running: _("Training splats"),
+      result_ready: _("Finalizing splats"),
+      cancel_pending: _("Canceling splat training"),
+      importing: _("Converting splats"),
+      awaiting_signin: _("Splats: sign in again"),
+    };
+    let text = labels[run.state] || _("Preparing splats");
+    if (run.state === 'running' && run.progress && run.progress.total) text = interpolate(_("Training %(done)s / %(total)s"), {done: run.progress.iteration, total: run.progress.total});
+    return <span className="splat-training-badge label label-info clickable" title={text} onClick={() => this.setState({showSplatsDialog: true})}>
+      <i className="fa fa-circle-notch fa-spin fa-fw"></i> {text}
+    </span>;
   }
 
   toggleExpanded(){
@@ -914,12 +974,14 @@ class TaskListItem extends React.Component {
                 canEdit={this.props.hasPermission("change")}
                 onClose={() => this.setState({showSplatsDialog: false})}
                 onTaskChanged={() => this.refresh()}
+                onRunChanged={() => this.probeSplatRun()}
             />
         : ""}
         <div className="row">
           <div className="col-xs-7 col-sm-6 col-md-5 col-lg-6 name">
             <i onClick={this.toggleExpanded} className={"clickable far " + (this.state.expanded ? "fa-minus-square" : " fa-plus-square")}></i> <a href="javascript:void(0);" onClick={this.toggleExpanded} className="name-link">{name}</a>{task.version > 1 ? <span className="task-version-badge label label-default" title={task.parent_task_name || ""}> {interpolate(_("v%(version)s of %(name)s"), { version: task.version, name: task.parent_task_name || "" })}</span> : ""}
-            {userTags.length > 0 ? 
+            {this.splatRunChip()}
+            {userTags.length > 0 ?
               userTags.map((t, i) => <div key={i} className="tag-badge small-badge" onClick={this.handleTagClick(t)}>{t}</div>)
               : ""}
           </div>
