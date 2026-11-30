@@ -67,6 +67,10 @@ active (enforced by a partial unique index).
 * **Submission** uses the submitting user's valid Tapis token, loaded from the database inside
   the worker (tokens are never passed as Celery arguments or stored on the run). Training
   defaults to 7000 iterations (maximum 30000, OpenSplat's own default) and 1920 px images; both are bounded server-side.
+  The dialog's Advanced section exposes the remaining levers, all bounded server-side and passed through
+  ClusterODX to the worker unchanged: spherical harmonics degree (1–3), maximum splats (0 = unlimited),
+  densification stop step (0 = OpenSplat's default), seed points sampled from the dense cloud
+  (10000–2000000, default 125000) and a validation hold-out that withholds one random photo and reports its loss.
 * **Ambiguous submissions** (timeout or 5xx) are never retried. The run enters
   `submission_unknown`; a sync looks the job up by its unique name `webodm-splat-<run uuid>`
   and either adopts it or fails the run so the user can start a new one.

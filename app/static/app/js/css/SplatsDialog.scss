@@ -116,6 +116,10 @@
 }
 .splat-training-settings label { margin-right: 1em; }
 .splat-training-settings input { width: 7em; }
+.splat-training-settings .advanced-toggle { display: inline-block; margin: .5em 0; }
+.splat-training-advanced { margin: .25em 0 .75em; padding: .5em .75em; border-left: 3px solid #ddd; }
+.splat-training-advanced label { display: block; margin: .35em 0; }
+.splat-training-advanced input[type=number], .splat-training-advanced select { width: 9em; margin-left: .5em; }
 
 .splat-versions { margin-top: 1em; }
 .splat-versions li { display: flex; align-items: center; justify-content: space-between; padding: .25em 0; border-bottom: 1px solid #eee; }

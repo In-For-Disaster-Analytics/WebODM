@@ -121,7 +121,8 @@ class TestSplatRuns(BootTestCase):
         res = self.api.post(self.url(), {'num_iterations': 5, 'bogus': 'x'}, format='json')
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         run = SplatRun.objects.get()
-        self.assertEqual(run.settings, {'num_iterations': 5, 'image_size': 1920})
+        self.assertEqual(run.settings, {'num_iterations': 5, 'image_size': 1920, 'sh_degree': 3, 'max_gaussians': 5000000,
+                                        'densify_until': 0, 'seed_points': 125000, 'validate': 0})
         self.assertEqual(run.state, SplatRun.PREPARING)
         self.stage_mock.assert_called_once_with(str(run.id))
         # Never leaks internal paths or tokens

@@ -26,6 +26,15 @@ MANIFEST_NAME = 'webodm-input.json'
 # first run around ten minutes on an A100. A 100-iteration run only nudges the sparse points.
 DEFAULT_ITERATIONS = 7000
 MAX_ITERATIONS = 30000
+# Optional training levers. Integers only, so the grant's canonical JSON agrees with ClusterODX and the
+# worker; 0 means "let OpenSplat decide" where noted. Ranges are shared with both of them.
+DEFAULT_SH_DEGREE = 3                 # spherical harmonics degree, 1..3 (lower = smaller model)
+DEFAULT_MAX_GAUSSIANS = 5000000       # 0 = unlimited
+MAX_MAX_GAUSSIANS = 20000000
+DEFAULT_DENSIFY_UNTIL = 0             # 0 = OpenSplat's default (min(15000, half of the iterations))
+DEFAULT_SEED_POINTS = 125000          # points sampled from the dense cloud to seed the model
+MIN_SEED_POINTS = 10000
+MAX_SEED_POINTS = 2000000
 DEFAULT_IMAGE_SIZE = 1920
 MAX_IMAGE_SIZE = 4096
 MAX_METADATA_BYTES = 64 * 1024 * 1024
@@ -412,9 +421,21 @@ def clean_settings(data):
     if 0 < image_size < 16:
         raise OpenSplatError(_("Invalid image_size"))
 
+    max_gaussians = to_int('max_gaussians', DEFAULT_MAX_GAUSSIANS, 0, MAX_MAX_GAUSSIANS)
+    if 0 < max_gaussians < 100000:
+        raise OpenSplatError(_("Invalid max_gaussians"))
+    densify_until = to_int('densify_until', DEFAULT_DENSIFY_UNTIL, 0, MAX_ITERATIONS)
+    if 0 < densify_until < 100:
+        raise OpenSplatError(_("Invalid densify_until"))
+
     return {
         'num_iterations': to_int('num_iterations', DEFAULT_ITERATIONS, 1, MAX_ITERATIONS),
         'image_size': image_size,
+        'sh_degree': to_int('sh_degree', DEFAULT_SH_DEGREE, 1, 3),
+        'max_gaussians': max_gaussians,
+        'densify_until': densify_until,
+        'seed_points': to_int('seed_points', DEFAULT_SEED_POINTS, MIN_SEED_POINTS, MAX_SEED_POINTS),
+        'validate': to_int('validate', 0, 0, 1),
     }
 
 
@@ -675,6 +696,7 @@ def stage_run_input(run):
             'images': images,
             'rtc_offset': [float(rtc_offset[0]), float(rtc_offset[1])],
             'image_size': run.settings['image_size'],
+            'seed_points': run.settings.get('seed_points', DEFAULT_SEED_POINTS),
         }
         tmp_manifest = os.path.join(input_dir, MANIFEST_NAME + '.tmp')
         with open(tmp_manifest, 'w') as f:

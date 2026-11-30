@@ -45,6 +45,10 @@ def js_canonical(value):
     raise TypeError(value)
 
 
+# Every lever as clean_settings fills it in when the dialog sends nothing.
+DEFAULTS = {'num_iterations': 7000, 'image_size': 1920, 'sh_degree': 3, 'max_gaussians': 5000000,
+            'densify_until': 0, 'seed_points': 125000, 'validate': 0}
+
 class NodeSplatBase(BootTestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
@@ -150,16 +154,21 @@ class TestNodeSplatModelAndConfig(NodeSplatBase):
         with mock.patch("worker.tasks.stage_splat_run.delay"):
             run = opensplat.create_run(self.task, self.user, {'num_iterations': '7', 'image_size': '0'})
         self.assertEqual((run.backend, run.backend_profile), ('clusterodx', 'nodesplat-v1'))
-        self.assertEqual(run.settings, {'num_iterations': 7, 'image_size': 0})
+        self.assertEqual(run.settings, dict(DEFAULTS, num_iterations=7, image_size=0))
 
     def test_create_run_settings_validation(self):
         for bad in ({'num_iterations': 0}, {'num_iterations': 30001}, {'num_iterations': 'x'},
-                    {'image_size': 5}, {'image_size': 4097}, {'image_size': -1}):
+                    {'image_size': 5}, {'image_size': 4097}, {'image_size': -1},
+                    {'sh_degree': 0}, {'sh_degree': 4}, {'max_gaussians': 50000}, {'max_gaussians': 20000001},
+                    {'densify_until': 50}, {'densify_until': 30001}, {'seed_points': 9999}, {'seed_points': 2000001},
+                    {'validate': 2}, {'validate': -1}):
             with self.assertRaises(opensplat.OpenSplatError):
                 opensplat.clean_settings(bad)
         self.assertEqual(opensplat.clean_settings({'num_iterations': 30000, 'image_size': 16}),
-                         {'num_iterations': 30000, 'image_size': 16})
-        self.assertEqual(opensplat.clean_settings({}), {'num_iterations': 7000, 'image_size': 1920})
+                         dict(DEFAULTS, num_iterations=30000, image_size=16))
+        self.assertEqual(opensplat.clean_settings({}), DEFAULTS)
+        self.assertEqual(opensplat.clean_settings({'sh_degree': '2', 'max_gaussians': 0, 'densify_until': 4000, 'seed_points': 500000, 'validate': 1}),
+                         dict(DEFAULTS, sh_degree=2, max_gaussians=0, densify_until=4000, seed_points=500000, validate=1))
 
 
 class TestClusterGrant(NodeSplatBase):
