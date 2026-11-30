@@ -10,6 +10,7 @@ import Workers from '../classes/Workers';
 import Trans from './Trans';
 import ResizeModes from '../classes/ResizeModes';
 import Storage from '../classes/Storage';
+import Utils from '../classes/Utils';
 import { _, interpolate } from '../classes/gettext';
 
 const MAX_FILE_SIZE = 128 * 1024 * 1024 * 1024;
@@ -31,6 +32,29 @@ const LS6_STATE_LABELS = {
   canceled: "Training canceled"
 };
 
+// Quality presets are bundles of the training levers. The server sends its own table with the run
+// list (app/services/opensplat.py PRESETS) and records which preset a run matched; this copy only
+// covers the moment before that answer arrives.
+const CLIENT_PRESETS = {
+  fast: {num_iterations: 7000, image_size: 1920, sh_degree: 1, seed_points: 125000, max_gaussians: 2000000},
+  balanced: {num_iterations: 15000, image_size: 2560, sh_degree: 2, seed_points: 250000, max_gaussians: 5000000},
+  best: {num_iterations: 30000, image_size: 3840, sh_degree: 3, seed_points: 500000, max_gaussians: 0},
+};
+const PRESET_ORDER = ['fast', 'balanced', 'best'];
+const PRESET_LABELS = {fast: "Fast", balanced: "Balanced", best: "Best", custom: "Custom"};
+const PRESET_HINTS = {
+  fast: "A quick preview: fewer iterations, smaller images, flat colors.",
+  balanced: "Good quality for most datasets.",
+  best: "Highest quality and the longest training; may hit the 4 hour job limit on large datasets.",
+  custom: "Your own settings from the Advanced section.",
+};
+const DEFAULT_PRESET = 'balanced';
+
+// Time hint constants from three production runs on 2026-11-30 (LS6 A100, 1920 px images): node
+// setup (runtime image, worker start) 150 to 300 s, preparation about 0.4 s per image, training about
+// 0.065 s per iteration. Larger images scale roughly with pixel area. Queue wait is not included.
+const ESTIMATE = {setupSeconds: 180, prepSecondsPerImage: 0.4, secondsPerIteration: 0.065, referenceSize: 1920, originalSize: 4000};
+
 class SplatsDialog extends React.Component {
   static defaultProps = {
     task: null,
@@ -43,13 +67,15 @@ class SplatsDialog extends React.Component {
     projectId: PropTypes.number.isRequired,
     canEdit: PropTypes.bool.isRequired,
     onClose: PropTypes.func.isRequired,
-    onTaskChanged: PropTypes.func
+    onTaskChanged: PropTypes.func,
+    onRunChanged: PropTypes.func
   };
 
   constructor(props) {
     super(props);
     this.state = {
       error: '',
+      tab: 'train',
       exporting: false,
       exportProgress: null,
       uploading: false,
@@ -59,7 +85,7 @@ class SplatsDialog extends React.Component {
       lastUpdated: 0,
       processing: false,
       hasModel: (props.task.available_assets || []).indexOf('splats.rad') !== -1,
-      showSteps: (props.task.available_assets || []).indexOf('splats.rad') === -1,
+      showTrainElsewhere: false,
       deleting: false,
       ls6: null,
       ls6Busy: false,
@@ -69,14 +95,9 @@ class SplatsDialog extends React.Component {
       consoleCursor: 0,
       consoleFollow: true,
       consoleError: "",
-      trainIterations: 7000,
-      trainImageSize: 1920,
-      // Advanced levers; defaults match the server's (app/services/opensplat.py) and OpenSplat's own.
-      trainShDegree: 3,
-      trainMaxGaussians: 5000000,
-      trainDensifyUntil: 0,
-      trainSeedPoints: 125000,
-      trainValidate: false,
+      // Training levers; the Balanced preset is the starting point. Defaults for the levers that no
+      // preset sets match the server's (app/services/opensplat.py) and OpenSplat's own.
+      train: {...CLIENT_PRESETS[DEFAULT_PRESET], densify_until: 0, validate: false},
       showAdvancedTraining: false,
       signinUrl: null,
       checkingShots: true,
@@ -295,6 +316,11 @@ class SplatsDialog extends React.Component {
     return `/api/projects/${this.props.projectId}/tasks/${this.props.task.id}/splats/${action}`;
   }
 
+  viewerUrl(runId) {
+    const base = `/3d/project/${this.props.projectId}/task/${this.props.task.id}/?t=splats`;
+    return runId ? `${base}&run=${runId}` : base;
+  }
+
   checkNadir = () => {
     if (!this.assetsInfo().hasCameras){
       this.setState({checkingShots: false});
@@ -320,7 +346,7 @@ class SplatsDialog extends React.Component {
 
           total++;
           // Within ~12 degrees of straight down
-          if (viewZ <= -0.978) nadir++; 
+          if (viewZ <= -0.978) nadir++;
         });
 
         if (total > 0 && nadir / total > 0.98){
@@ -340,7 +366,8 @@ class SplatsDialog extends React.Component {
   }
 
   handleModelAdded = () => {
-    this.setState({hasModel: true, showSteps: false});
+    this.setState({hasModel: true, tab: 'versions'});
+    this.loadLs6();
     if (this.props.onTaskChanged) this.props.onTaskChanged();
   }
 
@@ -371,15 +398,11 @@ class SplatsDialog extends React.Component {
     });
   }
 
+  // --- versions -------------------------------------------------------------
+
   versions = () => {
     const ls6 = this.state.ls6 || {};
     return (ls6.runs || []).filter(r => r.has_model);
-  }
-
-  handleDeleteModel = () => {
-    const active = (this.state.ls6 || {}).active_run_id;
-    if (!active){ this.setState({error: _('Cannot delete splats model.')}); return; }
-    this.handleDeleteVersion(this.versions().find(r => r.id === active) || {id: active});
   }
 
   handleDeleteVersion = (run) => {
@@ -388,8 +411,7 @@ class SplatsDialog extends React.Component {
     $.ajax({url: this.apiUrl(`runs/${run.id}/delete`), type: 'POST', dataType: 'json'})
       .done(resp => {
         if (!this._mounted) return;
-        this.setState({deleting: false, error: resp.warning || ""});
-        if (!resp.active_run_id) this.setState({hasModel: false, showSteps: true});
+        this.setState({deleting: false, error: resp.warning || "", hasModel: !!resp.active_run_id});
         this.loadLs6();
         if (this.props.onTaskChanged) this.props.onTaskChanged();
       })
@@ -401,36 +423,78 @@ class SplatsDialog extends React.Component {
     $.ajax({url: this.apiUrl(`runs/${run.id}/activate`), type: 'POST', dataType: 'json'})
       .done(() => {
         if (!this._mounted) return;
-        this.setState({ls6Busy: false, hasModel: true, showSteps: false});
+        this.setState({ls6Busy: false, hasModel: true});
         this.loadLs6();
         if (this.props.onTaskChanged) this.props.onTaskChanged();
       })
       .fail(e => { if (this._mounted) this.setState({ls6Busy: false, error: this.ls6Error(e)}); });
   }
 
-  renderVersions = () => {
+  handlePinVersion = (run) => {
+    this.setState({ls6Busy: true, error: ""});
+    $.ajax({url: this.apiUrl(`runs/${run.id}/pin`), type: 'POST', dataType: 'json', data: {pinned: run.pinned ? 0 : 1}})
+      .done(resp => {
+        if (!this._mounted) return;
+        this.setState(state => ({ls6Busy: false, ls6: {...state.ls6, runs: (state.ls6.runs || []).map(r => r.id === resp.run.id ? {...r, ...resp.run} : r)}}));
+      })
+      .fail(e => { if (this._mounted) this.setState({ls6Busy: false, error: this.ls6Error(e)}); });
+  }
+
+  versionLabel = (r) => {
+    if (r.backend === 'upload') return _("Uploaded");
+    const s = r.settings || {};
+    const preset = r.preset && r.preset !== 'custom' ? _(PRESET_LABELS[r.preset] || r.preset) : null;
+    const iterations = interpolate(_("%(count)s iterations"), {count: s.num_iterations});
+    return preset ? `${preset} (${iterations})` : iterations;
+  }
+
+  renderVersionsTable = () => {
+    const ls6 = this.state.ls6 || {};
+    const active = ls6.active_run_id;
     const versions = this.versions();
-    if (!versions.length) return null;
-    const active = (this.state.ls6 || {}).active_run_id;
-    const viewer = `/3d/project/${this.props.projectId}/task/${this.props.task.id}/?t=splats`;
-    return <div className="splat-versions">
-      <h5>{_("Versions")}</h5>
-      <ul className="list-unstyled">
-        {versions.map(r => <li key={r.id} className={r.id === active ? "active-version" : ""}>
-          <span className="version-label">
-            {r.id === active ? <i className="fa fa-check-circle fa-fw" title={_("Shown in the 3D view")}></i> : <i className="fa fa-fw"></i>}
-            {new Date(r.created_at).toLocaleString()} — {r.backend === 'upload' ? _("uploaded") : `${(r.settings || {}).num_iterations} ${_("iterations")}`}
-          </span>
-          <span className="version-actions">
-            <a className="btn btn-xs btn-default" href={r.id === active ? viewer : `${viewer}&run=${r.id}`}><i className="fa fa-splat"></i> {_("View")}</a>
+    const inProgress = ls6.run && ls6.run.active ? ls6.run : null;
+    if (!versions.length && !inProgress){
+      return <p className="splat-versions-empty">{_("This task has no splat model yet. Train one on LS6 or upload a model.")}</p>;
+    }
+    const maxPinned = ls6.max_pinned || 3;
+    const pinnedCount = versions.filter(r => r.pinned).length;
+    const busy = this.state.ls6Busy || this.state.deleting;
+    return <table className="table table-condensed splat-versions">
+      <thead><tr>
+        <th></th><th>{_("Created")}</th><th>{_("Quality")}</th><th className="hidden-xs">{_("Image size")}</th><th className="hidden-xs">{_("Size")}</th><th></th>
+      </tr></thead>
+      <tbody>
+        {inProgress ? <tr className="in-progress">
+          <td><i className="fa fa-circle-notch fa-spin fa-fw"></i></td>
+          <td>{new Date(inProgress.created_at).toLocaleString()}</td>
+          <td>{this.versionLabel(inProgress)}</td>
+          <td className="hidden-xs">{(inProgress.settings || {}).image_size || _("original")}</td>
+          <td className="hidden-xs"></td>
+          <td className="version-actions"><em>{_(LS6_STATE_LABELS[inProgress.state] || inProgress.state)}</em></td>
+        </tr> : null}
+        {versions.map(r => <tr key={r.id} className={r.id === active ? "active-version" : ""}>
+          <td>{r.id === active ? <i className="fa fa-check-circle fa-fw" title={_("Shown in the 3D view")}></i> : null}
+              {r.pinned ? <i className="fa fa-thumbtack fa-fw" title={_("Pinned: never removed automatically")}></i> : null}</td>
+          <td>{new Date(r.created_at).toLocaleString()}</td>
+          <td>{this.versionLabel(r)}</td>
+          <td className="hidden-xs">{r.backend === 'upload' ? "" : ((r.settings || {}).image_size || _("original"))}</td>
+          <td className="hidden-xs" title={r.ply_bytes ? interpolate(_("Model %(model)s, training output %(ply)s"), {model: Utils.bytesToSize(r.model_bytes), ply: Utils.bytesToSize(r.ply_bytes)}) : ""}>
+            {r.model_bytes ? Utils.bytesToSize(r.model_bytes) : ""}</td>
+          <td className="version-actions">
+            <a className="btn btn-xs btn-default" href={this.viewerUrl(r.id === active ? null : r.id)} title={_("View in 3D")}><i className="fa fa-splat"></i></a>
+            {r.ply_bytes ? <a className="btn btn-xs btn-default" href={this.apiUrl(`runs/${r.id}/model.ply`)} title={_("Download the trained PLY")}><i className="fa fa-download"></i></a> : null}
             {this.props.canEdit && r.id !== active ?
-              <button type="button" className="btn btn-xs btn-default" disabled={this.state.ls6Busy} onClick={() => this.handleActivateVersion(r)}>{_("Make active")}</button> : null}
+              <button type="button" className="btn btn-xs btn-default" disabled={busy} onClick={() => this.handleActivateVersion(r)}>{_("Make active")}</button> : null}
             {this.props.canEdit ?
-              <button type="button" className="btn btn-xs btn-danger" disabled={this.state.deleting} onClick={() => this.handleDeleteVersion(r)}><i className="fa fa-trash"></i></button> : null}
-          </span>
-        </li>)}
-      </ul>
-    </div>;
+              <button type="button" className={"btn btn-xs " + (r.pinned ? "btn-info" : "btn-default")} disabled={busy || (!r.pinned && pinnedCount >= maxPinned)}
+                title={r.pinned ? _("Unpin") : (pinnedCount >= maxPinned ? interpolate(_("At most %(count)s versions can be pinned"), {count: maxPinned}) : _("Pin: keep this version when older ones are removed automatically"))}
+                onClick={() => this.handlePinVersion(r)}><i className="fa fa-thumbtack"></i></button> : null}
+            {this.props.canEdit ?
+              <button type="button" className="btn btn-xs btn-danger" disabled={busy} title={_("Delete this version")} onClick={() => this.handleDeleteVersion(r)}><i className="fa fa-trash"></i></button> : null}
+          </td>
+        </tr>)}
+      </tbody>
+    </table>;
   }
 
   handleClose = () => {
@@ -449,6 +513,8 @@ class SplatsDialog extends React.Component {
     }, 500);
   }
 
+  // --- LS6 training -----------------------------------------------------------
+
   ls6Error = (e) => {
     const resp = e.responseJSON || {};
     if (resp.signin_required) this.setState({signinUrl: resp.signin_url || this.state.signinUrl});
@@ -458,7 +524,9 @@ class SplatsDialog extends React.Component {
   loadLs6 = () => {
     $.getJSON(this.apiUrl("runs")).done(data => {
       if (!this._mounted) return;
-      this.setState({ls6: data, signinUrl: data.signin_url || null});
+      const update = {ls6: data, signinUrl: data.signin_url || null, hasModel: !!data.active_run_id || this.state.hasModel};
+      if (!data.enabled && this.state.tab === 'train' && !this._tabChosen) update.tab = 'versions';
+      this.setState(update);
       this.scheduleLs6Sync(data.run);
       if (this.state.consoleOpen) this.loadConsole();
     }); // Ignore errors: the action simply stays hidden
@@ -475,6 +543,7 @@ class SplatsDialog extends React.Component {
     this.setState(state => ({ls6: {...state.ls6, run, runs: [run].concat(
       (state.ls6.runs || []).filter(r => r.id !== run.id))}, ls6Busy: false}));
     if (run.state === 'ready' && (!previous || previous.state !== 'ready')) this.handleModelAdded();
+    if (this.props.onRunChanged) this.props.onRunChanged(run);
     this.scheduleLs6Sync(run);
   }
 
@@ -490,13 +559,52 @@ class SplatsDialog extends React.Component {
       });
   }
 
+  presets = () => {
+    return (this.state.ls6 && this.state.ls6.presets) || CLIENT_PRESETS;
+  }
+
+  currentPreset = () => {
+    const presets = this.presets();
+    const train = this.state.train;
+    return PRESET_ORDER.find(name => presets[name] &&
+      Object.keys(presets[name]).every(k => parseInt(train[k]) === presets[name][k])) || 'custom';
+  }
+
+  applyPreset = (name) => {
+    const bundle = this.presets()[name];
+    if (!bundle) return;
+    this.setState(state => ({train: {...state.train, ...bundle}}));
+  }
+
+  setLever = (key, value) => {
+    this.setState(state => ({train: {...state.train, [key]: value}}));
+  }
+
+  estimateSeconds = () => {
+    const train = this.state.train;
+    const images = this.props.task.images_count || 0;
+    const size = parseInt(train.image_size) || ESTIMATE.originalSize;
+    const area = Math.pow(size / ESTIMATE.referenceSize, 2);
+    const iterations = parseInt(train.num_iterations) || 0;
+    return ESTIMATE.setupSeconds + images * ESTIMATE.prepSecondsPerImage * area + iterations * ESTIMATE.secondsPerIteration * area;
+  }
+
+  formatDuration = (seconds) => {
+    const minutes = Math.max(1, Math.round(seconds / 60));
+    if (minutes < 60) return interpolate(_("about %(minutes)s min"), {minutes});
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest ? interpolate(_("about %(hours)s h %(minutes)s min"), {hours, minutes: rest}) : interpolate(_("about %(hours)s h"), {hours});
+  }
+
   handleTrainLs6 = () => {
+    const train = this.state.train;
     this.setState({ls6Busy: true, error: ""});
     $.ajax({url: this.apiUrl("runs"), type: 'POST', dataType: 'json',
-      data: {num_iterations: this.state.trainIterations, image_size: this.state.trainImageSize,
-             sh_degree: this.state.trainShDegree, max_gaussians: this.state.trainMaxGaussians,
-             densify_until: this.state.trainDensifyUntil, seed_points: this.state.trainSeedPoints,
-             validate: this.state.trainValidate ? 1 : 0}})
+      data: {num_iterations: train.num_iterations, image_size: train.image_size,
+             sh_degree: train.sh_degree, max_gaussians: train.max_gaussians,
+             densify_until: train.densify_until, seed_points: train.seed_points,
+             validate: train.validate ? 1 : 0, preset: this.currentPreset()}})
       .done(resp => { if (this._mounted) {
         this.applyLs6Run(resp.run);
         this.selectConsoleRun(resp.run.id);
@@ -570,7 +678,7 @@ class SplatsDialog extends React.Component {
         <label>{_("Training attempt")}
           <select value={run.id} onChange={e => this.selectConsoleRun(e.target.value)}>
             {runs.map(r => <option key={r.id} value={r.id}>
-              {r.created_at} — {(r.settings || {}).num_iterations} {_("iterations")} — {r.state}
+              {new Date(r.created_at).toLocaleString()} — {this.versionLabel(r)} — {r.state}
             </option>)}
           </select>
         </label>
@@ -580,7 +688,7 @@ class SplatsDialog extends React.Component {
           else this.setState({consoleError: _("Cannot copy logs. Use Download logs.")});
         }}>{_("Copy visible logs")}</button>
         <a className="btn btn-default" href={this.apiUrl(`runs/${run.id}/output`) + '?download=1'}>{_("Download logs")}</a>
-        <label><input type="checkbox" checked={this.state.consoleFollow} onChange={e => this.setState({consoleFollow: e.target.checked})} /> {_("Follow output")}</label>
+        <label className="splat-checkbox"><input type="checkbox" checked={this.state.consoleFollow} onChange={e => this.setState({consoleFollow: e.target.checked})} /> {_("Follow output")}</label>
         {this.state.consoleError ? <p role="alert">{this.state.consoleError}</p> : null}
         <pre ref={el => { this.consoleElement = el; }} tabIndex="0" aria-label={_("Training output")}
           onScroll={e => { const el = e.currentTarget;
@@ -591,19 +699,63 @@ class SplatsDialog extends React.Component {
     </div>;
   }
 
-  renderLs6() {
-    const { ls6, ls6Busy, signinUrl } = this.state;
-    if (!ls6 || !ls6.enabled) return "";
+  renderTrainingSettings(active) {
+    const train = this.state.train;
+    const preset = this.currentPreset();
+    const names = PRESET_ORDER.filter(name => this.presets()[name]);
+    return <div className="splat-training-settings">
+      <div className="splat-presets">
+        <div className="btn-group" role="group" aria-label={_("Quality preset")}>
+          {names.map(name => <button key={name} type="button" disabled={active}
+            className={"btn btn-sm " + (preset === name ? "btn-primary" : "btn-default")}
+            onClick={() => this.applyPreset(name)}>{_(PRESET_LABELS[name])}</button>)}
+          {preset === 'custom' ? <button type="button" className="btn btn-sm btn-primary" disabled>{_(PRESET_LABELS.custom)}</button> : null}
+        </div>
+        <span className="preset-hint">{_(PRESET_HINTS[preset])}</span>
+      </div>
+      <a href="javascript:void(0)" className="advanced-toggle" onClick={() => this.setState({showAdvancedTraining: !this.state.showAdvancedTraining})}>
+        <i className={"fa fa-fw " + (this.state.showAdvancedTraining ? "fa-caret-down" : "fa-caret-right")}></i> {_("Advanced")}
+      </a>
+      {this.state.showAdvancedTraining ? <div className="splat-training-advanced">
+        <label>{_("Iterations")} <input type="number" min="1" max="30000" step="500" value={train.num_iterations} disabled={active}
+          onChange={e => this.setLever('num_iterations', e.target.value)} /></label>
+        <label title={_("Longest side of the training images in pixels. 0 keeps the original size.")}>{_("Maximum image size")} <input type="number" min="0" max="4096" step="128" value={train.image_size} disabled={active}
+          onChange={e => this.setLever('image_size', e.target.value)} /></label>
+        <label title={_("Spherical harmonics degree. 3 captures view-dependent color; 1 or 2 give a smaller model.")}>{_("Color detail")}
+          <select value={train.sh_degree} disabled={active} onChange={e => this.setLever('sh_degree', parseInt(e.target.value))}>
+            <option value="1">{_("Low (1)")}</option><option value="2">{_("Medium (2)")}</option><option value="3">{_("Full (3)")}</option>
+          </select></label>
+        <label title={_("Upper bound on the number of splats. 0 removes the limit.")}>{_("Maximum splats")}
+          <input type="number" min="0" max="20000000" step="100000" value={train.max_gaussians} disabled={active}
+            onChange={e => this.setLever('max_gaussians', e.target.value)} /></label>
+        <label title={_("Iteration after which no new splats are created. 0 uses OpenSplat's default (half of the iterations, at most 15000).")}>{_("Densify until")}
+          <input type="number" min="0" max="30000" step="500" value={train.densify_until} disabled={active}
+            onChange={e => this.setLever('densify_until', e.target.value)} /></label>
+        <label title={_("Points sampled from the task's dense point cloud to seed the model.")}>{_("Seed points")}
+          <input type="number" min="10000" max="2000000" step="25000" value={train.seed_points} disabled={active}
+            onChange={e => this.setLever('seed_points', e.target.value)} /></label>
+        <label className="splat-checkbox" title={_("Withhold one random photo from training and report the model's error on it in the console.")}>
+          <input type="checkbox" checked={!!train.validate} disabled={active}
+            onChange={e => this.setLever('validate', e.target.checked)} /> {_("Validate on a held-out photo")}
+        </label>
+      </div> : null}
+    </div>;
+  }
 
-    const { hasPointCloud, hasCameras } = this.assetsInfo();
+  renderTrainTab() {
+    const { ls6, ls6Busy, signinUrl } = this.state;
+    if (!ls6) return <div className="processing-splats"><i className="fa fa-circle-notch fa-spin fa-fw"></i></div>;
+    if (!ls6.enabled) return <p>{_("Training on LS6 is not enabled on this server. You can still upload a model under Versions.")}</p>;
+
+    const { hasPointCloud, hasCameras, missingImages } = this.assetsInfo();
     const run = ls6.run;
     const active = run && run.active;
-    const canTrain = this.props.canEdit && hasPointCloud && hasCameras && !this.assetsInfo().missingImages;
+    const canTrain = this.props.canEdit && hasPointCloud && hasCameras && !missingImages;
     const cancelable = this.props.canEdit && active && run.is_owner && ['preparing', 'awaiting_signin', 'submitting', 'submission_unknown', 'queued', 'running', 'result_ready', 'cancel_pending'].indexOf(run.state) !== -1;
 
     return (
       <div className="ls6-training">
-        <h5>{_("Train on LS6")}</h5>
+        {this.renderAlerts()}
         {run && !(run.state === 'ready' && !active) ?
           <p className={"ls6-status ls6-" + run.state}>
             {active ? <i className="fa fa-circle-notch fa-spin fa-fw"></i> : ""} {_(LS6_STATE_LABELS[run.state] || run.state)}
@@ -616,47 +768,64 @@ class SplatsDialog extends React.Component {
         {active && !run.is_owner ? <p>{_("Another user started this run.")}</p> : ""}
         {run && run.phase ? <p>{_("Phase")}: {run.phase}
           {run.progress ? ` (${run.progress.iteration} / ${run.progress.total})` : ''}</p> : null}
-        {canTrain ? <div className="splat-training-settings">
-          <label>{_("Iterations")} <input type="number" min="1" max="30000" value={this.state.trainIterations} disabled={active}
-            onChange={e => this.setState({trainIterations: e.target.value})} /></label>
-          <label>{_("Maximum image size")} <input type="number" min="0" max="4096" value={this.state.trainImageSize} disabled={active}
-            onChange={e => this.setState({trainImageSize: e.target.value})} /></label>
-          <a href="javascript:void(0)" className="advanced-toggle" onClick={() => this.setState({showAdvancedTraining: !this.state.showAdvancedTraining})}>
-            <i className={"fa fa-fw " + (this.state.showAdvancedTraining ? "fa-caret-down" : "fa-caret-right")}></i> {_("Advanced")}
-          </a>
-          {this.state.showAdvancedTraining ? <div className="splat-training-advanced">
-            <label title={_("Spherical harmonics degree. 3 captures view-dependent color; 1 or 2 give a smaller model.")}>{_("Color detail")}
-              <select value={this.state.trainShDegree} disabled={active} onChange={e => this.setState({trainShDegree: parseInt(e.target.value)})}>
-                <option value="1">{_("Low (1)")}</option><option value="2">{_("Medium (2)")}</option><option value="3">{_("Full (3)")}</option>
-              </select></label>
-            <label title={_("Upper bound on the number of splats. 0 removes the limit.")}>{_("Maximum splats")}
-              <input type="number" min="0" max="20000000" step="100000" value={this.state.trainMaxGaussians} disabled={active}
-                onChange={e => this.setState({trainMaxGaussians: e.target.value})} /></label>
-            <label title={_("Iteration after which no new splats are created. 0 uses OpenSplat's default (half of the iterations, at most 15000).")}>{_("Densify until")}
-              <input type="number" min="0" max="30000" step="500" value={this.state.trainDensifyUntil} disabled={active}
-                onChange={e => this.setState({trainDensifyUntil: e.target.value})} /></label>
-            <label title={_("Points sampled from the task's dense point cloud to seed the model.")}>{_("Seed points")}
-              <input type="number" min="10000" max="2000000" step="25000" value={this.state.trainSeedPoints} disabled={active}
-                onChange={e => this.setState({trainSeedPoints: e.target.value})} /></label>
-            <label className="checkbox-inline" title={_("Withhold one random photo from training and report the model's error on it in the console.")}>
-              <input type="checkbox" checked={this.state.trainValidate} disabled={active}
-                onChange={e => this.setState({trainValidate: e.target.checked})} /> {_("Validate on a held-out photo")}
-            </label>
-          </div> : null}
-        </div> : null}
-        {canTrain ?
+        {!this.props.canEdit ? <p>{_("You don't have permission to train a model for this task.")}</p> : null}
+        {canTrain ? this.renderTrainingSettings(active) : null}
+        {canTrain ? <div className="splat-train-actions">
           <button type="button" className="btn btn-primary" onClick={this.handleTrainLs6} disabled={ls6Busy || active}>
             <i className={ls6Busy ? "fa fa-circle-notch fa-spin fa-fw" : "fa fa-bolt fa-fw"}></i> {_("Train on LS6")}
           </button>
-        : ""}
+          {cancelable ?
+            <button type="button" className="btn btn-default" onClick={this.handleCancelLs6} disabled={ls6Busy}>{_("Cancel")}</button>
+          : ""}
+          {!active ? <span className="time-hint" title={_("A rough estimate from previous runs on LS6. Time waiting in the queue is not included.")}>
+            <i className="far fa-clock"></i> {interpolate(_("Estimated training time: %(time)s (plus queue wait)"), {time: this.formatDuration(this.estimateSeconds())})}
+          </span> : null}
+        </div> : ""}
         {this.renderTrainingConsole()}
-        {cancelable ?
-          <button type="button" className="btn btn-default" onClick={this.handleCancelLs6} disabled={ls6Busy}>
-            {_("Cancel")}
-          </button>
-        : ""}
       </div>
     );
+  }
+
+  renderVersionsTab() {
+    const { canEdit } = this.props;
+    const { uploading, processing } = this.state;
+    const { hasPointCloud, hasCameras } = this.assetsInfo();
+    return <div className="splat-versions-tab">
+      {this.renderVersionsTable()}
+      {canEdit ? <div className="splats-upload-area">
+        <button ref={(el) => (this.uploadBtn = el)} disabled={uploading || processing || !hasPointCloud} type="button" className="btn btn-default"
+          title={!hasPointCloud ? _("Uploading a splats model requires a point cloud.") : ""}>
+          <i className="glyphicon glyphicon-upload"></i> {_('Upload a model')}
+        </button>
+        <span className="upload-hint">{ACCEPTED_EXTENSIONS.replace(/,/g, ", ")}</span>
+        {uploading && (
+          <div className="upload-progress-area">
+            <UploadProgressBar
+              progress={this.state.progress}
+              totalBytes={this.state.totalBytes}
+              totalBytesSent={this.state.totalBytesSent}
+              totalCount={1}
+              format={(perc) => {
+                if (parseFloat(perc) === 100) return _("Finalizing... please wait");
+                return `${perc}%`;
+              }}
+            />
+            <button type="button" className="btn btn-danger btn-sm" onClick={this.handleCancel}>
+              <i className="glyphicon glyphicon-remove-circle"></i> {_('Cancel')}
+            </button>
+          </div>
+        )}
+      </div> : null}
+      {hasCameras || hasPointCloud ? <div className="train-elsewhere">
+        <a href="javascript:void(0)" className="advanced-toggle" onClick={() => this.setState({showTrainElsewhere: !this.state.showTrainElsewhere})}>
+          <i className={"fa fa-fw " + (this.state.showTrainElsewhere ? "fa-caret-down" : "fa-caret-right")}></i> {_("Train elsewhere")}
+        </a>
+        {this.state.showTrainElsewhere ? <div>
+          {this.renderAlerts()}
+          {this.renderSteps()}
+        </div> : null}
+      </div> : null}
+    </div>;
   }
 
   assetsInfo() {
@@ -702,38 +871,13 @@ class SplatsDialog extends React.Component {
     ];
   }
 
-  renderModelActions() {
-    const { deleting } = this.state;
-
-    return (
-      <div className="model-actions">
-        <p>
-          {_("A splats model has been added.")}
-        </p>
-        <a className="btn btn-primary" href={`/3d/project/${this.props.projectId}/task/${this.props.task.id}/?t=splats`}>
-          <i className="fa fa-splat"></i> {_("View in 3D")}
-        </a>
-        {this.props.canEdit ? [
-          <button key="upload" type="button" className="btn btn-default" disabled={!this.assetsInfo().hasPointCloud} onClick={() => this.setState({showSteps: true})}>
-            <i className="glyphicon glyphicon-upload"></i> {_("Upload New")}
-          </button>,
-          <button key="delete" type="button" className="btn btn-danger" onClick={this.handleDeleteModel} disabled={deleting} title={_("Delete the active version")}>
-            <i className={deleting ? "fa fa-circle-notch fa-spin" : "fa fa-trash"}></i>
-          </button>
-        ] : ""}
-        {this.renderVersions()}
-      </div>
-    );
-  }
-
   renderSteps() {
-    const { canEdit } = this.props;
-    const { exporting, exportProgress, showResizeOptions, resizeMode, uploading, processing } = this.state;
-    const { hasPointCloud, hasCameras } = this.assetsInfo();
+    const { exporting, exportProgress, showResizeOptions, resizeMode } = this.state;
+    const { hasCameras } = this.assetsInfo();
     const downloadDisabled = !hasCameras || exporting;
 
     return (
-      <div style={{display: this.state.showSteps && !processing && !this.state.checkingShots ? "block" : "none"}}>
+      <div>
                 <div className="splats-step theme-border-highlight-9">
                   <div className="step-number step-button theme-background-highlight">1</div>
                   <div className="step-body">
@@ -792,53 +936,25 @@ class SplatsDialog extends React.Component {
                 </div>
 
                 <div className="splats-step last">
-                  <div className="step-number step-button theme-background-highlight">3</div>
+                  <div className="step-number theme-background-highlight">3</div>
                   <div className="step-body">
-                    {!canEdit ?
-                      <p>{_("You don't have permission to upload a splats model to this task.")}</p>
-                    :
-                      <div className="splats-upload-area">
-                        <button
-                          ref={(el) => (this.uploadBtn = el)}
-                          disabled={uploading || processing || !hasPointCloud}
-                          type="button"
-                          className="btn btn-primary"
-                        >
-                          <i className="glyphicon glyphicon-upload"></i> {_('Upload Splats Model')}
-                        </button>
-                        <span className="upload-hint">{ACCEPTED_EXTENSIONS.replace(/,/g, ", ")}</span>
-                        {uploading && (
-                          <div className="upload-progress-area">
-                            <UploadProgressBar
-                              progress={this.state.progress}
-                              totalBytes={this.state.totalBytes}
-                              totalBytesSent={this.state.totalBytesSent}
-                              totalCount={1}
-                              format={(perc) => {
-                                if (parseFloat(perc) === 100) return _("Finalizing... please wait");
-                                return `${perc}%`;
-                              }}
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm"
-                              onClick={this.handleCancel}
-                            >
-                              <i className="glyphicon glyphicon-remove-circle"></i> {_('Cancel')}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    }
+                    <p>{this.props.canEdit ? _("Upload the trained model with the button above. It becomes a new version of this task's splats.")
+                                           : _("You don't have permission to upload a splats model to this task.")}</p>
                   </div>
                 </div>
       </div>
     );
   }
 
+  switchTab = (tab) => {
+    this._tabChosen = true;
+    this.setState({tab});
+  }
+
   render() {
-    const { processing, checkingShots, showSteps } = this.state;
-    const { hasPointCloud, hasCameras } = this.assetsInfo();
+    const { processing, checkingShots, tab, ls6 } = this.state;
+    const inProgress = ls6 && ls6.run && ls6.run.active;
+    const versionCount = this.versions().length;
 
     return (
       <div ref={(el) => (this.modal = el)} className="modal splats-dialog" tabIndex="-1" data-backdrop="static">
@@ -852,6 +968,21 @@ class SplatsDialog extends React.Component {
             </div>
             <div className="modal-body">
               <ErrorMessage bind={[this, 'error']} />
+              <ul className="nav nav-tabs splat-tabs" role="tablist">
+                <li role="presentation" className={tab === 'train' ? "active" : ""}>
+                  <a href="javascript:void(0)" role="tab" onClick={() => this.switchTab('train')}>
+                    <i className="fa fa-bolt fa-fw"></i> {_("Train")}{inProgress ? <i className="fa fa-circle-notch fa-spin fa-fw tab-busy" title={_(LS6_STATE_LABELS[ls6.run.state] || ls6.run.state)}></i> : null}
+                  </a>
+                </li>
+                <li role="presentation" className={tab === 'versions' ? "active" : ""}>
+                  <a href="javascript:void(0)" role="tab" onClick={() => this.switchTab('versions')}>
+                    <i className="fa fa-layer-group fa-fw"></i> {_("Versions")}{versionCount ? <span className="badge">{versionCount}</span> : null}
+                  </a>
+                </li>
+                {this.state.hasModel ? <li role="presentation" className="pull-right">
+                  <a href={this.viewerUrl(null)} className="view-3d"><i className="fa fa-splat"></i> {_("View in 3D")}</a>
+                </li> : null}
+              </ul>
               {processing && (
                 <div className="processing-splats">
                   {_("Processing splats model... this might take a bit")} <i className="fa fa-circle-notch fa-spin fa-fw"></i>
@@ -862,10 +993,8 @@ class SplatsDialog extends React.Component {
                   <i className="fa fa-circle-notch fa-spin fa-fw"></i>
                 </div>
               )}
-              {!processing && !checkingShots ? this.renderLs6() : ""}
-              {!showSteps && !processing && !checkingShots ? this.renderModelActions() : ""}
-              {showSteps && !processing && !checkingShots ? this.renderAlerts() : ""}
-              {showSteps && !processing && !checkingShots && (hasCameras || hasPointCloud) ? this.renderSteps() : ""}
+              {!processing && !checkingShots && tab === 'train' ? this.renderTrainTab() : ""}
+              {!processing && !checkingShots && tab === 'versions' ? this.renderVersionsTab() : ""}
             </div>
             <div className="modal-footer">
               <button type="button" className="btn btn-default" onClick={this.handleClose}>

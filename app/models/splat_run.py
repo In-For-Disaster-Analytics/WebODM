@@ -48,6 +48,10 @@ class SplatRun(models.Model):
     output_path = models.CharField(max_length=1024, blank=True, default='')
     model_path = models.CharField(max_length=1024, blank=True, default='',
                                   help_text="The converted model for this version, relative to the task assets directory")
+    model_bytes = models.BigIntegerField(default=0, help_text="Size of the converted model in bytes")
+    pinned = models.BooleanField(default=False, help_text="A pinned version is never evicted by retention")
+    preset = models.CharField(max_length=16, blank=True, default='',
+                              help_text="fast, balanced, best or custom; the resolved settings are what trained")
     conversion_celery_id = models.CharField(max_length=64, blank=True, default='')
     error = models.TextField(blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)

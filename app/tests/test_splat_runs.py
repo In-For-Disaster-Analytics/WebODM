@@ -465,6 +465,119 @@ class TestSplatRuns(BootTestCase):
         self.assertFalse(by_id[str(first.id)]['is_active_model'])
         self.assertEqual(by_id[str(first.id)]['model_path'], first.model_path)
 
+    def test_preset_is_recorded_only_when_the_settings_match_it(self):
+        balanced = dict(opensplat.PRESETS['balanced'])
+        # A true claim is kept
+        res = self.api.post(self.url(), dict(balanced, preset='balanced'), format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+        self.assertEqual(res.data['run']['preset'], 'balanced')
+        SplatRun.objects.update(state=SplatRun.CANCELED)
+        # A false claim becomes custom
+        res = self.api.post(self.url(), dict(balanced, preset='fast'), format='json')
+        self.assertEqual(res.data['run']['preset'], 'custom')
+        SplatRun.objects.update(state=SplatRun.CANCELED)
+        # No claim, but the levers match a preset: recognized; validate/densify do not break the match
+        res = self.api.post(self.url(), dict(opensplat.PRESETS['fast'], validate=1), format='json')
+        self.assertEqual(res.data['run']['preset'], 'fast')
+        SplatRun.objects.update(state=SplatRun.CANCELED)
+        res = self.api.post(self.url(), dict(opensplat.PRESETS['fast'], sh_degree=3), format='json')
+        self.assertEqual(res.data['run']['preset'], 'custom')
+        # The list ships the table and the limits the dialog needs
+        data = self.api.get(self.url()).data
+        self.assertEqual(data['presets'], opensplat.PRESETS)
+        self.assertEqual((data['max_pinned'], data['keep_versions']), (opensplat.MAX_PINNED, opensplat.KEEP_VERSIONS))
+
+    def test_pinned_versions_survive_retention_and_are_capped(self):
+        runs = [self.import_version(bytes(str(i), 'ascii'), 'job-{}'.format(i)) for i in range(4)]
+        oldest = runs[0]
+        res = self.api.post(self.url("/{}/pin".format(oldest.id)), {'pinned': 1})
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res.data['run']['pinned'])
+        # Only versions with a model can be pinned
+        failed = self.make_run(state=SplatRun.FAILED, tapis_job_uuid='job-x')
+        self.assertEqual(self.api.post(self.url("/{}/pin".format(failed.id))).status_code, status.HTTP_409_CONFLICT)
+        # Cap of MAX_PINNED per task
+        for run in runs[1:opensplat.MAX_PINNED]:
+            self.assertEqual(self.api.post(self.url("/{}/pin".format(run.id))).status_code, status.HTTP_200_OK)
+        res = self.api.post(self.url("/{}/pin".format(runs[opensplat.MAX_PINNED].id)))
+        self.assertEqual(res.status_code, status.HTTP_409_CONFLICT)
+        # Re-pinning an already pinned version is fine; unpinning frees a slot
+        self.assertEqual(self.api.post(self.url("/{}/pin".format(oldest.id))).status_code, status.HTTP_200_OK)
+        res = self.api.post(self.url("/{}/pin".format(runs[1].id)), {'pinned': 0})
+        self.assertFalse(res.data['run']['pinned'])
+        self.assertEqual(self.api.post(self.url("/{}/pin".format(runs[opensplat.MAX_PINNED].id))).status_code, status.HTTP_200_OK)
+        # Retention: with keep=0 every trained version goes except the active one and the pinned ones
+        newest = self.import_version(b'new', 'job-new')
+        removed = opensplat.apply_retention(self.task, keep=0)
+        pinned_ids = set(self.task.splat_runs.filter(pinned=True).values_list('id', flat=True))
+        self.assertTrue(pinned_ids)
+        self.assertFalse(pinned_ids & set(removed))
+        self.assertIn(runs[1].id, removed)           # unpinned, old
+        self.assertNotIn(newest.id, removed)         # active
+        for run in runs:
+            run.refresh_from_db()
+            self.assertEqual(run.state, SplatRun.READY if run.pinned else SplatRun.REMOVED)
+        # The user can still delete a pinned version explicitly
+        self.assertEqual(self.api.post(self.url("/{}/delete".format(oldest.id))).status_code, status.HTTP_200_OK)
+        # Another task's run id is a 404 for pin too
+        other = self.make_run(task=self.make_task(self.project), state=SplatRun.READY, tapis_job_uuid='job-o')
+        self.assertEqual(self.api.post(self.url("/{}/pin".format(other.id))).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_model_sizes_and_ply_download(self):
+        run = self.import_version(b'one', 'job-1')
+        self.assertEqual(run.model_bytes, 3)
+        data = self.api.get(self.url()).data
+        entry = next(r for r in data['runs'] if r['id'] == str(run.id))
+        self.assertEqual((entry['model_bytes'], entry['ply_bytes']), (3, len(b'ply-data')))
+        # The trained PLY downloads as an attachment
+        res = self.api.get(self.url("/{}/model.ply".format(run.id)))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('attachment', res['Content-Disposition'])
+        self.assertIn('.ply', res['Content-Disposition'])
+        body = b''.join(res.streaming_content) if getattr(res, 'streaming_content', None) is not None else res.content
+        self.assertEqual(body, b'ply-data')
+        # A project viewer can download it too; an outsider cannot see the task
+        viewer = User.objects.create_user("viewer2", password="pw")
+        assign_perm('view_project', viewer, self.project)
+        c = APIClient()
+        c.force_authenticate(user=viewer)
+        self.assertEqual(c.get(self.url("/{}/model.ply".format(run.id))).status_code, status.HTTP_200_OK)
+        outsider = User.objects.create_user("outsider2", password="pw")
+        c.force_authenticate(user=outsider)
+        self.assertIn(c.get(self.url("/{}/model.ply".format(run.id))).status_code, (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND))
+        # An uploaded version has no training output; a cleaned output directory is reported, not guessed
+        uploaded = opensplat.install_uploaded_model(self.task, self.user, self._tmp_model(b'up'))
+        self.assertEqual(self.api.get(self.url("/{}/model.ply".format(uploaded.id))).status_code, status.HTTP_404_NOT_FOUND)
+        shutil.rmtree(opensplat.run_output_dir(run))
+        self.assertEqual(self.api.get(self.url("/{}/model.ply".format(run.id))).status_code, status.HTTP_404_NOT_FOUND)
+        entry = next(r for r in self.api.get(self.url()).data['runs'] if r['id'] == str(run.id))
+        self.assertEqual(entry['ply_bytes'], 0)
+
+    def _tmp_model(self, content):
+        path = os.path.join(self.root, 'upload-{}.rad'.format(len(content)))
+        with open(path, 'wb') as f:
+            f.write(content)
+        return path
+
+    def test_active_poll_is_lightweight(self):
+        # No run: nothing to show, and a legacy model is NOT adopted by the poll
+        model = self.task.get_asset_file_or_stream('splats.rad')
+        os.makedirs(os.path.dirname(model), exist_ok=True)
+        with open(model, 'wb') as f:
+            f.write(b'legacy')
+        res = self.api.get(self.url("?active=1"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIsNone(res.data['run'])
+        self.assertNotIn('runs', res.data)
+        self.assertEqual(self.task.splat_runs.count(), 0)
+        # An in-progress run is reported with its progress; finished runs are not
+        run = self.make_run(state=SplatRun.RUNNING, tapis_job_uuid='job-1', progress={'iteration': 10, 'total': 100})
+        res = self.api.get(self.url("?active=1"))
+        self.assertEqual(res.data['run']['id'], str(run.id))
+        self.assertEqual(res.data['run']['progress'], {'iteration': 10, 'total': 100})
+        SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.FAILED)
+        self.assertIsNone(self.api.get(self.url("?active=1")).data['run'])
+
     def test_activate_switches_the_materialized_model_under_the_pointer(self):
         first = self.import_version(b'one', 'job-1')
         self.import_version(b'two', 'job-2')

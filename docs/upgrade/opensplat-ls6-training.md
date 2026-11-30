@@ -53,6 +53,41 @@ duplication keep reading. A new import or upload becomes active automatically.
   by default.
 - A run's input snapshot is removed as soon as it is READY; its training output stays until the
   version is deleted. Deleting a task removes its runs' remaining directories on the splat roots.
+- `POST …/splats/runs/<id>/pin` with `pinned=1|0` marks a version **pinned**: retention never evicts
+  it (the user can still delete it). At most 3 pinned versions per task (409 beyond that); only a
+  version with a model can be pinned.
+- `GET …/splats/runs/<id>/model.ply` downloads the trained PLY kept with a version (anyone who can
+  view the task). Uploaded versions and versions whose output directory is gone answer 404. The run
+  list reports `ply_bytes` (0 when unavailable) and `model_bytes` (the converted model).
+- `GET …/splats/runs?active=1` is the lightweight poll behind the task card's training chip: only the
+  in-progress run and the pointer, no list, no adoption, no file access. The card asks it once on
+  mount for completed tasks that have a point cloud and cameras, then every 15 s while a run is active.
+- The 3D view shows a version selector when the task has more than one version; switching replaces
+  the loaded model in place and updates the `run` parameter in the address bar.
+
+## Presets
+
+The Splats dialog has two tabs. **Train** offers three quality presets, which are bundles of the
+training levers below, plus an **Advanced** section that exposes every lever; changing a lever shows
+**Custom**. The run records the preset it matched (`preset` = `fast`, `balanced`, `best` or `custom`);
+the server verifies the name against the resolved settings, so the label can never disagree with what
+trained. **Versions** lists every version (created, quality, image size, size on disk) with View,
+Download PLY, Make active, Pin and Delete, an **Upload a model** button and a collapsed
+**Train elsewhere** section with the offline steps.
+
+| Preset | iterations | image size | color detail (SH) | seed points | max splats |
+|---|---|---|---|---|---|
+| Fast | 7000 | 1920 | 1 | 125000 | 2000000 |
+| Balanced (default) | 15000 | 2560 | 2 | 250000 | 5000000 |
+| Best | 30000 | 3840 | 3 | 500000 | unlimited |
+
+The table lives in `app/services/opensplat.py` (`PRESETS`) and is sent with the run list. These are
+the starting values from the design spec; one run per preset on the acceptance task is still owed
+before they are frozen. The dialog shows an estimated training time next to the button, computed
+from constants measured on three production runs (node setup about 3 min, preparation about 0.4 s per
+image, training about 0.065 s per iteration at 1920 px, scaled by image area); queue wait is not
+included and the figure is labelled as an estimate. Note that **Best** on a large dataset can approach
+the 4 hour job limit of the `gpu-a100-small` profile.
 
 ## Job lifecycle
 

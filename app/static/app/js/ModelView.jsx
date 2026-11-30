@@ -156,6 +156,8 @@ class ModelView extends React.Component {
       showingSplats: false,
       initializingSplats: false,
       splatsLoadProgress: null,
+      splatRun: props.splatRun || "",   // the version being shown; "" = the task's active one
+      splatVersions: null,              // [{id, label, is_active_model}] once the run list has loaded
       selectedCamera: null,
       modalOpen: false,
       sidebarOpen: false,
@@ -815,8 +817,9 @@ this.pointCloudSource(pointCloud =>{
             if (!this.sparkRenderer) this.initSplatsRenderer();
 
             // Each version keeps an immutable file; the active one is also materialized at splats/model.rad
-            const url = this.props.splatRun ? `${this.assetsPath()}/splats/runs/${this.props.splatRun}/model.rad`
+            const url = this.state.splatRun ? `${this.assetsPath()}/splats/runs/${this.state.splatRun}/model.rad`
                                             : this.assetsPath() + '/splats/model.rad';
+            this.loadSplatVersions();
             const splats = new THREEdgs.SplatMesh({
                 url,
                 paged: true,
@@ -852,7 +855,7 @@ this.pointCloudSource(pointCloud =>{
 
             splats.initialized.catch(e => {
                 console.error(e);
-                this.setState({initializingSplats: false, error: this.props.splatRun ?
+                this.setState({initializingSplats: false, error: this.state.splatRun ?
                     _("Could not load this splat version. It may have been removed; open the task's current splats instead.") :
                     _("Could not load splats. This task doesn't seem to have a valid splats file.")});
             });
@@ -868,6 +871,44 @@ this.pointCloudSource(pointCloud =>{
       this.setPointCloudsVisible(true);
       this.setState({showingSplats: false});
     }
+  }
+
+  // The version list needs a signed-in user with access to the task; on a public share the
+  // selector simply stays hidden.
+  loadSplatVersions = () => {
+    if (this.props.public || this.state.splatVersions !== null) return;
+    $.getJSON(`${this.basePath()}/splats/runs`).done(data => {
+      const versions = (data.runs || []).filter(r => r.has_model).map(r => ({
+        id: r.id,
+        is_active_model: r.is_active_model,
+        label: `${new Date(r.created_at).toLocaleString()} — ` + (r.backend === 'upload' ? _("uploaded") :
+          (r.preset && r.preset !== 'custom' ? `${r.preset[0].toUpperCase()}${r.preset.slice(1)}, ` : "") +
+          interpolate(_("%(count)s iterations"), {count: (r.settings || {}).num_iterations}))
+      }));
+      this.setState({splatVersions: versions});
+    }).fail(() => this.setState({splatVersions: []}));
+  }
+
+  switchSplatVersion = (runId) => {
+    if (this.state.initializingSplats) return;
+    const versions = this.state.splatVersions || [];
+    const active = versions.find(v => v.is_active_model);
+    // The active version is addressed without a run id, so the URL stays valid after the next import
+    const splatRun = active && active.id === runId ? "" : runId;
+    if (splatRun === this.state.splatRun) return;
+
+    if (this.splatsReference){
+      viewer.scene.scene.remove(this.splatsReference);
+      if (typeof this.splatsReference.dispose === "function") this.splatsReference.dispose();
+      this.splatsReference = null;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("t", "splats");
+    if (splatRun) url.searchParams.set("run", splatRun);
+    else url.searchParams.delete("run");
+    window.history.replaceState({}, "", url.toString());
+
+    this.setState({splatRun, showingSplats: false, error: ""}, () => this.toggleSplats(true));
   }
 
   toggleTexturedModel = (show) => {
@@ -986,6 +1027,9 @@ this.pointCloudSource(pointCloud =>{
 
     const selectedModelType = this.getCurrentModelType();
     const initializing = initializingModel || initializingSplats;
+    const splatVersions = this.state.splatVersions || [];
+    const activeVersion = splatVersions.find(v => v.is_active_model);
+    const selectedVersion = this.state.splatRun || (activeVersion ? activeVersion.id : "");
 
     return (<div className={"model-view " + (this.state.sidebarOpen ? "sidebar-open" : "")}>
           <ErrorMessage bind={[this, "error"]} />
@@ -1006,6 +1050,12 @@ this.pointCloudSource(pointCloud =>{
                   className={"btn btn-sm " + (modelType.type === selectedModelType ? "btn-primary" : "btn-default")}><i className={modelType.icon + " fa-fw"}></i><span className="hidden-sm hidden-xs"> {modelType.label}</span></button>
               )}
             </div>
+            {selectedModelType === "splats" && splatVersions.length > 1 ?
+              <select className="form-control input-sm splat-version-selector" value={selectedVersion} disabled={initializing}
+                title={_("Splat version")} onChange={e => this.switchSplatVersion(e.target.value)}>
+                {splatVersions.map(v => <option key={v.id} value={v.id}>{v.label}{v.is_active_model ? ` (${_("active")})` : ""}</option>)}
+              </select>
+            : ""}
           </div>
           : ""}
 

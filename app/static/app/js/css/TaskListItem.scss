@@ -194,3 +194,10 @@
         }
     }
 }
+
+// In-progress LS6 splat training, next to the task name (fed by a dedicated lightweight poll)
+.task-list-item .splat-training-badge{
+    margin-left: 6px;
+    font-weight: normal;
+    vertical-align: middle;
+}
