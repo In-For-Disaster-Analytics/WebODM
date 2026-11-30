@@ -37,7 +37,7 @@ active (enforced by a partial unique index).
   unknown cameras, non-JPEGs, symlink escapes and over-limit inputs are rejected.
 * **Submission** uses the submitting user's valid Tapis token, loaded from the database inside
   the worker (tokens are never passed as Celery arguments or stored on the run). Training
-  defaults to 100 iterations and 1920 px images; both are bounded server-side.
+  defaults to 7000 iterations (maximum 30000, OpenSplat's own default) and 1920 px images; both are bounded server-side.
 * **Ambiguous submissions** (timeout or 5xx) are never retried. The run enters
   `submission_unknown`; a sync looks the job up by its unique name `webodm-splat-<run uuid>`
   and either adopts it or fails the run so the user can start a new one.

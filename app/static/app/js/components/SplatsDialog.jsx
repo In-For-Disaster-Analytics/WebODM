@@ -69,7 +69,7 @@ class SplatsDialog extends React.Component {
       consoleCursor: 0,
       consoleFollow: true,
       consoleError: "",
-      trainIterations: 100,
+      trainIterations: 7000,
       trainImageSize: 1920,
       signinUrl: null,
       checkingShots: true,
@@ -564,7 +564,7 @@ class SplatsDialog extends React.Component {
         {run && run.phase ? <p>{_("Phase")}: {run.phase}
           {run.progress ? ` (${run.progress.iteration} / ${run.progress.total})` : ''}</p> : null}
         {canTrain ? <div className="splat-training-settings">
-          <label>{_("Iterations")} <input type="number" min="1" max="1000" value={this.state.trainIterations} disabled={active}
+          <label>{_("Iterations")} <input type="number" min="1" max="30000" value={this.state.trainIterations} disabled={active}
             onChange={e => this.setState({trainIterations: e.target.value})} /></label>
           <label>{_("Maximum image size")} <input type="number" min="0" max="4096" value={this.state.trainImageSize} disabled={active}
             onChange={e => this.setState({trainImageSize: e.target.value})} /></label>

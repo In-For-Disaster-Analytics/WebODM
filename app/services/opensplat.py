@@ -21,8 +21,10 @@ from app.splats import normalize_camera_id
 logger = logging.getLogger('app.logger')
 
 MANIFEST_NAME = 'webodm-input.json'
-DEFAULT_ITERATIONS = 100
-MAX_ITERATIONS = 1000
+# OpenSplat trains to 30000 iterations by default; 7000 is the usual mid-quality checkpoint and keeps a
+# first run around ten minutes on an A100. A 100-iteration run only nudges the sparse points.
+DEFAULT_ITERATIONS = 7000
+MAX_ITERATIONS = 30000
 DEFAULT_IMAGE_SIZE = 1920
 MAX_IMAGE_SIZE = 4096
 MAX_METADATA_BYTES = 64 * 1024 * 1024

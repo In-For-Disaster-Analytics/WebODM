@@ -153,12 +153,13 @@ class TestNodeSplatModelAndConfig(NodeSplatBase):
         self.assertEqual(run.settings, {'num_iterations': 7, 'image_size': 0})
 
     def test_create_run_settings_validation(self):
-        for bad in ({'num_iterations': 0}, {'num_iterations': 1001}, {'num_iterations': 'x'},
+        for bad in ({'num_iterations': 0}, {'num_iterations': 30001}, {'num_iterations': 'x'},
                     {'image_size': 5}, {'image_size': 4097}, {'image_size': -1}):
             with self.assertRaises(opensplat.OpenSplatError):
                 opensplat.clean_settings(bad)
-        self.assertEqual(opensplat.clean_settings({'num_iterations': 1000, 'image_size': 16}),
-                         {'num_iterations': 1000, 'image_size': 16})
+        self.assertEqual(opensplat.clean_settings({'num_iterations': 30000, 'image_size': 16}),
+                         {'num_iterations': 30000, 'image_size': 16})
+        self.assertEqual(opensplat.clean_settings({}), {'num_iterations': 7000, 'image_size': 1920})
 
 
 class TestClusterGrant(NodeSplatBase):
@@ -282,7 +283,7 @@ class TestApplyClusterStatus(NodeSplatBase):
     def test_progress_sanitized(self):
         for progress, expected in (({'iteration': 5, 'total': 100}, {'iteration': 5, 'total': 100}),
                                    ({'iteration': 101, 'total': 100}, None), ({'iteration': -1, 'total': 100}, None),
-                                   ({'iteration': 1, 'total': 5000}, None), ({'iteration': '1', 'total': 5}, None),
+                                   ({'iteration': 1, 'total': 30001}, None), ({'iteration': 1, 'total': 30000}, {'iteration': 1, 'total': 30000}), ({'iteration': '1', 'total': 5}, None),
                                    ('50%', None)):
             opensplat.apply_cluster_status(self.run, self.data(state='running', progress=progress))
             self.run.refresh_from_db()
