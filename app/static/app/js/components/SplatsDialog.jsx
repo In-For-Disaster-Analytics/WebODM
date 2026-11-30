@@ -73,9 +73,11 @@ class SplatsDialog extends React.Component {
 
   constructor(props) {
     super(props);
+    const hasModel = (props.task.available_assets || []).indexOf('splats.rad') !== -1;
     this.state = {
       error: '',
-      tab: 'train',
+      // A task with a model opens on its versions (View in 3D is one click away); otherwise on Train
+      tab: hasModel ? 'versions' : 'train',
       exporting: false,
       exportProgress: null,
       uploading: false,
@@ -84,7 +86,7 @@ class SplatsDialog extends React.Component {
       totalBytesSent: 0,
       lastUpdated: 0,
       processing: false,
-      hasModel: (props.task.available_assets || []).indexOf('splats.rad') !== -1,
+      hasModel,
       showTrainElsewhere: false,
       deleting: false,
       ls6: null,

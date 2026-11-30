@@ -602,9 +602,13 @@ class TaskListItem extends React.Component {
           });
         }
 
-        if (task.available_assets.indexOf("splats.rad") !== -1){
+        // Splats are a first-class action: any task that can train one (point cloud + cameras) or
+        // already has a model gets the button. The dialog opens on Versions (with View in 3D) when a
+        // model exists, on Train otherwise.
+        if (task.available_assets.indexOf("splats.rad") !== -1 ||
+            (task.available_assets.indexOf("georeferenced_model.laz") !== -1 && task.available_assets.indexOf("cameras.json") !== -1)){
           addActionButton(" " + _("Splats"), "btn-primary", "fa fa-splat fa-fw", () => {
-            location.href = `/3d/project/${task.project}/task/${task.id}/?t=splats`;
+            this.setState({showSplatsDialog: true});
           });
         }
 
