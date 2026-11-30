@@ -144,47 +144,54 @@ def _materialize(task, source):
             os.unlink(tmp)
 
 
-def _refresh_task_assets(task):
-    task.update_available_assets_field()
-    task.update_size()
-    Task.objects.filter(pk=task.pk).update(available_assets=task.available_assets, size=task.size)
-
-
 def _refresh_task_size(task):
-    """After version files were removed outside the transaction that re-pointed the task"""
+    """Size changes happen on disk outside the pointer transaction; recount once the files have settled"""
     task.update_size()
     Task.objects.filter(pk=task.pk).update(size=task.size)
 
 
 def _point_task_at(task, run):
-    """Caller holds the task lock. Materializes the run's model (or clears it) and moves the pointer."""
+    """
+    Caller holds the task lock. Moves the pointer and then materializes the run's model (or clears
+    it). The file swap is the last statement on purpose: if it raises, the transaction rolls back
+    and splats/model.rad is untouched, so the pointer and the file never disagree.
+    """
+    source = run_model_path(run, task) if run is not None else None
+    task.active_splat_run_id = run.id if run else None
+    wanted = set(task.available_assets) - {'splats.rad'} | ({'splats.rad'} if run else set())
+    task.available_assets = [asset for asset in Task.ASSETS_MAP if asset in wanted]
+    Task.objects.filter(pk=task.pk).update(active_splat_run=run, available_assets=task.available_assets)
     if run is None:
         target = active_model_path(task)
         if os.path.isfile(target):
             os.unlink(target)
     else:
-        _materialize(task, run_model_path(run, task))
-    task.active_splat_run_id = run.id if run else None
-    Task.objects.filter(pk=task.pk).update(active_splat_run=run)
-    _refresh_task_assets(task)
+        _materialize(task, source)
 
 
 def _locked_task(task_id):
-    return Task.objects.select_for_update().select_related('project').get(pk=task_id)
+    # Lock the task row only; the joined project row stays free for everything else
+    return Task.objects.select_for_update(of=('self',)).select_related('project').get(pk=task_id)
 
 
 def _newest_version(task, exclude=None):
+    """The newest READY version whose model file still exists, or None"""
     qs = task.splat_runs.filter(state=SplatRun.READY).exclude(model_path='')
     if exclude is not None:
         qs = qs.exclude(pk=exclude)
-    return qs.order_by('-created_at').first()
+    for run in qs.order_by('-created_at'):
+        if run.model_path == run_model_relpath(run) and os.path.isfile(task.assets_path(run.model_path)):
+            return run
+        logger.warning("Splat version %s of task %s has no model file; skipping it", run.id, task.id)
+    return None
 
 
-def adopt_legacy_model(task, user):
+def adopt_legacy_model(task):
     """
     A task converted before versions existed has splats/model.rad and no version row. Wrap that
-    file in an uploaded version (hard link, the legacy file stays in place) and point the task at
-    it. Idempotent; a no-op for tasks that already have an active version or no legacy model.
+    file in an uploaded version (hard link, the legacy file stays in place) owned by the project
+    owner and point the task at it. Idempotent; a no-op for tasks that already have an active
+    version or no legacy model.
     """
     legacy = active_model_path(task)
     if task.active_splat_run_id or not os.path.isfile(legacy):
@@ -198,12 +205,13 @@ def adopt_legacy_model(task, user):
         os.makedirs(os.path.dirname(target), exist_ok=True)
         _link_or_copy(legacy, target)
         try:
-            run = SplatRun.objects.create(id=run_id, task=task, user=user, state=SplatRun.READY,
+            run = SplatRun.objects.create(id=run_id, task=task, user=task.project.owner, state=SplatRun.READY,
                                           backend=SplatRun.UPLOAD_BACKEND, settings={}, model_path=version_relpath(run_id))
             Task.objects.filter(pk=task.pk).update(active_splat_run=run)
         except Exception:
             shutil.rmtree(os.path.dirname(target), ignore_errors=True)
             raise
+    _refresh_task_size(task)
     logger.info("Adopted the legacy splat model of task %s as version %s", task.id, run_id)
     return run
 
@@ -223,12 +231,13 @@ def finalize_model(run, state_from=SplatRun.IMPORTING):
             raise OpenSplatError(_("This run is no longer being imported."))
         run.refresh_from_db()
         _point_task_at(task, run)
+    _refresh_task_size(task)
     return run
 
 
 def register_uploaded_model(task, user, run_id):
     """A model already installed at version_relpath(run_id) becomes a READY, active uploaded version"""
-    adopt_legacy_model(task, user)
+    adopt_legacy_model(task)
     with transaction.atomic():
         task = _locked_task(task.pk)
         relpath = version_relpath(run_id)
@@ -237,6 +246,7 @@ def register_uploaded_model(task, user, run_id):
         run = SplatRun.objects.create(id=run_id, task=task, user=user, state=SplatRun.READY,
                                       backend=SplatRun.UPLOAD_BACKEND, settings={}, model_path=relpath)
         _point_task_at(task, run)
+    _refresh_task_size(task)
     return run
 
 
@@ -261,6 +271,7 @@ def activate_run(run):
         if not run.has_model:
             raise VersionUnavailable(_("This version has no model to show."))
         _point_task_at(task, run)
+    _refresh_task_size(task)
     run.refresh_from_db()
     return run
 
@@ -338,14 +349,28 @@ def apply_retention(task, keep=KEEP_VERSIONS):
     return removed
 
 
-def remove_run_directories(run, dry_run=False):
+def _discard_version_file(run):
+    """A conversion that landed but never became READY leaves nothing behind in the task assets"""
+    try:
+        directory = os.path.dirname(run.task.assets_path(run_model_relpath(run)))
+        if os.path.isdir(directory) and not os.path.islink(directory):
+            shutil.rmtree(directory, ignore_errors=True)
+    except Exception as e:
+        logger.warning("Cannot discard the model of failed run %s: %s", run.id, e)
+
+
+def remove_run_directories(run, dry_run=False, staging=True, output=True):
     """
-    Remove a run's staging snapshot and training output. Only directories derived from the run id
-    directly under the configured roots are touched. Returns (removed, failed) paths.
+    Remove a run's staging snapshot and/or training output. Only directories derived from the run
+    id directly under the configured roots are touched. Returns (removed, failed) paths.
     """
     removed, failed = [], []
-    for root, path in ((settings.OPENSPLAT_STAGING_ROOT, os.path.dirname(run_input_dir(run))),
-                       (settings.OPENSPLAT_OUTPUT_ROOT, run_output_dir(run))):
+    targets = []
+    if staging:
+        targets.append((settings.OPENSPLAT_STAGING_ROOT, os.path.dirname(run_input_dir(run))))
+    if output:
+        targets.append((settings.OPENSPLAT_OUTPUT_ROOT, run_output_dir(run)))
+    for root, path in targets:
         if not root or not os.path.isdir(path) or os.path.islink(path):
             continue
         if os.path.dirname(os.path.realpath(path)) != os.path.realpath(root):
@@ -885,8 +910,8 @@ def reconcile_runs():
 
 def cleanup_runs(days, dry_run=False):
     """
-    Remove leftovers older than `days`: the directories of failed, canceled and removed runs, and
-    directories under the splat roots whose run no longer exists (for example after a task was
+    Remove leftovers older than `days` (counted from the run's last state change): the directories
+    of failed, canceled and removed runs, and directories under the splat roots whose run no longer exists (for example after a task was
     deleted before versions existed). READY runs are never touched here: trained versions are
     bounded per task by apply_retention and removed explicitly by the user.
     Returns the removed (or, with dry_run, removable) directories.
@@ -894,7 +919,7 @@ def cleanup_runs(days, dry_run=False):
     cutoff = timezone.now() - timedelta(days=days)
     removed = []
     for run in SplatRun.objects.filter(state__in=(SplatRun.FAILED, SplatRun.CANCELED, SplatRun.REMOVED),
-                                       created_at__lt=cutoff):
+                                       updated_at__lt=cutoff):
         done, _failed = remove_run_directories(run, dry_run=dry_run)
         removed.extend(done)
     known = set(str(pk) for pk in SplatRun.objects.values_list('id', flat=True))
@@ -979,7 +1004,7 @@ def import_run(run_id):
                 raise OpenSplatError(_("The training result failed integrity verification."))
 
         # A model from before versions existed becomes a version of its own before this one lands
-        adopt_legacy_model(run.task, run.user)
+        adopt_legacy_model(run.task)
         convert_splats(run.task_id, tmp_copy, run_model_relpath(run))
         finalize_model(run)
     except OpenSplatError as e:
@@ -991,7 +1016,12 @@ def import_run(run_id):
         if tmp_copy and os.path.isfile(tmp_copy):
             os.unlink(tmp_copy)
     if run.state == SplatRun.READY:
+        # Only the model is needed from now on: the input snapshot is reclaimed right away,
+        # the training output (PLY, manifest, console) stays with the version.
+        remove_run_directories(run, output=False)
         apply_retention(run.task)
+    else:
+        _discard_version_file(run)
 
 
 def run_status(run, is_owner, active_run_id=None):

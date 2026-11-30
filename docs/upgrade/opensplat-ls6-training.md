@@ -51,7 +51,8 @@ duplication keep reading. A new import or upload becomes active automatically.
   removed runs older than N days, plus directories under the splat roots whose run no longer
   exists (for example after a task was deleted). It never touches READY runs. It is not scheduled
   by default.
-- Deleting a task removes its runs' staging snapshots and training outputs on the splat roots.
+- A run's input snapshot is removed as soon as it is READY; its training output stays until the
+  version is deleted. Deleting a task removes its runs' remaining directories on the splat roots.
 
 ## Job lifecycle
 

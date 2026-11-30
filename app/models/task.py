@@ -579,6 +579,10 @@ class Task(models.Model):
             else:
                 logger.warning("Task {} doesn't have folder, will skip copying".format(self))
 
+            # Splat versions belong to their run rows, which are not copied; the copy keeps only the
+            # materialized splats/model.rad, which becomes its first version when it is next listed.
+            shutil.rmtree(task.assets_path('splats', 'runs'), ignore_errors=True)
+
             self.project.owner.profile.clear_used_quota_cache()
 
             from app.plugins import signals as plugin_signals

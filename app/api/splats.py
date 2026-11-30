@@ -227,7 +227,7 @@ class TaskSplatsRuns(TaskNestedView):
         # A model converted before versions existed becomes the first version the first time
         # anyone looks at the list (attributed to the project owner, never to a viewer).
         try:
-            if opensplat.adopt_legacy_model(task, task.project.owner):
+            if opensplat.adopt_legacy_model(task):
                 task.refresh_from_db()
         except Exception:
             logger.exception("Cannot adopt the legacy splat model of task %s", task.id)
