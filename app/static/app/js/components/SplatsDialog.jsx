@@ -71,6 +71,13 @@ class SplatsDialog extends React.Component {
       consoleError: "",
       trainIterations: 7000,
       trainImageSize: 1920,
+      // Advanced levers; defaults match the server's (app/services/opensplat.py) and OpenSplat's own.
+      trainShDegree: 3,
+      trainMaxGaussians: 5000000,
+      trainDensifyUntil: 0,
+      trainSeedPoints: 125000,
+      trainValidate: false,
+      showAdvancedTraining: false,
       signinUrl: null,
       checkingShots: true,
       nadirWarning: false,
@@ -443,7 +450,10 @@ class SplatsDialog extends React.Component {
   handleTrainLs6 = () => {
     this.setState({ls6Busy: true, error: ""});
     $.ajax({url: this.apiUrl("runs"), type: 'POST', dataType: 'json',
-      data: {num_iterations: this.state.trainIterations, image_size: this.state.trainImageSize}})
+      data: {num_iterations: this.state.trainIterations, image_size: this.state.trainImageSize,
+             sh_degree: this.state.trainShDegree, max_gaussians: this.state.trainMaxGaussians,
+             densify_until: this.state.trainDensifyUntil, seed_points: this.state.trainSeedPoints,
+             validate: this.state.trainValidate ? 1 : 0}})
       .done(resp => { if (this._mounted) {
         this.applyLs6Run(resp.run);
         this.selectConsoleRun(resp.run.id);
@@ -568,6 +578,28 @@ class SplatsDialog extends React.Component {
             onChange={e => this.setState({trainIterations: e.target.value})} /></label>
           <label>{_("Maximum image size")} <input type="number" min="0" max="4096" value={this.state.trainImageSize} disabled={active}
             onChange={e => this.setState({trainImageSize: e.target.value})} /></label>
+          <a href="javascript:void(0)" className="advanced-toggle" onClick={() => this.setState({showAdvancedTraining: !this.state.showAdvancedTraining})}>
+            <i className={"fa fa-fw " + (this.state.showAdvancedTraining ? "fa-caret-down" : "fa-caret-right")}></i> {_("Advanced")}
+          </a>
+          {this.state.showAdvancedTraining ? <div className="splat-training-advanced">
+            <label title={_("Spherical harmonics degree. 3 captures view-dependent color; 1 or 2 give a smaller model.")}>{_("Color detail")}
+              <select value={this.state.trainShDegree} disabled={active} onChange={e => this.setState({trainShDegree: parseInt(e.target.value)})}>
+                <option value="1">{_("Low (1)")}</option><option value="2">{_("Medium (2)")}</option><option value="3">{_("Full (3)")}</option>
+              </select></label>
+            <label title={_("Upper bound on the number of splats. 0 removes the limit.")}>{_("Maximum splats")}
+              <input type="number" min="0" max="20000000" step="100000" value={this.state.trainMaxGaussians} disabled={active}
+                onChange={e => this.setState({trainMaxGaussians: e.target.value})} /></label>
+            <label title={_("Iteration after which no new splats are created. 0 uses OpenSplat's default (half of the iterations, at most 15000).")}>{_("Densify until")}
+              <input type="number" min="0" max="30000" step="500" value={this.state.trainDensifyUntil} disabled={active}
+                onChange={e => this.setState({trainDensifyUntil: e.target.value})} /></label>
+            <label title={_("Points sampled from the task's dense point cloud to seed the model.")}>{_("Seed points")}
+              <input type="number" min="10000" max="2000000" step="25000" value={this.state.trainSeedPoints} disabled={active}
+                onChange={e => this.setState({trainSeedPoints: e.target.value})} /></label>
+            <label className="checkbox-inline" title={_("Withhold one random photo from training and report the model's error on it in the console.")}>
+              <input type="checkbox" checked={this.state.trainValidate} disabled={active}
+                onChange={e => this.setState({trainValidate: e.target.checked})} /> {_("Validate on a held-out photo")}
+            </label>
+          </div> : null}
         </div> : null}
         {canTrain ?
           <button type="button" className="btn btn-primary" onClick={this.handleTrainLs6} disabled={ls6Busy || active}>
