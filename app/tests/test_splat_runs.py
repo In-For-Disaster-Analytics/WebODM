@@ -377,16 +377,38 @@ class TestSplatRuns(BootTestCase):
     def importing_run(self):
         return self.make_run(state=SplatRun.IMPORTING, tapis_job_uuid="job-1")
 
+    def fake_convert(self, content=b'converted'):
+        """convert_splats stand-in: installs `content` at the requested destination and returns it"""
+        def convert(task_id, splats_file, destination):
+            task = Task.objects.get(pk=task_id)
+            target = task.assets_path(destination)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, 'wb') as f:
+                f.write(content)
+            return target
+        return mock.patch("worker.tasks.convert_splats", side_effect=convert)
+
+    def active_model(self):
+        with open(self.task.get_asset_file_or_stream('splats.rad'), 'rb') as f:
+            return f.read()
+
     def test_import_success_marks_ready_only_after_conversion(self):
         run = self.importing_run()
         self.write_result(run)
-        with mock.patch("worker.tasks.convert_splats") as convert:
+        with self.fake_convert() as convert:
             opensplat.import_run(str(run.id))
         run.refresh_from_db()
         self.assertEqual(run.state, SplatRun.READY)
-        task_id, tmp_file = convert.call_args[0]
+        task_id, tmp_file, destination = convert.call_args[0]
         self.assertEqual(task_id, self.task.id)
         self.assertFalse(os.path.exists(tmp_file))  # private copy is cleaned up
+        # The run owns its version file and became the task's active model
+        self.assertEqual(destination, 'splats/runs/{}/model.rad'.format(run.id))
+        self.assertEqual(run.model_path, destination)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.active_splat_run_id, run.id)
+        self.assertIn('splats.rad', self.task.available_assets)
+        self.assertEqual(self.active_model(), b'converted')
 
         # A duplicate delivery does nothing
         with mock.patch("worker.tasks.convert_splats") as convert:
@@ -408,6 +430,245 @@ class TestSplatRuns(BootTestCase):
         self.assertNotIn("boom", run.error)
         with open(model, 'rb') as f:
             self.assertEqual(f.read(), b'existing')
+        # The pre-existing model was adopted as a version before the failed import touched anything
+        self.task.refresh_from_db()
+        legacy = self.task.splat_runs.get(pk=self.task.active_splat_run_id)
+        self.assertEqual((legacy.backend, legacy.state), (SplatRun.UPLOAD_BACKEND, SplatRun.READY))
+        self.assertTrue(os.path.samefile(model, self.task.assets_path(legacy.model_path)))
+
+    # --- versions ----------------------------------------------------------
+
+    def import_version(self, content, job):
+        run = self.make_run(state=SplatRun.IMPORTING, tapis_job_uuid=job)
+        self.write_result(run)
+        with self.fake_convert(content):
+            opensplat.import_run(str(run.id))
+        run.refresh_from_db()
+        self.assertEqual(run.state, SplatRun.READY, run.error)
+        return run
+
+    def test_each_import_is_a_version_and_the_newest_becomes_active(self):
+        first = self.import_version(b'one', 'job-1')
+        second = self.import_version(b'two', 'job-2')
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.active_splat_run_id, second.id)
+        self.assertEqual(self.active_model(), b'two')
+        for run, content in ((first, b'one'), (second, b'two')):
+            with open(self.task.assets_path(run.model_path), 'rb') as f:
+                self.assertEqual(f.read(), content)
+        # The list reports which version is shown
+        data = self.api.get(self.url()).data
+        self.assertEqual(data['active_run_id'], str(second.id))
+        by_id = {r['id']: r for r in data['runs']}
+        self.assertTrue(by_id[str(second.id)]['is_active_model'])
+        self.assertFalse(by_id[str(first.id)]['is_active_model'])
+        self.assertEqual(by_id[str(first.id)]['model_path'], first.model_path)
+
+    def test_activate_switches_the_materialized_model_under_the_pointer(self):
+        first = self.import_version(b'one', 'job-1')
+        self.import_version(b'two', 'job-2')
+        res = self.api.post(self.url("/{}/activate".format(first.id)))
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertEqual(res.data['active_run_id'], str(first.id))
+        self.assertEqual(self.active_model(), b'one')
+        # Runs without a model, and runs of other tasks, cannot be activated
+        failed = self.make_run(state=SplatRun.FAILED, tapis_job_uuid='job-3')
+        self.assertEqual(self.api.post(self.url("/{}/activate".format(failed.id))).status_code, status.HTTP_409_CONFLICT)
+        other = self.make_run(task=self.make_task(self.project), state=SplatRun.READY, tapis_job_uuid='job-4')
+        self.assertEqual(self.api.post(self.url("/{}/activate".format(other.id))).status_code, status.HTTP_404_NOT_FOUND)
+        # Viewers can see versions but not change them
+        reader = User.objects.create_user("versions-reader", password="pw")
+        assign_perm('view_project', reader, self.project)
+        api = APIClient(); api.force_authenticate(user=reader)
+        self.assertEqual(api.get(self.url()).status_code, status.HTTP_200_OK)
+        for action in ('activate', 'delete'):
+            self.assertIn(api.post(self.url("/{}/{}".format(first.id, action))).status_code,
+                          (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND))
+        self.assertEqual(SplatRun.objects.get(pk=first.id).state, SplatRun.READY)
+
+    def test_delete_removes_files_and_falls_back_to_the_newest_remaining_version(self):
+        first = self.import_version(b'one', 'job-1')
+        second = self.import_version(b'two', 'job-2')
+        third = self.import_version(b'three', 'job-3')
+        for run in (first, second, third):
+            os.makedirs(os.path.dirname(opensplat.run_input_dir(run)), exist_ok=True)
+        # Deleting the active version: the newest remaining one takes over, its files are gone
+        res = self.api.post(self.url("/{}/delete".format(third.id)))
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertEqual(res.data['active_run_id'], str(second.id))
+        self.assertNotIn('warning', res.data)
+        self.assertEqual(self.active_model(), b'two')
+        self.assertFalse(os.path.exists(self.task.assets_path(third.model_path)))
+        self.assertFalse(os.path.exists(opensplat.run_output_dir(third)))
+        self.assertFalse(os.path.exists(os.path.dirname(opensplat.run_input_dir(third))))
+        third.refresh_from_db()
+        self.assertEqual((third.state, third.model_path), (SplatRun.REMOVED, third.model_path))
+        # An inactive version: the pointer does not move
+        res = self.api.post(self.url("/{}/delete".format(first.id)))
+        self.assertEqual(res.data['active_run_id'], str(second.id))
+        self.assertEqual(self.active_model(), b'two')
+        # The last one: no model left at all
+        res = self.api.post(self.url("/{}/delete".format(second.id)))
+        self.assertIsNone(res.data['active_run_id'])
+        self.task.refresh_from_db()
+        self.assertIsNone(self.task.active_splat_run_id)
+        self.assertNotIn('splats.rad', self.task.available_assets)
+        self.assertFalse(os.path.exists(self.task.get_asset_file_or_stream('splats.rad')))
+        # A run that is still training cannot be deleted
+        running = self.make_run(state=SplatRun.RUNNING, tapis_job_uuid='job-9')
+        self.assertEqual(self.api.post(self.url("/{}/delete".format(running.id))).status_code, status.HTTP_409_CONFLICT)
+
+    def test_delete_reports_files_it_could_not_remove(self):
+        run = self.import_version(b'one', 'job-1')
+        out = opensplat.run_output_dir(run)
+        with mock.patch("app.services.opensplat.shutil.rmtree", side_effect=lambda path, onerror=None: onerror(os.rmdir, path, None)):
+            res = self.api.post(self.url("/{}/delete".format(run.id)))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('warning', res.data)
+        self.assertTrue(os.path.isdir(out))
+        run.refresh_from_db()
+        self.assertEqual(run.state, SplatRun.REMOVED)
+
+    def test_retention_keeps_the_newest_five_trained_versions_plus_the_active_one(self):
+        runs = [self.import_version(str(i).encode(), 'job-{}'.format(i)) for i in range(7)]
+        # 7 trained versions: the active (newest) one plus the newest 5 others stay, the oldest goes
+        states = {r.id: SplatRun.objects.get(pk=r.id).state for r in runs}
+        self.assertEqual([states[r.id] for r in runs], [SplatRun.REMOVED] + [SplatRun.READY] * 6)
+        self.assertFalse(os.path.exists(self.task.assets_path(runs[0].model_path)))
+        # An old version that is active survives a tighter window; the newest N others stay
+        opensplat.activate_run(SplatRun.objects.get(pk=runs[1].id))
+        self.assertEqual(sorted(opensplat.apply_retention(self.task, keep=3)), sorted([runs[2].id, runs[3].id]))
+        kept = list(self.task.splat_runs.filter(state=SplatRun.READY).order_by('created_at').values_list('tapis_job_uuid', flat=True))
+        self.assertEqual(kept, ['job-1', 'job-4', 'job-5', 'job-6'])
+        self.assertEqual(self.active_model(), b'1')
+        # Uploaded versions are never evicted
+        upload = SplatRun.objects.create(task=self.task, user=self.user, state=SplatRun.READY, backend=SplatRun.UPLOAD_BACKEND,
+                                         settings={}, model_path='splats/runs/placeholder/model.rad')
+        SplatRun.objects.filter(pk=upload.pk).update(created_at=timezone.now() - timezone.timedelta(days=400))
+        opensplat.apply_retention(self.task)
+        self.assertEqual(SplatRun.objects.get(pk=upload.pk).state, SplatRun.READY)
+
+    def test_retention_failure_never_fails_the_import(self):
+        self.import_version(b'one', 'job-1')
+        with mock.patch("app.services.opensplat._locked_task", side_effect=Exception("db hiccup")) as locked:
+            self.assertEqual(opensplat.apply_retention(self.task), [])
+        locked.assert_called()
+
+    def test_legacy_model_is_adopted_lazily_and_only_once(self):
+        model = self.task.get_asset_file_or_stream('splats.rad')
+        os.makedirs(os.path.dirname(model), exist_ok=True)
+        with open(model, 'wb') as f:
+            f.write(b'legacy')
+        self.task.update_available_assets_field(commit=True)
+        self.assertEqual(self.task.splat_runs.count(), 0)
+        # Listing the runs adopts it, attributed to the project owner
+        data = self.api.get(self.url()).data
+        self.task.refresh_from_db()
+        run = self.task.splat_runs.get()
+        self.assertEqual(data['active_run_id'], str(run.id))
+        self.assertEqual((run.backend, run.state, run.user_id), (SplatRun.UPLOAD_BACKEND, SplatRun.READY, self.project.owner_id))
+        self.assertTrue(os.path.samefile(model, self.task.assets_path(run.model_path)))
+        self.api.get(self.url())
+        self.assertEqual(self.task.splat_runs.count(), 1)
+        # A later import keeps the adopted version viewable
+        new = self.import_version(b'new', 'job-1')
+        self.assertEqual(self.active_model(), b'new')
+        with open(self.task.assets_path(run.model_path), 'rb') as f:
+            self.assertEqual(f.read(), b'legacy')
+        self.assertEqual(self.api.post(self.url("/{}/activate".format(run.id))).status_code, status.HTTP_200_OK)
+        self.assertEqual(self.active_model(), b'legacy')
+
+    def test_pointer_is_read_only_and_not_copied_by_duplicate(self):
+        run = self.import_version(b'one', 'job-1')
+        other = self.make_run(task=self.make_task(self.project), state=SplatRun.READY, tapis_job_uuid='job-2')
+        res = self.api.patch("/api/projects/{}/tasks/{}/".format(self.project.id, self.task.id), {'active_splat_run': str(other.id)}, format='json')
+        self.assertIn(res.status_code, (status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST))
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.active_splat_run_id, run.id)
+        copy = self.task.duplicate()
+        self.assertIsNone(copy.active_splat_run_id)
+        self.assertEqual(copy.splat_runs.count(), 0)
+        # The hard-linked legacy file still shows a model on the copy
+        self.assertIn('splats.rad', copy.available_assets)
+        with open(copy.get_asset_file_or_stream('splats.rad'), 'rb') as f:
+            self.assertEqual(f.read(), b'one')
+
+    def test_import_reclaims_the_snapshot_and_a_failed_import_leaves_no_model_behind(self):
+        run = self.make_run(state=SplatRun.IMPORTING, tapis_job_uuid='job-1')
+        staging = os.path.dirname(opensplat.run_input_dir(run))
+        os.makedirs(staging)
+        self.write_result(run)
+        with self.fake_convert(b'one'):
+            opensplat.import_run(str(run.id))
+        self.assertFalse(os.path.exists(staging))                       # snapshot reclaimed once READY
+        self.assertTrue(os.path.isdir(opensplat.run_output_dir(run)))    # training output stays
+        # Conversion lands but the run was canceled meanwhile: no version file survives, pointer untouched
+        other = self.make_run(state=SplatRun.IMPORTING, tapis_job_uuid='job-2')
+        self.write_result(other)
+        def convert_then_cancel(task_id, splats_file, destination):
+            target = self.task.assets_path(destination)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            open(target, 'wb').write(b'late')
+            SplatRun.objects.filter(pk=other.pk).update(state=SplatRun.CANCELED)
+        with mock.patch("worker.tasks.convert_splats", side_effect=convert_then_cancel):
+            opensplat.import_run(str(other.id))
+        self.assertFalse(os.path.exists(os.path.dirname(self.task.assets_path(opensplat.run_model_relpath(other)))))
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.active_splat_run_id, run.id)
+        self.assertEqual(self.active_model(), b'one')
+
+    def test_delete_skips_a_sibling_whose_file_is_missing(self):
+        first = self.import_version(b'one', 'job-1')
+        second = self.import_version(b'two', 'job-2')
+        third = self.import_version(b'three', 'job-3')
+        os.unlink(self.task.assets_path(second.model_path))              # damaged on disk
+        res = self.api.post(self.url("/{}/delete".format(third.id)))
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertEqual(res.data['active_run_id'], str(first.id))
+        self.assertEqual(self.active_model(), b'one')
+
+    def test_pointer_and_file_stay_consistent_when_the_swap_fails(self):
+        first = self.import_version(b'one', 'job-1')
+        second = self.import_version(b'two', 'job-2')
+        with mock.patch("app.services.opensplat._materialize", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                opensplat.activate_run(first)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.active_splat_run_id, second.id)
+        self.assertEqual(self.active_model(), b'two')
+        self.assertIn('splats.rad', self.task.available_assets)
+
+    def test_duplicate_keeps_only_the_materialized_model(self):
+        first = self.import_version(b'one', 'job-1')
+        copy = self.task.duplicate()
+        self.assertFalse(os.path.exists(copy.assets_path('splats', 'runs')))
+        self.assertTrue(os.path.isfile(copy.get_asset_file_or_stream('splats.rad')))
+        # Listing adopts it as the copy's own first version, owned by the project owner
+        self.api.get("/api/projects/{}/tasks/{}/splats/runs".format(self.project.id, copy.id))
+        copy.refresh_from_db()
+        adopted = copy.splat_runs.get()
+        self.assertEqual((adopted.backend, adopted.user_id), (SplatRun.UPLOAD_BACKEND, self.project.owner_id))
+        self.assertEqual(copy.active_splat_run_id, adopted.id)
+        self.assertTrue(os.path.isfile(self.task.assets_path(first.model_path)))
+
+    def test_viewer_run_parameter_accepts_only_uuids(self):
+        from django.test import RequestFactory
+        from app.views.app import _splat_run_param
+        rf = RequestFactory()
+        good = '11111111-1111-4111-8111-111111111111'
+        self.assertEqual(_splat_run_param(rf.get('/3d/', {'run': good})), good)
+        for bad in ('', 'x' * 36, good + '\n', '../../etc/passwd', '-' * 36):
+            self.assertEqual(_splat_run_param(rf.get('/3d/', {'run': bad})), '', repr(bad))
+
+    def test_task_delete_removes_run_directories(self):
+        run = self.import_version(b'one', 'job-1')
+        staging = os.path.dirname(opensplat.run_input_dir(run))
+        os.makedirs(staging, exist_ok=True)
+        out = opensplat.run_output_dir(run)
+        self.assertTrue(os.path.isdir(out))
+        self.task.delete()
+        self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(staging))
 
     def test_import_rejects_bad_results(self):
         cases = [
@@ -466,7 +727,7 @@ class TestSplatRuns(BootTestCase):
 
         # The re-dispatched import can claim and finish
         self.write_result(run)
-        with mock.patch("worker.tasks.convert_splats"):
+        with self.fake_convert():
             opensplat.import_run(str(run.id))
         run.refresh_from_db()
         self.assertEqual(run.state, SplatRun.READY)
@@ -495,28 +756,45 @@ class TestSplatRuns(BootTestCase):
             opensplat.reconcile_runs()
         req.assert_not_called()
 
-    def test_cleanup_removes_only_old_finished_runs(self):
-        old = self.make_run(state=SplatRun.READY)
-        recent = self.make_run(task=self.make_task(self.project), state=SplatRun.FAILED)
+    def created(self, run, **delta):
+        SplatRun.objects.filter(pk=run.pk).update(created_at=timezone.now() - timezone.timedelta(**delta))
+
+    def test_cleanup_removes_only_old_failed_runs_and_orphans_never_versions(self):
+        ready = self.make_run(state=SplatRun.READY, model_path='splats/runs/x/model.rad')
+        old_failed = self.make_run(task=self.make_task(self.project), state=SplatRun.FAILED)
+        recent_failed = self.make_run(task=self.make_task(self.project), state=SplatRun.FAILED)
+        removed = self.make_run(task=self.make_task(self.project), state=SplatRun.REMOVED)
         active = self.make_run(task=self.make_task(self.project), state=SplatRun.RUNNING)
         dirs = {}
-        for r in (old, recent, active):
+        for r in (ready, old_failed, recent_failed, removed, active):
             dirs[r.id] = (os.path.dirname(opensplat.run_input_dir(r)), opensplat.run_output_dir(r))
             for d in dirs[r.id]:
                 os.makedirs(d)
-        for r in (old, active):
+        for r in (ready, old_failed, removed, active):
             self.age(r, days=60)
+        # Created long ago but failed only now: still inside the grace period
+        self.created(recent_failed, days=60)
+        # A directory whose run row no longer exists (task deleted before versions) is an orphan
+        orphan = os.path.join(self.root, 'output', '11111111-1111-4111-8111-111111111111')
+        os.makedirs(orphan)
+        os.utime(orphan, (0, 0))
+        fresh_orphan = os.path.join(self.root, 'output', '22222222-2222-4222-8222-222222222222')
+        os.makedirs(fresh_orphan)
 
         outside = os.path.join(self.root, 'precious')
         os.makedirs(outside)
         os.symlink(outside, os.path.join(self.root, 'output', 'link'))
 
-        self.assertEqual(len(opensplat.cleanup_runs(30, dry_run=True)), 2)
-        self.assertTrue(all(os.path.isdir(d) for d in dirs[old.id]))
+        removable = opensplat.cleanup_runs(30, dry_run=True)
+        self.assertEqual(sorted(removable), sorted(list(dirs[old_failed.id]) + list(dirs[removed.id]) + [orphan]))
+        self.assertTrue(all(os.path.isdir(d) for d in dirs[old_failed.id]))
 
         opensplat.cleanup_runs(30)
-        self.assertFalse(any(os.path.exists(d) for d in dirs[old.id]))
-        self.assertTrue(all(os.path.isdir(d) for d in dirs[recent.id]))
-        self.assertTrue(all(os.path.isdir(d) for d in dirs[active.id]))
+        for r in (old_failed, removed):
+            self.assertFalse(any(os.path.exists(d) for d in dirs[r.id]))
+        for r in (ready, recent_failed, active):
+            self.assertTrue(all(os.path.isdir(d) for d in dirs[r.id]), r.state)
+        self.assertFalse(os.path.exists(orphan))
+        self.assertTrue(os.path.isdir(fresh_orphan))
         self.assertTrue(os.path.isdir(outside))
 

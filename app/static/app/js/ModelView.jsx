@@ -141,6 +141,7 @@ class ModelView extends React.Component {
       public: PropTypes.bool, // Is the view being displayed via a shared link?
       shareButtons: PropTypes.bool,
       modelType: PropTypes.oneOf(['cloud', 'mesh', 'splats']),
+      splatRun: PropTypes.string, // a specific splat version (run id); empty = the task's active one
       title: PropTypes.string
   };
 
@@ -813,7 +814,9 @@ this.pointCloudSource(pointCloud =>{
 
             if (!this.sparkRenderer) this.initSplatsRenderer();
 
-            const url = this.assetsPath() + '/splats/model.rad';
+            // Each version keeps an immutable file; the active one is also materialized at splats/model.rad
+            const url = this.props.splatRun ? `${this.assetsPath()}/splats/runs/${this.props.splatRun}/model.rad`
+                                            : this.assetsPath() + '/splats/model.rad';
             const splats = new THREEdgs.SplatMesh({
                 url,
                 paged: true,
@@ -849,7 +852,9 @@ this.pointCloudSource(pointCloud =>{
 
             splats.initialized.catch(e => {
                 console.error(e);
-                this.setState({initializingSplats: false, error: _("Could not load splats. This task doesn't seem to have a valid splats file.")});
+                this.setState({initializingSplats: false, error: this.props.splatRun ?
+                    _("Could not load this splat version. It may have been removed; open the task's current splats instead.") :
+                    _("Could not load splats. This task doesn't seem to have a valid splats file.")});
             });
         });
       }else{

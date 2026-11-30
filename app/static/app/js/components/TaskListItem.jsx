@@ -542,6 +542,12 @@ class TaskListItem extends React.Component {
           });
         }
 
+        if (task.available_assets.indexOf("splats.rad") !== -1){
+          addActionButton(" " + _("Splats"), "btn-primary", "fa fa-splat fa-fw", () => {
+            location.href = `/3d/project/${task.project}/task/${task.id}/?t=splats`;
+          });
+        }
+
         if (task.available_assets.indexOf("report.pdf") !== -1){ 
           addActionButton(" " + _("Report"), "btn-primary", "far fa-file-pdf fa-fw", () => {
             this.displayPdf(`/api/projects/${task.project}/tasks/${task.id}/download/report.pdf?inline=1`, { 

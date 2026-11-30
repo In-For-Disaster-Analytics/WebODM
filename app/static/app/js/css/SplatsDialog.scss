@@ -116,3 +116,8 @@
 }
 .splat-training-settings label { margin-right: 1em; }
 .splat-training-settings input { width: 7em; }
+
+.splat-versions { margin-top: 1em; }
+.splat-versions li { display: flex; align-items: center; justify-content: space-between; padding: .25em 0; border-bottom: 1px solid #eee; }
+.splat-versions li.active-version .version-label { font-weight: bold; }
+.splat-versions .version-actions > * { margin-left: .4em; }

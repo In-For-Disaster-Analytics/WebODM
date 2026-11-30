@@ -287,6 +287,8 @@ class Task(models.Model):
     import_url = models.TextField(null=False, default="", blank=True, help_text=_("URL this task is imported from (only for imported tasks)"), verbose_name=_("Import URL"))
     images_count = models.IntegerField(null=False, blank=True, default=0, help_text=_("Number of images associated with this task"), verbose_name=_("Images Count"))
     submitted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='submitted_tasks', help_text=_("User who last started or restarted this task. Their Tapis identity is used for all processing node calls. Falls back to the project owner when empty."), verbose_name=_("Submitted by"))
+    active_splat_run = models.ForeignKey('app.SplatRun', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                         help_text=_("The splat version shown for this task; its model is materialized at splats/model.rad"))
     partial = models.BooleanField(default=False, help_text=_("A flag indicating whether this task is currently waiting for information or files to be uploaded before being considered for processing."), verbose_name=_("Partial"))
     potree_scene = fields.JSONField(default=dict, blank=True, help_text=_("Serialized potree scene information used to save/load measurements and camera view angle"), verbose_name=_("Potree Scene"))
     epsg = models.IntegerField(null=True, default=None, blank=True, help_text=_("EPSG code of the dataset (if georeferenced)"), verbose_name="EPSG")
@@ -496,7 +498,7 @@ class Task(models.Model):
             return {}
 
     LINEAGE_FIELDS = ('parent_task', 'parent_task_ref', 'parent_task_uuid', 'parent_task_name',
-                      'parent_options', 'images_from_parent')
+                      'parent_options', 'images_from_parent', 'active_splat_run')
 
     def _root_name(self):
         return re.sub(r'\s+v\d+$', '', self.name or '')
@@ -576,6 +578,10 @@ class Task(models.Model):
                     shutil.copytree(self.task_path(), task.task_path())
             else:
                 logger.warning("Task {} doesn't have folder, will skip copying".format(self))
+
+            # Splat versions belong to their run rows, which are not copied; the copy keeps only the
+            # materialized splats/model.rad, which becomes its first version when it is next listed.
+            shutil.rmtree(task.assets_path('splats', 'runs'), ignore_errors=True)
 
             self.project.owner.profile.clear_used_quota_cache()
 
@@ -1592,6 +1598,14 @@ class Task(models.Model):
         directory_to_delete = os.path.join(settings.MEDIA_ROOT,
                                            task_directory_path(self.id, self.project.id))
         self.clear_task_assets_cache()
+
+        # Splat run snapshots and results live outside the task directory; the rows cascade away
+        # with the task, so remove their directories first (best effort, never blocks the delete).
+        try:
+            from app.services import opensplat
+            opensplat.remove_task_run_directories(self)
+        except Exception as e:
+            logger.warning("Cannot remove splat run directories of task %s: %s", self.id, e)
 
         super(Task, self).delete(using, keep_parents)
 

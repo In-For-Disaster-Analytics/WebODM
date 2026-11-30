@@ -25,6 +25,35 @@ The staging and output roots must be writable/readable by the WebODM web and wor
 containers (the worker stages and imports), and the matching LS6/Tapis identities must be able
 to read the snapshots and write the archive. Training working data stays in LS6 Scratch.
 
+## Versions
+
+Every successful run (and every uploaded model) is a **version** of the task's splat. Its converted
+model lives at `assets/splats/runs/<run id>/model.rad` and never changes; the task's *active*
+version is additionally materialized at `assets/splats/model.rad` (a hard link, or a copy where
+linking is not possible), which is what `splats.rad`, the 3D view, downloads, `all.zip` and task
+duplication keep reading. A new import or upload becomes active automatically.
+
+- `GET …/splats/runs` lists versions with `has_model`, `model_path`, `is_active_model` and the
+  task's `active_run_id`. A model converted before versions existed is adopted as an uploaded
+  version the first time the list is requested (attributed to the project owner) or the next
+  import lands; no files are moved by the migration (`0063_splat_versions` is schema-only).
+- `POST …/splats/runs/<id>/activate` makes a READY version the shown one; `POST …/splats/runs/<id>/delete`
+  marks it `removed`, re-points the task to the newest remaining version (or clears the model when
+  none is left), then removes its `.rad`, its snapshot and its training output. Paths that could not
+  be removed are reported in `warning`, never hidden. Both require project edit permission; a run id
+  from another task is a 404. `POST …/splats/delete` no longer exists.
+- The 3D view accepts `?t=splats&run=<id>` to show a specific version; without `run` it shows the
+  active one. A removed version answers 404 there.
+- Retention keeps the newest five trained versions plus the active one per task; uploaded versions
+  and runs that are still active are never evicted. It runs after each import and after a delete,
+  and a failure there can never fail the import.
+- `./manage.py cleanup_splat_runs --days N` removes the directories of failed, canceled and
+  removed runs older than N days, plus directories under the splat roots whose run no longer
+  exists (for example after a task was deleted). It never touches READY runs. It is not scheduled
+  by default.
+- A run's input snapshot is removed as soon as it is READY; its training output stays until the
+  version is deleted. Deleting a task removes its runs' remaining directories on the splat roots.
+
 ## Job lifecycle
 
 `preparing` → `submitting` → `queued` → `running` → `importing` → `ready`, plus

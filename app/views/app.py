@@ -1,4 +1,6 @@
 import json
+import re
+import uuid
 
 from django.contrib.auth import login
 from django.contrib.auth.hashers import make_password
@@ -128,8 +130,17 @@ def model_display(request, project_pk=None, task_pk=None):
                 'public': 'false',
                 'share-buttons': 'true',
                 'model-type': request.GET.get('t', 'cloud'),
+                # A specific splat version to show; anything that is not a UUID falls back to the active one
+                'splat-run': _splat_run_param(request),
             }.items()
         })
+
+def _splat_run_param(request):
+    """A specific splat version to show; anything that is not a UUID falls back to the active one"""
+    try:
+        return str(uuid.UUID(request.GET.get('run', '')))
+    except (ValueError, AttributeError, TypeError):
+        return ''
 
 def about(request):
     return render(request, 'app/about.html', {'title': _('About'), 'version': settings.VERSION})

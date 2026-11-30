@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import traceback
 import json
+import uuid
 import requests
 
 import time
@@ -16,6 +17,7 @@ from app.models import Profile
 
 from app.models import Project
 from app.models import Task
+from django.contrib.auth.models import User
 from nodeodm import status_codes
 from nodeodm.models import ProcessingNode
 from webodm import settings
@@ -282,10 +284,12 @@ def export_splats(self, task_id, image_size=0):
             TestSafeAsyncResult.set(self.request.id, result)
         return result
 
-def convert_splats(task_id, splats_file):
+def convert_splats(task_id, splats_file, destination):
     """
-    Convert a splats file to the task's splats.rad, replacing any existing model
-    only after the conversion succeeded. Raises on failure.
+    Convert a splats file with splat-tools and install it at `destination` (relative to the
+    task's assets directory, normally a version's splats/runs/<run id>/model.rad). Nothing else
+    changes: the caller records the version and moves the task's active pointer. Raises on
+    failure; returns the installed path.
     """
     tmp_out = tempfile.mktemp('_model.rad', dir=settings.MEDIA_TMP)
     try:
@@ -300,27 +304,32 @@ def convert_splats(task_id, splats_file):
         if p.returncode != 0 or not os.path.isfile(tmp_out):
             raise Exception("splat-tools failed (exit code %s)" % p.returncode)
 
-        task_splats = task.get_asset_file_or_stream('splats.rad')
-
-        os.makedirs(os.path.dirname(task_splats), exist_ok=True)
-        shutil.move(tmp_out, task_splats)
-
-        task.refresh_from_db()
-        task.update_available_assets_field()
-        task.update_size()
-        task.save()
+        target = task.assets_path(destination)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.move(tmp_out, target)
+        return target
     finally:
         if os.path.isfile(tmp_out):
             os.unlink(tmp_out)
 
 @app.task(bind=True, time_limit=settings.WORKERS_MAX_TIME_LIMIT)
-def process_splats(self, task_id, splats_file):
+def process_splats(self, task_id, splats_file, user_id=None):
+    """An uploaded splat becomes a new, active version of the task once converted"""
+    from app.services import opensplat
     if not os.path.isfile(splats_file):
         raise Exception("Splats file not found")
 
     try:
-        convert_splats(task_id, splats_file)
-        result = {'output': "ok"}
+        task = Task.objects.get(pk=task_id)
+        user = User.objects.get(pk=user_id) if user_id else task.project.owner
+        run_id = uuid.uuid4()
+        convert_splats(task_id, splats_file, opensplat.version_relpath(run_id))
+        try:
+            run = opensplat.register_uploaded_model(task, user, run_id)
+        except Exception:
+            shutil.rmtree(os.path.dirname(task.assets_path(opensplat.version_relpath(run_id))), ignore_errors=True)
+            raise
+        result = {'output': "ok", 'run_id': str(run.id)}
 
         if settings.TESTING:
             TestSafeAsyncResult.set(self.request.id, result)
