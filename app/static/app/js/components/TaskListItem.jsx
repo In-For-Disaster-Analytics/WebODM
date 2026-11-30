@@ -131,17 +131,25 @@ class TaskListItem extends React.Component {
   // training chip asks one cheap endpoint: once on mount, then every 15 s only while a run is active.
   probeSplatRun(){
     if (this.splatRunTimeout) clearTimeout(this.splatRunTimeout);
-    this.splatRunRequest = $.getJSON(`/api/projects/${this.state.task.project}/tasks/${this.state.task.id}/splats/runs?active=1`, json => {
-      const run = json && json.run && json.run.active ? json.run : null;
-      const previous = this.state.splatRun;
-      this.setState({splatRun: run});
-      if (run){
-        this.splatRunTimeout = setTimeout(() => this.probeSplatRun(), 15000);
-      }else if (previous){
-        // The run just finished (or failed): the task's assets may have changed
-        this.refresh();
-      }
-    }); // Ignore errors: the chip simply stays hidden
+    if (this.splatRunRequest) this.splatRunRequest.abort();
+    this.splatRunRequest = $.getJSON(`/api/projects/${this.state.task.project}/tasks/${this.state.task.id}/splats/runs?active=1`)
+      .done(json => {
+        const run = json && json.run && json.run.active ? json.run : null;
+        const previous = this.state.splatRun;
+        this.setState({splatRun: run});
+        if (run){
+          this.splatRunTimeout = setTimeout(() => this.probeSplatRun(), 15000);
+        }else if (previous){
+          // The run just finished (or failed): the task's assets may have changed
+          this.refresh();
+        }
+      })
+      .fail((xhr, textStatus) => {
+        // Aborted on unmount or re-probe: nothing to do. Otherwise keep polling only while a chip
+        // is showing, so a transient failure cannot freeze it on a stale state.
+        if (textStatus === "abort") return;
+        if (this.state.splatRun) this.splatRunTimeout = setTimeout(() => this.probeSplatRun(), 15000);
+      });
   }
 
   refresh(){
@@ -164,6 +172,9 @@ class TaskListItem extends React.Component {
             this.setState({time: this.state.task.processing_time});
             this.unloadTimer();
           }
+
+          // A task that just completed can now carry a splat training chip
+          if (this.canHaveSplatRun()) this.probeSplatRun();
 
           if (this.state.task.status !== statusCodes.FAILED){
             this.setState({memoryError: false, friendlyTaskError: ""});
@@ -200,13 +211,19 @@ class TaskListItem extends React.Component {
   splatRunChip(){
     const run = this.state.splatRun;
     if (!run) return "";
-    let text;
-    if (run.state === 'importing') text = _("Converting splats");
-    else if (run.state === 'running' && run.progress && run.progress.total) text = interpolate(_("Training %(done)s / %(total)s"), {done: run.progress.iteration, total: run.progress.total});
-    else if (run.state === 'running') text = _("Training splats");
-    else if (run.state === 'queued') text = _("Splats queued on LS6");
-    else if (run.state === 'awaiting_signin') text = _("Splats: sign in again");
-    else text = _("Preparing splats");
+    const labels = {
+      preparing: _("Preparing splats"),
+      submitting: _("Submitting splats to LS6"),
+      submission_unknown: _("Checking splat submission"),
+      queued: _("Splats queued on LS6"),
+      running: _("Training splats"),
+      result_ready: _("Finalizing splats"),
+      cancel_pending: _("Canceling splat training"),
+      importing: _("Converting splats"),
+      awaiting_signin: _("Splats: sign in again"),
+    };
+    let text = labels[run.state] || _("Preparing splats");
+    if (run.state === 'running' && run.progress && run.progress.total) text = interpolate(_("Training %(done)s / %(total)s"), {done: run.progress.iteration, total: run.progress.total});
     return <span className="splat-training-badge label label-info clickable" title={text} onClick={() => this.setState({showSplatsDialog: true})}>
       <i className="fa fa-circle-notch fa-spin fa-fw"></i> {text}
     </span>;

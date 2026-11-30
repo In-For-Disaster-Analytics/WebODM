@@ -68,18 +68,19 @@ duplication keep reading. A new import or upload becomes active automatically.
 ## Presets
 
 The Splats dialog has two tabs. **Train** offers three quality presets, which are bundles of the
-training levers below, plus an **Advanced** section that exposes every lever; changing a lever shows
-**Custom**. The run records the preset it matched (`preset` = `fast`, `balanced`, `best` or `custom`);
-the server verifies the name against the resolved settings, so the label can never disagree with what
-trained. **Versions** lists every version (created, quality, image size, size on disk) with View,
+training levers below, plus an **Advanced** section that exposes every lever; changing a quality lever
+shows **Custom**. The run records the preset it matched (`preset` = `fast`, `balanced`, `best` or
+`custom`); the server verifies the name against the resolved settings, so the label never disagrees
+with the quality levers that trained (the held-out-photo validation is a diagnostic and not part of a
+preset). **Versions** lists every version (created, quality, image size, size on disk) with View,
 Download PLY, Make active, Pin and Delete, an **Upload a model** button and a collapsed
 **Train elsewhere** section with the offline steps.
 
-| Preset | iterations | image size | color detail (SH) | seed points | max splats |
-|---|---|---|---|---|---|
-| Fast | 7000 | 1920 | 1 | 125000 | 2000000 |
-| Balanced (default) | 15000 | 2560 | 2 | 250000 | 5000000 |
-| Best | 30000 | 3840 | 3 | 500000 | unlimited |
+| Preset | iterations | image size | color detail (SH) | seed points | max splats | densify until |
+|---|---|---|---|---|---|---|
+| Fast | 7000 | 1920 | 1 | 125000 | 2000000 | default |
+| Balanced (default) | 15000 | 2560 | 2 | 250000 | 5000000 | default |
+| Best | 30000 | 3840 | 3 | 500000 | unlimited | default |
 
 The table lives in `app/services/opensplat.py` (`PRESETS`) and is sent with the run list. These are
 the starting values from the design spec; one run per preset on the acceptance task is still owed
@@ -87,7 +88,8 @@ before they are frozen. The dialog shows an estimated training time next to the 
 from constants measured on three production runs (node setup about 3 min, preparation about 0.4 s per
 image, training about 0.065 s per iteration at 1920 px, scaled by image area); queue wait is not
 included and the figure is labelled as an estimate. Note that **Best** on a large dataset can approach
-the 4 hour job limit of the `gpu-a100-small` profile.
+the job time limit of the NodeSplat profile configured in ClusterODX (`maxMinutes` in its
+`splat-config.json`); a run that hits it fails and keeps no model.
 
 ## Job lifecycle
 

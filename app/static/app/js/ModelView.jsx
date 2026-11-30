@@ -842,13 +842,17 @@ this.pointCloudSource(pointCloud =>{
                         viewer.scene.scene.add(splats);
                         this.splatsReference = splats;
 
-                        this.sparkRenderer.addEventListener("firstDisplay", () => {
+                        const shown = () => {
+                            this._splatsDisplayed = true;
                             this.setPointCloudsVisible(false);
                             this.setState({
                                 initializingSplats: false,
                                 showingSplats: true
                             });
-                        });
+                        };
+                        // The renderer fires firstDisplay once per page; a version switch reuses it
+                        if (this._splatsDisplayed) shown();
+                        else this.sparkRenderer.addEventListener("firstDisplay", shown, {once: true});
                     });
                 }
             });
@@ -876,13 +880,14 @@ this.pointCloudSource(pointCloud =>{
   // The version list needs a signed-in user with access to the task; on a public share the
   // selector simply stays hidden.
   loadSplatVersions = () => {
-    if (this.props.public || this.state.splatVersions !== null) return;
+    if (this.props.public) return;
+    const presetLabels = {fast: _("Fast"), balanced: _("Balanced"), best: _("Best")};
     $.getJSON(`${this.basePath()}/splats/runs`).done(data => {
       const versions = (data.runs || []).filter(r => r.has_model).map(r => ({
         id: r.id,
         is_active_model: r.is_active_model,
         label: `${new Date(r.created_at).toLocaleString()} — ` + (r.backend === 'upload' ? _("uploaded") :
-          (r.preset && r.preset !== 'custom' ? `${r.preset[0].toUpperCase()}${r.preset.slice(1)}, ` : "") +
+          (presetLabels[r.preset] ? `${presetLabels[r.preset]}, ` : "") +
           interpolate(_("%(count)s iterations"), {count: (r.settings || {}).num_iterations}))
       }));
       this.setState({splatVersions: versions});
@@ -902,6 +907,7 @@ this.pointCloudSource(pointCloud =>{
       if (typeof this.splatsReference.dispose === "function") this.splatsReference.dispose();
       this.splatsReference = null;
     }
+    if (this.sparkRenderer && typeof this.sparkRenderer.clearSplats === "function") this.sparkRenderer.clearSplats();
     const url = new URL(window.location.href);
     url.searchParams.set("t", "splats");
     if (splatRun) url.searchParams.set("run", splatRun);

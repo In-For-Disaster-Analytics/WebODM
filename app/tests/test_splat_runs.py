@@ -519,9 +519,25 @@ class TestSplatRuns(BootTestCase):
             self.assertEqual(run.state, SplatRun.READY if run.pinned else SplatRun.REMOVED)
         # The user can still delete a pinned version explicitly
         self.assertEqual(self.api.post(self.url("/{}/delete".format(oldest.id))).status_code, status.HTTP_200_OK)
-        # Another task's run id is a 404 for pin too
+        # Another task's run id is a 404 for pin too; a removed version cannot be pinned
         other = self.make_run(task=self.make_task(self.project), state=SplatRun.READY, tapis_job_uuid='job-o')
         self.assertEqual(self.api.post(self.url("/{}/pin".format(other.id))).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.api.post(self.url("/{}/pin".format(oldest.id))).status_code, status.HTTP_409_CONFLICT)
+        oldest.refresh_from_db()
+        self.assertFalse(oldest.pinned)   # deleting cleared the pin
+        # JSON false and the string 'false' both unpin; a viewer cannot pin at all
+        res = self.api.post(self.url("/{}/pin".format(runs[2].id)), {'pinned': False}, format='json')
+        self.assertFalse(res.data['run']['pinned'])
+        self.api.post(self.url("/{}/pin".format(runs[2].id)))
+        res = self.api.post(self.url("/{}/pin".format(runs[2].id)), {'pinned': 'false'})
+        self.assertFalse(res.data['run']['pinned'])
+        viewer = User.objects.create_user("pin-viewer", password="pw")
+        assign_perm('view_project', viewer, self.project)
+        c = APIClient()
+        c.force_authenticate(user=viewer)
+        self.assertIn(c.post(self.url("/{}/pin".format(runs[2].id))).status_code, (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND))
+        runs[2].refresh_from_db()
+        self.assertFalse(runs[2].pinned)
 
     def test_model_sizes_and_ply_download(self):
         run = self.import_version(b'one', 'job-1')
@@ -545,9 +561,19 @@ class TestSplatRuns(BootTestCase):
         outsider = User.objects.create_user("outsider2", password="pw")
         c.force_authenticate(user=outsider)
         self.assertIn(c.get(self.url("/{}/model.ply".format(run.id))).status_code, (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND))
-        # An uploaded version has no training output; a cleaned output directory is reported, not guessed
+        # An uploaded version has no training output (but records its model size)
         uploaded = opensplat.install_uploaded_model(self.task, self.user, self._tmp_model(b'up'))
+        self.assertEqual(uploaded.model_bytes, 2)
         self.assertEqual(self.api.get(self.url("/{}/model.ply".format(uploaded.id))).status_code, status.HTTP_404_NOT_FOUND)
+        # A PLY swapped for a symlink that points outside the output directory is refused, not served
+        ply = os.path.join(opensplat.run_output_dir(run), "opensplat-job-1.ply")
+        outside = os.path.join(self.root, "outside.ply")
+        with open(outside, 'wb') as f:
+            f.write(b'secret')
+        os.unlink(ply)
+        os.symlink(outside, ply)
+        self.assertEqual(self.api.get(self.url("/{}/model.ply".format(run.id))).status_code, status.HTTP_404_NOT_FOUND)
+        # A cleaned output directory is reported, not guessed
         shutil.rmtree(opensplat.run_output_dir(run))
         self.assertEqual(self.api.get(self.url("/{}/model.ply".format(run.id))).status_code, status.HTTP_404_NOT_FOUND)
         entry = next(r for r in self.api.get(self.url()).data['runs'] if r['id'] == str(run.id))
@@ -568,8 +594,24 @@ class TestSplatRuns(BootTestCase):
         res = self.api.get(self.url("?active=1"))
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertIsNone(res.data['run'])
+        self.assertIsNone(res.data['active_run_id'])
         self.assertNotIn('runs', res.data)
         self.assertEqual(self.task.splat_runs.count(), 0)
+        # The full list adopts it and records its size
+        self.api.get(self.url())
+        adopted = self.task.splat_runs.get()
+        self.assertEqual(adopted.model_bytes, len(b'legacy'))
+        SplatRun.objects.filter(pk=adopted.pk).update(state=SplatRun.REMOVED)
+        self.task.active_splat_run = None
+        self.task.save()
+        # Outsiders cannot poll
+        c = APIClient()
+        c.force_authenticate(user=User.objects.create_user("poll-outsider", password="pw"))
+        self.assertIn(c.get(self.url("?active=1")).status_code, (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND))
+        # Importing counts as in progress
+        importing = self.make_run(state=SplatRun.IMPORTING, tapis_job_uuid='job-i')
+        self.assertEqual(self.api.get(self.url("?active=1")).data['run']['state'], 'importing')
+        SplatRun.objects.filter(pk=importing.pk).update(state=SplatRun.FAILED)
         # An in-progress run is reported with its progress; finished runs are not
         run = self.make_run(state=SplatRun.RUNNING, tapis_job_uuid='job-1', progress={'iteration': 10, 'total': 100})
         res = self.api.get(self.url("?active=1"))

@@ -49,9 +49,9 @@ PRESET_CUSTOM = 'custom'
 # trained; the preset name is kept for display. Starting values from the design spec; one run per
 # preset on the acceptance task is still owed before they are frozen.
 PRESETS = {
-    'fast': {'num_iterations': 7000, 'image_size': 1920, 'sh_degree': 1, 'seed_points': 125000, 'max_gaussians': 2000000},
-    'balanced': {'num_iterations': 15000, 'image_size': 2560, 'sh_degree': 2, 'seed_points': 250000, 'max_gaussians': 5000000},
-    'best': {'num_iterations': 30000, 'image_size': 3840, 'sh_degree': 3, 'seed_points': 500000, 'max_gaussians': 0},
+    'fast': {'num_iterations': 7000, 'image_size': 1920, 'sh_degree': 1, 'seed_points': 125000, 'max_gaussians': 2000000, 'densify_until': 0},
+    'balanced': {'num_iterations': 15000, 'image_size': 2560, 'sh_degree': 2, 'seed_points': 250000, 'max_gaussians': 5000000, 'densify_until': 0},
+    'best': {'num_iterations': 30000, 'image_size': 3840, 'sh_degree': 3, 'seed_points': 500000, 'max_gaussians': 0, 'densify_until': 0},
 }
 UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 
@@ -371,7 +371,7 @@ def _delete_locked(task, run):
     if run.state == SplatRun.REMOVED:
         raise VersionUnavailable(_("This version was already removed."))
     model_file = task.assets_path(run.model_path) if run.model_path else None
-    SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.REMOVED, updated_at=timezone.now())
+    SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.REMOVED, pinned=False, updated_at=timezone.now())
     if task.active_splat_run_id == run.id:
         _point_task_at(task, _newest_version(task, exclude=run.pk))
     return lambda: _remove_version_files(run, model_file)
@@ -500,7 +500,8 @@ def clean_settings(data):
 def preset_for(run_settings, requested=None):
     """
     The preset whose levers the resolved settings match, else 'custom'. A name the client sends is
-    kept only when it is true for these settings, so the label can never lie about what trained.
+    kept only when it is true for these settings, so the label never disagrees with the quality
+    levers that trained. `validate` is a diagnostic and not part of any preset.
     """
     candidates = [requested] if requested in PRESETS else list(PRESETS)
     for name in candidates:

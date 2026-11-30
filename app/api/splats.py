@@ -229,10 +229,14 @@ class TaskSplatsRunModel(TaskNestedView):
             raise exceptions.NotFound()
         try:
             path, _size = opensplat.run_result_file(run)
+            filename = get_asset_download_filename(task, "splats-{}.ply".format(str(run.id)[:8]))
+            response = download_file_response(request, path, 'attachment', download_filename=filename)
         except opensplat.OpenSplatError as e:
             raise exceptions.NotFound(str(e))
-        filename = get_asset_download_filename(task, "splats-{}.ply".format(str(run.id)[:8]))
-        return download_file_response(request, path, 'attachment', download_filename=filename)
+        except OSError:
+            raise exceptions.NotFound(_("The training output of this version is no longer available."))
+        response['Content-Type'] = 'application/octet-stream'
+        return response
 
 
 class TaskSplatsRuns(TaskNestedView):

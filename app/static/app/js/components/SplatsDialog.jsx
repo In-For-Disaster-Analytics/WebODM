@@ -36,16 +36,16 @@ const LS6_STATE_LABELS = {
 // list (app/services/opensplat.py PRESETS) and records which preset a run matched; this copy only
 // covers the moment before that answer arrives.
 const CLIENT_PRESETS = {
-  fast: {num_iterations: 7000, image_size: 1920, sh_degree: 1, seed_points: 125000, max_gaussians: 2000000},
-  balanced: {num_iterations: 15000, image_size: 2560, sh_degree: 2, seed_points: 250000, max_gaussians: 5000000},
-  best: {num_iterations: 30000, image_size: 3840, sh_degree: 3, seed_points: 500000, max_gaussians: 0},
+  fast: {num_iterations: 7000, image_size: 1920, sh_degree: 1, seed_points: 125000, max_gaussians: 2000000, densify_until: 0},
+  balanced: {num_iterations: 15000, image_size: 2560, sh_degree: 2, seed_points: 250000, max_gaussians: 5000000, densify_until: 0},
+  best: {num_iterations: 30000, image_size: 3840, sh_degree: 3, seed_points: 500000, max_gaussians: 0, densify_until: 0},
 };
 const PRESET_ORDER = ['fast', 'balanced', 'best'];
 const PRESET_LABELS = {fast: "Fast", balanced: "Balanced", best: "Best", custom: "Custom"};
 const PRESET_HINTS = {
   fast: "A quick preview: fewer iterations, smaller images, flat colors.",
   balanced: "Good quality for most datasets.",
-  best: "Highest quality and the longest training; may hit the 4 hour job limit on large datasets.",
+  best: "Highest quality and the longest training; large datasets may exceed the job time limit.",
   custom: "Your own settings from the Advanced section.",
 };
 const DEFAULT_PRESET = 'balanced';
@@ -95,9 +95,9 @@ class SplatsDialog extends React.Component {
       consoleCursor: 0,
       consoleFollow: true,
       consoleError: "",
-      // Training levers; the Balanced preset is the starting point. Defaults for the levers that no
-      // preset sets match the server's (app/services/opensplat.py) and OpenSplat's own.
-      train: {...CLIENT_PRESETS[DEFAULT_PRESET], densify_until: 0, validate: false},
+      // Training levers; the Balanced preset is the starting point. Validation is a diagnostic, not
+      // part of any preset.
+      train: {...CLIENT_PRESETS[DEFAULT_PRESET], validate: false},
       showAdvancedTraining: false,
       signinUrl: null,
       checkingShots: true,
@@ -567,7 +567,7 @@ class SplatsDialog extends React.Component {
     const presets = this.presets();
     const train = this.state.train;
     return PRESET_ORDER.find(name => presets[name] &&
-      Object.keys(presets[name]).every(k => parseInt(train[k]) === presets[name][k])) || 'custom';
+      Object.keys(presets[name]).every(k => Number(train[k]) === presets[name][k])) || 'custom';
   }
 
   applyPreset = (name) => {
@@ -993,8 +993,9 @@ class SplatsDialog extends React.Component {
                   <i className="fa fa-circle-notch fa-spin fa-fw"></i>
                 </div>
               )}
-              {!processing && !checkingShots && tab === 'train' ? this.renderTrainTab() : ""}
-              {!processing && !checkingShots && tab === 'versions' ? this.renderVersionsTab() : ""}
+              {/* Both panes stay mounted (hidden with CSS) so an upload in progress survives a tab switch */}
+              {!processing && !checkingShots ? <div style={{display: tab === 'train' ? "block" : "none"}}>{this.renderTrainTab()}</div> : ""}
+              {!processing && !checkingShots ? <div style={{display: tab === 'versions' ? "block" : "none"}}>{this.renderVersionsTab()}</div> : ""}
             </div>
             <div className="modal-footer">
               <button type="button" className="btn btn-default" onClick={this.handleClose}>
