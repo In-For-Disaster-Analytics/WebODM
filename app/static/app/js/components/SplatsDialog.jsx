@@ -764,8 +764,11 @@ class SplatsDialog extends React.Component {
             {run.error ? <span>: {run.error}</span> : ""}
           </p>
         : ""}
-        {run && run.state === 'awaiting_signin' && run.is_owner ?
-          <p>{signinUrl ? <a href={`${signinUrl}?redirect_after=${encodeURIComponent(window.location.pathname)}`}>{_("Sign in again")}</a> : _("Sign in again to continue.")}</p>
+        {run && run.is_owner && (run.state === 'awaiting_signin' || (active && run.owner_signed_in === false)) ?
+          <p className="ls6-signin">
+            {run.state !== 'awaiting_signin' ? <span>{_("Your Tapis session has expired, so this run cannot be followed or imported until you sign in again.")} </span> : null}
+            {signinUrl ? <a href={`${signinUrl}?redirect_after=${encodeURIComponent(window.location.pathname)}`}>{_("Sign in again")}</a> : _("Sign in again to continue.")}
+          </p>
         : ""}
         {active && !run.is_owner ? <p>{_("Another user started this run.")}</p> : ""}
         {run && run.phase ? <p>{_("Phase")}: {run.phase}

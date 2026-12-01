@@ -1145,6 +1145,10 @@ def run_status(run, is_owner, active_run_id=None, with_output=False):
         'model_bytes': run.model_bytes if run.has_model else 0,
         'is_active_model': run.has_model and run.id == active_run_id,
         'pinned': run.pinned,
+        # An in-progress run only advances while its owner's Tapis session is valid (the reconciler
+        # and ClusterODX both act with that token). Telling the owner beats a run that sits
+        # "queued" for hours after the session lapsed.
+        'owner_signed_in': (get_user_token(run.user)[0] is not None) if run.is_active else True,
     }
     if with_output:
         try:

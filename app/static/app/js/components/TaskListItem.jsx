@@ -224,6 +224,7 @@ class TaskListItem extends React.Component {
     };
     let text = labels[run.state] || _("Preparing splats");
     if (run.state === 'running' && run.progress && run.progress.total) text = interpolate(_("Training %(done)s / %(total)s"), {done: run.progress.iteration, total: run.progress.total});
+    if (run.owner_signed_in === false && run.is_owner) text = _("Splats: sign in again to follow this run");
     return <span className="splat-training-badge label label-info clickable" title={text} onClick={() => this.setState({showSplatsDialog: true})}>
       <i className="fa fa-circle-notch fa-spin fa-fw"></i> {text}
     </span>;
