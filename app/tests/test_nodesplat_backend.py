@@ -67,6 +67,8 @@ class NodeSplatBase(BootTestCase):
         self.api.force_authenticate(user=self.user)
         self.import_ = mock.patch("worker.tasks.import_splat_run.delay")
         self.import_mock = self.import_.start()
+        from django.core.cache import cache
+        cache.delete(nodesplat.PROFILES_CACHE_KEY)
 
     def tearDown(self):
         self.import_.stop()
@@ -151,7 +153,8 @@ class TestNodeSplatModelAndConfig(NodeSplatBase):
             base_url="https://tacc.tapis.io", callback_url="https://x/cb", name="n", description="d")
         TapisOAuth2Token.objects.create(user=self.user, client=client, access_token=_make_jwt(),
             expires_at=timezone.now() + timezone.timedelta(hours=1))
-        with mock.patch("worker.tasks.stage_splat_run.delay"):
+        with mock.patch("worker.tasks.stage_splat_run.delay"), \
+                mock.patch.object(nodesplat, 'node_profiles', return_value=[nodesplat.default_profile()]):
             run = opensplat.create_run(self.task, self.user, {'num_iterations': '7', 'image_size': '0'})
         self.assertEqual((run.backend, run.backend_profile), ('clusterodx', 'nodesplat-v1'))
         self.assertEqual(run.settings, dict(DEFAULTS, num_iterations=7, image_size=0))
@@ -169,6 +172,77 @@ class TestNodeSplatModelAndConfig(NodeSplatBase):
         self.assertEqual(opensplat.clean_settings({}), DEFAULTS)
         self.assertEqual(opensplat.clean_settings({'sh_degree': '2', 'max_gaussians': 0, 'densify_until': 4000, 'seed_points': 500000, 'validate': 1}),
                          dict(DEFAULTS, sh_degree=2, max_gaussians=0, densify_until=4000, seed_points=500000, validate=1))
+
+
+LARGE = {'id': 'nodesplat-a100-node', 'label': 'Full A100 node', 'queue': 'gpu-a100', 'cores_per_node': 128,
+         'memory_mb': 245760, 'max_minutes': 240, 'default': False}
+SMALL = {'id': 'nodesplat-v1', 'label': 'Standard GPU node', 'queue': 'gpu-a100-small', 'cores_per_node': 16,
+         'memory_mb': 30720, 'max_minutes': 240, 'default': True}
+
+
+class TestNodeSizes(NodeSplatBase):
+    def signed_in(self):
+        return mock.patch.object(nodesplat, 'get_user_token', return_value=('tok', mock.Mock(tenant_id='t')))
+
+    def test_profiles_validated_and_cached_for_everyone(self):
+        calls = []
+
+        def fake_request(self_, method, path, **kwargs):
+            calls.append((method, path))
+            return {'profiles': [SMALL, dict(LARGE, extra='ignored')]}
+
+        with self.signed_in(), mock.patch.object(nodesplat.ClusterClient, 'request', fake_request):
+            self.assertEqual(nodesplat.node_profiles(self.user), [SMALL, LARGE])
+            other = User.objects.create(username='other-node-size-user')
+            self.assertEqual(nodesplat.node_profiles(other), [SMALL, LARGE])
+        self.assertEqual(calls, [('GET', '/splat/profiles')])
+
+    def test_malformed_profiles_rejected(self):
+        bad_lists = ({}, {'profiles': []}, {'profiles': ['x']}, {'profiles': [dict(LARGE, id='Bad Id')]},
+                     {'profiles': [dict(LARGE, memory_mb='lots')]}, {'profiles': [dict(LARGE, memory_mb=True)]},
+                     {'profiles': [dict(LARGE, label='')]}, {'profiles': [dict(LARGE, cores_per_node=0)]})
+        for value in bad_lists:
+            with self.signed_in(), mock.patch.object(nodesplat.ClusterClient, 'request', return_value=value):
+                with self.assertRaises(opensplat.OpenSplatError, msg=value):
+                    nodesplat.ClusterClient(self.user).profiles()
+
+    def test_unavailable_list_falls_back_to_default(self):
+        from django.core.cache import cache
+        # Signed out: default only, and nothing cached (the next signed-in user asks again).
+        with mock.patch.object(nodesplat, 'get_user_token', return_value=(None, None)):
+            self.assertEqual([p['id'] for p in nodesplat.node_profiles(self.user)], ['nodesplat-v1'])
+        self.assertIsNone(cache.get(nodesplat.PROFILES_CACHE_KEY))
+        # ClusterODX down or older than node sizes (404): default only, remembered briefly.
+        with self.signed_in(), mock.patch.object(nodesplat.ClusterClient, 'request',
+                                                side_effect=opensplat.SubmissionUnknown('down')) as request:
+            self.assertEqual([p['id'] for p in nodesplat.node_profiles(self.user)], ['nodesplat-v1'])
+            nodesplat.node_profiles(self.user)
+        self.assertEqual(request.call_count, 1)
+
+    def test_create_run_takes_a_listed_node_size(self):
+        with mock.patch("worker.tasks.stage_splat_run.delay"), \
+                mock.patch.object(opensplat, 'get_user_token', return_value=('tok', None)), \
+                mock.patch.object(nodesplat, 'node_profiles', return_value=[SMALL, LARGE]):
+            run = opensplat.create_run(self.task, self.user, {'node_profile': 'nodesplat-a100-node'})
+            self.assertEqual(run.backend_profile, 'nodesplat-a100-node')
+            self.assertEqual(opensplat.run_status(run, True)['node_profile'], 'nodesplat-a100-node')
+            run.state = SplatRun.FAILED
+            run.save()
+            # Nothing chosen: the list's default.
+            run = opensplat.create_run(self.task, self.user, {'node_profile': ''})
+            self.assertEqual(run.backend_profile, 'nodesplat-v1')
+            run.state = SplatRun.FAILED
+            run.save()
+            count = SplatRun.objects.count()
+            with self.assertRaises(opensplat.OpenSplatError):
+                opensplat.create_run(self.task, self.user, {'node_profile': 'nodesplat-h100'})
+            self.assertEqual(SplatRun.objects.count(), count, 'an unknown node size leaves no run behind')
+
+    def test_runs_list_offers_node_sizes(self):
+        with mock.patch.object(nodesplat, 'node_profiles', return_value=[SMALL, LARGE]):
+            res = self.api.get('/api/projects/{}/tasks/{}/splats/runs'.format(self.project.id, self.task.id))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual([n['id'] for n in res.data['node_sizes']], ['nodesplat-v1', 'nodesplat-a100-node'])
 
 
 class TestClusterGrant(NodeSplatBase):
@@ -196,6 +270,9 @@ class TestClusterGrant(NodeSplatBase):
         self.assertEqual(payload['owner'], {'username': 'testuser', 'tenant': 'tenant-x'})
         self.assertEqual(payload['run_id'], body['run_id'])
         self.assertEqual(payload['settings'], body['settings'])
+        # The grant binds the node size the request asks for.
+        self.assertEqual(payload['profile_id'], body['profile_id'])
+        self.assertEqual(payload['profile_id'], 'nodesplat-v1')
         self.assertEqual(payload['expires_at'] - payload['issued_at'], 300)
         # JS verifier signs canonical({version, key_id, payload}), base64url, no padding
         signed = js_canonical({'version': 1, 'key_id': 'k1', 'payload': payload}).encode()
@@ -325,6 +402,12 @@ class TestApplyClusterStatus(NodeSplatBase):
         self.run.refresh_from_db()
         self.assertEqual(self.run.state, SplatRun.FAILED)
         self.assertEqual(self.run.error, reason)
+
+    def test_failed_out_of_memory_reason_shown(self):
+        reason = 'The GPU training worker ran out of host memory (RAM) on the Standard GPU node. Try a smaller maximum image size or a larger node size.'
+        opensplat.apply_cluster_status(self.run, self.data(state='failed', error={'code': 'out_of_memory', 'message': reason}))
+        self.run.refresh_from_db()
+        self.assertEqual((self.run.state, self.run.error), (SplatRun.FAILED, reason))
 
     def test_failed_hides_uncurated_or_oversized_remote_text(self):
         cases = (({'code': 'something_else', 'message': '/secret/path'}, '/secret'),

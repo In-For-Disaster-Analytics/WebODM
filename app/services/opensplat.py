@@ -837,6 +837,14 @@ def _fail(run, message, state=SplatRun.FAILED):
     run.refresh_from_db()
 
 
+def node_sizes(user):
+    """Node sizes offered in the Train dialog; empty when the backend has no choice of node."""
+    if settings.OPENSPLAT_BACKEND != 'clusterodx':
+        return []
+    from .nodesplat import node_profiles
+    return node_profiles(user)
+
+
 def create_run(task, user, data):
     """
     Create a run (at most one active per task) and queue it for staging
@@ -848,6 +856,13 @@ def create_run(task, user, data):
     run_settings = clean_settings(data)
     if get_user_token(user)[0] is None:
         raise SigninRequired(_("Your Tapis session has expired. Please sign in again."))
+    profile = ''
+    if settings.OPENSPLAT_BACKEND == 'clusterodx':
+        profiles = node_sizes(user)
+        requested = (data or {}).get('node_profile') or next((p['id'] for p in profiles if p['default']), settings.NODESPLAT_PROFILE)
+        if requested not in [p['id'] for p in profiles]:
+            raise OpenSplatError(_("This node size is not available. Reload the dialog and choose another."))
+        profile = requested
 
     with transaction.atomic():
         Task.objects.select_for_update().get(pk=task.pk)
@@ -855,8 +870,7 @@ def create_run(task, user, data):
             raise ActiveRunExists(_("This task already has a training run in progress."))
         run = SplatRun.objects.create(task=task, user=user, settings=run_settings,
             preset=preset_for(run_settings, (data or {}).get('preset')),
-            backend=settings.OPENSPLAT_BACKEND,
-            backend_profile=settings.NODESPLAT_PROFILE if settings.OPENSPLAT_BACKEND == 'clusterodx' else '')
+            backend=settings.OPENSPLAT_BACKEND, backend_profile=profile)
 
     stage_splat_run.delay(str(run.id))
     return run
@@ -1135,6 +1149,7 @@ def run_status(run, is_owner, active_run_id=None, with_output=False):
         'settings': run.settings,
         'preset': run.preset,
         'backend': run.backend,
+        'node_profile': run.backend_profile,
         'phase': run.phase,
         'progress': run.progress,
         'created_at': run.created_at,
@@ -1164,7 +1179,7 @@ class ActiveRunExists(OpenSplatError):
     pass
 
 
-CLUSTER_SAFE_ERROR_CODES = ('submission_rejected', 'tapis_forbidden', 'signin_required', 'training_failed')
+CLUSTER_SAFE_ERROR_CODES = ('submission_rejected', 'tapis_forbidden', 'signin_required', 'training_failed', 'out_of_memory')
 
 
 def apply_cluster_status(run, data):

@@ -100,6 +100,8 @@ class SplatsDialog extends React.Component {
       // Training levers; the Balanced preset is the starting point. Validation is a diagnostic, not
       // part of any preset.
       train: {...CLIENT_PRESETS[DEFAULT_PRESET], validate: false},
+      // The LS6 node size; empty means the server's default node.
+      nodeProfile: "",
       showAdvancedTraining: false,
       signinUrl: null,
       checkingShots: true,
@@ -447,7 +449,27 @@ class SplatsDialog extends React.Component {
     const s = r.settings || {};
     const preset = r.preset && r.preset !== 'custom' ? _(PRESET_LABELS[r.preset] || r.preset) : null;
     const iterations = interpolate(_("%(count)s iterations"), {count: s.num_iterations});
-    return preset ? `${preset} (${iterations})` : iterations;
+    const label = preset ? `${preset} (${iterations})` : iterations;
+    // Only a non-default node is worth naming in the list.
+    const node = this.nodeSizes().find(n => n.id === r.node_profile);
+    return node && !node.default ? `${label}, ${node.label}` : label;
+  }
+
+  nodeSizes = () => {
+    return (this.state.ls6 && this.state.ls6.node_sizes) || [];
+  }
+
+  renderNodeSize(active) {
+    const sizes = this.nodeSizes();
+    if (sizes.length < 2) return null;
+    const selected = this.state.nodeProfile || (sizes.find(n => n.default) || sizes[0]).id;
+    const describe = n => n.memory_mb ? interpolate(_("%(label)s (%(queue)s, %(cores)s cores, %(memory)s GB RAM)"),
+      {label: n.label, queue: n.queue, cores: n.cores_per_node, memory: Math.round(n.memory_mb / 1024)}) : n.label;
+    return <label className="splat-node-size" title={_("OpenSplat keeps every training image in memory, so many or large images need a node with more RAM. Larger nodes cost more allocation and can wait longer in the queue.")}>
+      {_("Node size")} <select value={selected} disabled={active} onChange={e => this.setState({nodeProfile: e.target.value})}>
+        {sizes.map(n => <option key={n.id} value={n.id}>{describe(n)}</option>)}
+      </select>
+    </label>;
   }
 
   renderVersionsTable = () => {
@@ -606,7 +628,8 @@ class SplatsDialog extends React.Component {
       data: {num_iterations: train.num_iterations, image_size: train.image_size,
              sh_degree: train.sh_degree, max_gaussians: train.max_gaussians,
              densify_until: train.densify_until, seed_points: train.seed_points,
-             validate: train.validate ? 1 : 0, preset: this.currentPreset()}})
+             validate: train.validate ? 1 : 0, preset: this.currentPreset(),
+             node_profile: this.state.nodeProfile}})
       .done(resp => { if (this._mounted) {
         this.applyLs6Run(resp.run);
         this.selectConsoleRun(resp.run.id);
@@ -715,6 +738,7 @@ class SplatsDialog extends React.Component {
         </div>
         <span className="preset-hint">{_(PRESET_HINTS[preset])}</span>
       </div>
+      {this.renderNodeSize(active)}
       <a href="javascript:void(0)" className="advanced-toggle" onClick={() => this.setState({showAdvancedTraining: !this.state.showAdvancedTraining})}>
         <i className={"fa fa-fw " + (this.state.showAdvancedTraining ? "fa-caret-down" : "fa-caret-right")}></i> {_("Advanced")}
       </a>

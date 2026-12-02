@@ -121,6 +121,8 @@
 
 .splat-presets { margin: .25em 0 .5em; }
 .splat-presets .preset-hint { display: inline-block; margin-left: .75em; opacity: .75; }
+.splat-node-size { display: block; font-weight: normal; margin: 0 0 .5em; }
+.splat-node-size select { margin-left: .5em; max-width: 100%; }
 .splat-training-settings .advanced-toggle { display: inline-block; margin: .25em 0 .5em; }
 .splat-training-advanced { margin: 0 0 .75em; padding: .5em .75em; border-left: 3px solid #ddd; }
 .splat-training-advanced label { display: block; margin: .35em 0; }

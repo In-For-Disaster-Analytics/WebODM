@@ -3,13 +3,52 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
+import re
 import time
 from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
 
 from .opensplat import OpenSplatError, SigninRequired, SubmissionUnknown, get_user_token
+
+logger = logging.getLogger('app.logger')
+
+PROFILE_ID = re.compile(r'^[a-z0-9][a-z0-9-]{0,63}$')
+# The node-size list is the same for every user, so one cached copy serves all of them.
+PROFILES_CACHE_KEY = 'nodesplat:profiles'
+PROFILES_CACHE_SECONDS = 600
+PROFILES_FAILURE_CACHE_SECONDS = 60
+
+
+def default_profile():
+    """The node size used when ClusterODX cannot be asked (and by WebODM before node sizes existed)."""
+    return {'id': settings.NODESPLAT_PROFILE, 'label': 'Standard GPU node', 'queue': '',
+            'cores_per_node': 0, 'memory_mb': 0, 'max_minutes': 0, 'default': True}
+
+
+def node_profiles(user):
+    """
+    Node sizes the user may train on: ClusterODX's list (cached for everyone), or only the default
+    when it cannot be fetched (signed out, ClusterODX down or older). Never raises.
+    """
+    profiles = cache.get(PROFILES_CACHE_KEY)
+    if profiles is None:
+        try:
+            profiles = ClusterClient(user).profiles()
+        except SigninRequired:
+            # Says nothing about ClusterODX; the next signed-in user fetches the real list.
+            return [default_profile()]
+        except OpenSplatError as e:
+            # ClusterODX down, or older than node sizes: remember briefly so every dialog does not wait on it.
+            logger.info("NodeSplat node sizes unavailable, offering only the default: %s", e)
+            profiles = [default_profile()]
+            cache.set(PROFILES_CACHE_KEY, profiles, PROFILES_FAILURE_CACHE_SECONDS)
+            return profiles
+        cache.set(PROFILES_CACHE_KEY, profiles, PROFILES_CACHE_SECONDS)
+    return profiles
 
 
 def cluster_url():
@@ -72,6 +111,8 @@ class ClusterClient:
             'run_id': str(run.id), 'source_task_id': str(run.task_id),
             'owner': {'username': self.user.username, 'tenant': self.client.tenant_id},
             'manifest_sha256': manifest_hash, 'settings': run.settings,
+            # Binds the node size, so ClusterODX cannot be asked for a different one than WebODM signed.
+            'profile_id': run.backend_profile,
             'issued_at': stamp, 'expires_at': stamp + 300}
         envelope = {'version': 1, 'key_id': settings.NODESPLAT_GRANT_KEY_ID, 'payload': payload}
         wire = json.dumps(envelope, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
@@ -86,6 +127,27 @@ class ClusterClient:
             'run_id': str(run.id), 'source_task_id': str(run.task_id),
             'manifest_sha256': manifest_hash, 'profile_id': run.backend_profile,
             'settings': run.settings, 'grant': envelope})
+
+    def profiles(self):
+        """The node sizes ClusterODX offers, validated; raises OpenSplatError on anything malformed."""
+        items = self.request('GET', '/splat/profiles').get('profiles')
+        if not isinstance(items, list) or not 1 <= len(items) <= 20:
+            raise OpenSplatError('Invalid node size list from ClusterODX.')
+        result = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise OpenSplatError('Invalid node size list from ClusterODX.')
+            value = {'id': item.get('id'), 'label': item.get('label'), 'queue': item.get('queue'),
+                     'cores_per_node': item.get('cores_per_node'), 'memory_mb': item.get('memory_mb'),
+                     'max_minutes': item.get('max_minutes'), 'default': item.get('default') is True}
+            if (not isinstance(value['id'], str) or not PROFILE_ID.match(value['id'])
+                    or not isinstance(value['label'], str) or not 0 < len(value['label']) <= 80
+                    or not isinstance(value['queue'], str) or len(value['queue']) > 64
+                    or any(not isinstance(value[k], int) or isinstance(value[k], bool) or value[k] < 1
+                           for k in ('cores_per_node', 'memory_mb', 'max_minutes'))):
+                raise OpenSplatError('Invalid node size list from ClusterODX.')
+            result.append(value)
+        return result
 
     def lookup(self, run_id):
         """The ClusterODX task for this run, or None when ClusterODX never accepted it."""

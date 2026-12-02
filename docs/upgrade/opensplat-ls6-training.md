@@ -91,6 +91,18 @@ included and the figure is labelled as an estimate. Note that **Best** on a larg
 the job time limit of the NodeSplat profile configured in ClusterODX (`maxMinutes` in its
 `splat-config.json`); a run that hits it fails and keeps no model.
 
+### Node size
+
+When ClusterODX offers more than one node size (`nodeProfiles` in its `splat-config.json`, listed
+by `GET /splat/profiles`), the Train dialog shows a **Node size** select naming each node's label,
+queue, cores and RAM; the default is ClusterODX's base profile. OpenSplat keeps every training image
+in host memory, so many images or a large maximum image size can exhaust the default node's RAM. A
+run that does fails with ClusterODX's `out_of_memory` message, which suggests a smaller image size or
+a larger node. The run records its node in `backend_profile` (API: `node_profile`), the signed
+grant includes it, and the versions list names any non-default node. WebODM caches the list for 10
+minutes for all users; when it cannot be fetched (owner signed out, ClusterODX down or older) only
+the default node is offered and training still works.
+
 ## Job lifecycle
 
 `preparing` → `submitting` → `queued` → `running` → `importing` → `ready`, plus
@@ -159,7 +171,7 @@ owner-only, per-attempt console in the Splats dialog.
 |---|---|---|
 | `WO_OPENSPLAT_BACKEND` | `direct_tapis` | `clusterodx` enables the NodeSplat backend |
 | `WO_NODESPLAT_CLUSTER_URL` | empty | Optional override. When empty, the existing `WO_CLUSTERODM_URL` is used (a bare host means `https://`). http/https only, no credentials/query |
-| `WO_NODESPLAT_PROFILE` | `nodesplat-v1` | Fixed profile id recorded on each run |
+| `WO_NODESPLAT_PROFILE` | `nodesplat-v1` | Default node size (profile id) when ClusterODX's list is unavailable |
 | `WO_NODESPLAT_AUDIENCE` | empty | Must equal ClusterODX `splat.instanceId` |
 | `WO_NODESPLAT_GRANT_KEY_ID` | empty | Selects the verifier key in ClusterODX `splat.grantKeys` |
 | `WO_NODESPLAT_GRANT_SECRET` | empty | HMAC secret (at least 32 bytes); deployment secret, never committed |

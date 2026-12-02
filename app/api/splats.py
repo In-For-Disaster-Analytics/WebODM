@@ -269,8 +269,10 @@ class TaskSplatsRuns(TaskNestedView):
         except Exception:
             logger.exception("Cannot adopt the legacy splat model of task %s", task.id)
         run = task.splat_runs.exclude(state=SplatRun.REMOVED).first()
+        enabled = opensplat.is_configured()
         return Response({
-            'enabled': opensplat.is_configured(),
+            'enabled': enabled,
+            'node_sizes': opensplat.node_sizes(request.user) if enabled else [],
             'signin_url': opensplat.signin_url(),
             'active_run_id': str(active_id) if active_id else None,
             'presets': opensplat.PRESETS,
