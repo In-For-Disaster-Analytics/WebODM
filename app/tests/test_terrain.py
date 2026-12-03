@@ -414,6 +414,13 @@ class TestTerrainApi(BootTestCase):
         # the fork hides what the caller may not change: 404, as for the splat endpoints
         self.assertEqual(api.post(self.url, {}, format="json").status_code, status.HTTP_404_NOT_FOUND)
 
+    def test_model_display_params_say_whether_terrain_is_offered(self):
+        from webodm import settings as wo_settings
+        with mock.patch.object(wo_settings, "STAC_API_URL", ""):
+            self.assertFalse(self.task.get_model_display_params()["terrain_enabled"])
+        with mock.patch.object(wo_settings, "STAC_API_URL", "https://stac.example/api/v1"):
+            self.assertTrue(self.task.get_model_display_params()["terrain_enabled"])
+
     def test_other_users_cannot_see_the_terrain(self):
         other = User.objects.create_user("other", password="pw")
         api = APIClient()

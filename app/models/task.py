@@ -1404,7 +1404,9 @@ class Task(models.Model):
             'public_edit': self.public_edit,
             'epsg': self.epsg,
             'srs': get_srs_name_units_from_epsg_or_wkt(self.epsg, self.wkt),
-            'crop_projected': self.get_projected_crop()
+            'crop_projected': self.get_projected_crop(),
+            # The 3D view offers the terrain layer (app/terrain.py) only when a STAC API is configured
+            'terrain_enabled': bool(getattr(settings, 'STAC_API_URL', '')),
         }
 
     def generate_deferred_asset(self, archive, directory, stream=False):
