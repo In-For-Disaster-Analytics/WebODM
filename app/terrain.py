@@ -81,12 +81,6 @@ def read_cached(task):
         return None
 
 
-def clear(task):
-    """Remove the cached terrain of a task (called when its assets are rebuilt)."""
-    import shutil
-    shutil.rmtree(terrain_path(task), ignore_errors=True)
-
-
 def _write_atomic(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.tmp'
