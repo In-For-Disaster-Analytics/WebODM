@@ -159,8 +159,17 @@ Ship disabled by default alongside POSM. Validate on a nonproduction representat
 - **User feedback:** The user asked for this validation ("ok do it") after the status review; the default flip has not been separately confirmed.
 - **Impact on implementation:** `tests_service.py` pins the convention with a real shot, camera, and point from task d08a54b5. Shots whose processed dimensions differ from the stored image are skipped. Open question 2 is closed.
 
+### 2026-12-03 - Zoomable viewer, map-view image filter, and mark transfer
+
+- **Decision:** Add a full-screen image viewer (wheel zoom, pan, native-resolution crops of the visible region), a map-view filter backed by a new `footprints` route, and prediction of a point's mark in every overlapping image from the marks already confirmed. One mark yields a line per image (the ray's projection) plus a best guess from the task DSM; two or more marks are triangulated.
+- **Reason:** User request after the first deploy: zoom into images to find the exact location, filter images that overlap a map area, and calculate where the mark should be in the other images. Geometric tests on two LS6 tasks: triangulation from two marks with two pixels of click noise predicts a median 2.5 px from truth (90th percentile 8 to 9 px), three marks about 2 px; a single mark depends on the depth estimate (median 14 px via DSM, with a 30% tail on oblique urban imagery where rays graze the smoothed DSM), which is why one mark shows a line rather than only a point. The true mark lies a median 1.1 to 1.3 px from that line. Footprints contained 100% of the point-cloud points each camera sees on both tasks.
+- **Alternatives rejected:** Single-mark point prediction from the point's coordinates alone (85 to 160 px median error with a 2.5 m coordinate offset); image matching to auto-place marks (unreliable on snow and repetitive facades, and marks must stay user-confirmed).
+- **User feedback:** "ideally we should calculate approximately where the mark should be on all the other images that overlap."
+- **Impact on implementation:** New `footprints` route (project view permission); `crop` gains `rw`/`rh` and a 2048 px output cap; candidate and crop throttles raised to 240 and 600 per minute for interactive use; candidates cap raised to 100 with paged cards.
+
 ## User feedback / decisions
 
 - 2026-12-03: User requested easier task-aware GCP registration and chose both modes, survey-sheet import, and approximate map coordinates when no survey positions exist.
 - 2026-12-03: User approved the reviewed design spec and implementation plan ("approve"). Implementation is in progress.
 - 2026-12-03: User asked to validate the projection against real LS6 output; validation passed and projected suggestions were enabled by default (see Decisions).
+- 2026-12-03: After deploying PR #55, the user asked for image zoom, a map-area image filter, and predicted marks in all overlapping images (see Decisions).

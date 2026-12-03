@@ -248,5 +248,135 @@ class ProjectionTests(unittest.TestCase):
             self.assertAlmostEqual(by_name[name]['y'], expected[1], places=4)
 
 
+@unittest.skipUnless(__import__('importlib').util.find_spec('rasterio'), 'rasterio not installed')
+class TransferTests(unittest.TestCase):
+    """Predicting a point in other images from the marks a user has confirmed."""
+
+    def setUp(self):
+        import json
+        self.dir = tempfile.TemporaryDirectory()
+        root = self.dir.name
+        self.task = FakeTask(root)
+        self.task.epsg = 32604
+        os.makedirs(os.path.join(root, 'assets', 'odm_report'))
+        os.makedirs(os.path.join(root, 'assets', 'entwine_pointcloud'))
+        features = [{'type': 'Feature', 'properties': _real_shot(name)} for name in REAL_SHOTS]
+        with open(os.path.join(root, 'assets', 'odm_report', 'shots.geojson'), 'w') as fd:
+            json.dump({'type': 'FeatureCollection', 'features': features}, fd)
+        with open(os.path.join(root, 'assets', 'cameras.json'), 'w') as fd:
+            json.dump({'dji m3m 2048 1534 brown 0.6666': REAL_CAMERA}, fd)
+        with open(os.path.join(root, 'assets', 'entwine_pointcloud', 'ept.json'), 'w') as fd:
+            json.dump({'boundsConforming': [348684.0, 6742926.0, 12.0, 348722.0, 6742962.0, 34.0]}, fd)
+        self.inventory = [{'filename': name, 'width': 2048, 'height': 1534, 'gps': None} for name in REAL_SHOTS]
+        patcher = mock.patch.object(service, 'image_inventory', return_value=self.inventory)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.dir.cleanup)
+
+    def point(self, observations, offset=(0.0, 0.0)):
+        # The point's own coordinates are deliberately off: marks must not depend on them.
+        return {'crs': 'EPSG:32604', 'x': REAL_WORLD[0] + offset[0], 'y': REAL_WORLD[1] + offset[1], 'z': None,
+                'observations': [{'filename': name, 'x': REAL_EXPECTED[name][0], 'y': REAL_EXPECTED[name][1]}
+                                 for name in observations]}
+
+    def test_two_marks_triangulate_and_predict_the_third_image(self):
+        marked = ['DJI_20260409040213_0007_D.JPG', 'DJI_20260409040225_0009_D.JPG']
+        result = service.candidates(self.task, self.point(marked, offset=(3.0, -2.0)), enable_projection=True)
+        self.assertEqual(result['estimate']['method'], 'triangulated')
+        self.assertLess(result['estimate']['residual_px'], 0.01)
+        for got, want in zip(result['estimate']['world'], REAL_WORLD):
+            self.assertAlmostEqual(got, want, delta=0.01)
+        third = {row['filename']: row for row in result['candidates']}['DJI_20260409040218_0008_D.JPG']
+        self.assertAlmostEqual(third['x'], REAL_EXPECTED['DJI_20260409040218_0008_D.JPG'][0], delta=0.5)
+        self.assertAlmostEqual(third['y'], REAL_EXPECTED['DJI_20260409040218_0008_D.JPG'][1], delta=0.5)
+        self.assertNotIn('segment', third)
+
+    def test_one_mark_gives_a_line_through_the_true_position(self):
+        result = service.candidates(self.task, self.point(['DJI_20260409040213_0007_D.JPG'], offset=(3.0, -2.0)),
+                                    enable_projection=True)
+        self.assertEqual(result['estimate']['method'], 'one_mark')
+        rows = {row['filename']: row for row in result['candidates']}
+        for name in ('DJI_20260409040218_0008_D.JPG', 'DJI_20260409040225_0009_D.JPG'):
+            segment = rows[name]['segment']
+            want = REAL_EXPECTED[name]
+            distance = min(_point_segment_distance(want, a, b) for a, b in zip(segment, segment[1:]))
+            self.assertLess(distance, 2.0, name)
+
+    def test_marks_on_unknown_or_mismatched_images_are_ignored(self):
+        point = self.point(['DJI_20260409040213_0007_D.JPG'])
+        point['observations'].append({'filename': 'missing.JPG', 'x': 10, 'y': 10})
+        point['observations'].append({'filename': '../escape.JPG', 'x': 10, 'y': 10})
+        result = service.candidates(self.task, point, enable_projection=True)
+        self.assertEqual(result['estimate']['marks'], 1)
+
+    def test_rays_that_diverge_do_not_triangulate(self):
+        import numpy as np
+        rays = [(np.array([0.0, 0.0, 10.0]), np.array([0.0, 0.0, -1.0])),
+                (np.array([5.0, 0.0, 10.0]), np.array([0.0, 0.0, -1.0]))]
+        self.assertIsNone(service._triangulate(rays))
+
+    def test_footprints_cover_the_points_each_camera_sees(self):
+        result = service.footprints(self.task)
+        self.assertEqual(result['source'], 'cameras')
+        self.assertEqual(result['ground'], [12.0, 34.0])
+        from rasterio.warp import transform
+        lon, lat = transform('EPSG:32604', 'EPSG:4326', [REAL_WORLD[0]], [REAL_WORLD[1]])
+        for row in result['footprints']:
+            self.assertGreaterEqual(len(row['polygon']), 3)
+            self.assertTrue(_inside_polygon((lon[0], lat[0]), row['polygon']), row['filename'])
+
+    def test_footprints_fall_back_to_gps_without_camera_poses(self):
+        os.remove(self.task.assets_path('cameras.json'))
+        self.inventory[0]['gps'] = {'lon': -161.78, 'lat': 60.79, 'alt': 30.0}
+        result = service.footprints(self.task)
+        self.assertEqual(result['source'], 'gps')
+        self.assertEqual(result['footprints'][0]['center'], [-161.78, 60.79])
+        self.assertIsNone(result['footprints'][0]['polygon'])
+
+
+def _point_segment_distance(p, a, b):
+    ax, ay = b[0] - a[0], b[1] - a[1]
+    length = ax * ax + ay * ay
+    t = 0.0 if length == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * ax + (p[1] - a[1]) * ay) / length))
+    return math.hypot(a[0] + t * ax - p[0], a[1] + t * ay - p[1])
+
+
+def _inside_polygon(p, polygon):
+    inside = False
+    j = len(polygon) - 1
+    for i in range(len(polygon)):
+        a, b = polygon[i], polygon[j]
+        if (a[1] > p[1]) != (b[1] > p[1]) and p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]:
+            inside = not inside
+        j = i
+    return inside
+
+
+class CropRegionTests(unittest.TestCase):
+    @unittest.skipUnless(__import__('importlib').util.find_spec('PIL'), 'Pillow not installed')
+    def test_region_is_downsampled_and_reported_in_source_pixels(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as root:
+            Image.new('RGB', (400, 300), 'blue').save(os.path.join(root, 'photo.jpg'))
+            jpeg, left, top, width, height = service.crop_jpeg(
+                FakeTask(root), 'photo.jpg', 200, 150, 100, region_w=400, region_h=300)
+            self.assertEqual((left, top, width, height), (0, 0, 400, 300))
+            self.assertEqual(Image.open(io.BytesIO(jpeg)).size, (100, 75))
+            jpeg, left, top, width, height = service.crop_jpeg(
+                FakeTask(root), 'photo.jpg', 390, 10, 64, region_w=64, region_h=40)
+            self.assertEqual((left, top, width, height), (336, 0, 64, 40))
+            self.assertEqual(Image.open(io.BytesIO(jpeg)).size, (64, 40))
+
+    @unittest.skipUnless(__import__('importlib').util.find_spec('PIL'), 'Pillow not installed')
+    def test_region_limits_are_enforced(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as root:
+            Image.new('RGB', (100, 80), 'blue').save(os.path.join(root, 'photo.jpg'))
+            with self.assertRaises(ValueError):
+                service.crop_jpeg(FakeTask(root), 'photo.jpg', 50, 40, 4096)
+            with self.assertRaises(ValueError):
+                service.crop_jpeg(FakeTask(root), 'photo.jpg', 50, 40, 64, region_w=2, region_h=40)
+
+
 if __name__ == '__main__':
     unittest.main()

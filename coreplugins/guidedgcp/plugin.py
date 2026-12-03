@@ -5,7 +5,7 @@ from app.api.common import check_project_perms
 from app.models import Task
 from app.plugins import MountPoint, PluginBase
 
-from .api_views import ApplyView, CandidatesView, CropView, DraftView, ExportView, HeightView, StateView, SurveyPreviewView
+from .api_views import ApplyView, CandidatesView, CropView, DraftView, ExportView, FootprintsView, HeightView, StateView, SurveyPreviewView
 
 
 class Plugin(PluginBase):
@@ -39,6 +39,7 @@ class Plugin(PluginBase):
             MountPoint(root + r'survey-preview$', SurveyPreviewView.as_view()),
             MountPoint(root + r'candidates$', CandidatesView.as_view()),
             MountPoint(root + r'height$', HeightView.as_view()),
+            MountPoint(root + r'footprints$', FootprintsView.as_view()),
             MountPoint(root + r'crop/(?P<filename>[^/]+)$', CropView.as_view()),
             MountPoint(root + r'draft$', DraftView.as_view()),
             MountPoint(root + r'export$', ExportView.as_view()),
