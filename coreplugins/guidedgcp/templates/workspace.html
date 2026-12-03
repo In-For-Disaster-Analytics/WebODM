@@ -79,10 +79,16 @@
           <label id="gcp-ortho-row" class="gcp-ortho-toggle" hidden><input id="gcp-ortho-toggle" type="checkbox"> Show task orthophoto context</label>
           <button id="gcp-zoom-in" type="button" class="btn btn-default btn-sm" aria-label="Zoom in">+</button>
           <button id="gcp-zoom-out" type="button" class="btn btn-default btn-sm" aria-label="Zoom out">−</button>
+          <label class="gcp-ortho-toggle"><input id="gcp-view-filter" type="checkbox"> Filter images to map view</label>
           <span id="gcp-map-status" class="gcp-help"></span>
         </div>
-        <div id="gcp-map" class="gcp-map" role="img" aria-label="External reference map. Drag to pan; click to add an approximate point when the task orthophoto is hidden."><div id="gcp-map-tiles" class="gcp-map-tiles"></div><div id="gcp-map-orthophoto" class="gcp-map-orthophoto" hidden></div><div id="gcp-map-markers" class="gcp-map-markers"></div></div>
+        <div id="gcp-map" class="gcp-map" role="img" aria-label="External reference map. Drag to pan; click to add an approximate point when the task orthophoto is hidden."><div id="gcp-map-tiles" class="gcp-map-tiles"></div><div id="gcp-map-orthophoto" class="gcp-map-orthophoto" hidden></div><svg id="gcp-map-footprints" class="gcp-map-footprints" aria-hidden="true"></svg><div id="gcp-map-markers" class="gcp-map-markers"></div></div>
         <p id="gcp-map-attribution" class="gcp-help"></p>
+        <div id="gcp-view-panel" class="gcp-view-panel" hidden>
+          <div class="gcp-section-heading"><h3>Images that may cover this map view</h3><span id="gcp-view-count" class="gcp-count"></span></div>
+          <p id="gcp-view-reason" class="gcp-help"></p>
+          <div id="gcp-view-images" class="gcp-view-images"></div>
+        </div>
         <p class="gcp-help">The task orthophoto is a visual comparison only. Hide it before choosing a point on the external basemap. A map-picked point does not provide an independent accuracy check. If map tiles do not load, enter coordinates from another named source instead.</p>
       </section>
 
@@ -110,6 +116,29 @@
       </section>
     </main>
   </div>
+</div>
+<div id="gcp-viewer" class="gcp-viewer" role="dialog" aria-modal="true" aria-labelledby="gcp-viewer-title" hidden>
+  <div class="gcp-viewer-bar">
+    <div class="gcp-viewer-title"><strong id="gcp-viewer-title"></strong><span id="gcp-viewer-status" class="gcp-viewer-status"></span></div>
+    <div class="gcp-viewer-tools">
+      <button id="gcp-viewer-prev" type="button" class="btn btn-default btn-sm" title="Previous image (←)">&larr;</button>
+      <span id="gcp-viewer-index" class="gcp-viewer-index"></span>
+      <button id="gcp-viewer-next" type="button" class="btn btn-default btn-sm" title="Next image (→)">&rarr;</button>
+      <button id="gcp-viewer-out" type="button" class="btn btn-default btn-sm" title="Zoom out (−)">−</button>
+      <span id="gcp-viewer-zoom" class="gcp-viewer-index"></span>
+      <button id="gcp-viewer-in" type="button" class="btn btn-default btn-sm" title="Zoom in (+)">+</button>
+      <button id="gcp-viewer-fit" type="button" class="btn btn-default btn-sm" title="Fit image (0)">Fit</button>
+      <button id="gcp-viewer-native" type="button" class="btn btn-default btn-sm" title="Full resolution (1)">1:1</button>
+      <button id="gcp-viewer-goto" type="button" class="btn btn-default btn-sm" title="Center on the mark or suggestion">Go to mark</button>
+      <button id="gcp-viewer-remove" type="button" class="btn btn-default btn-sm" style="display: none">Remove mark</button>
+      <button id="gcp-viewer-close" type="button" class="btn btn-primary btn-sm" title="Close (Esc)">Done</button>
+    </div>
+  </div>
+  <div id="gcp-viewer-viewport" class="gcp-viewer-viewport">
+    <div id="gcp-viewer-stage" class="gcp-viewer-stage"><img id="gcp-viewer-base" alt="" draggable="false"><img id="gcp-viewer-hires" alt="" draggable="false" hidden></div>
+    <div id="gcp-viewer-marks" class="gcp-viewer-marks"></div>
+  </div>
+  <p id="gcp-viewer-hint" class="gcp-viewer-hint">Scroll to zoom, drag to pan, click to place the mark for the selected point.</p>
 </div>
 <script defer src="/plugins/guidedgcp/workspace.js"></script>
 {% endblock %}

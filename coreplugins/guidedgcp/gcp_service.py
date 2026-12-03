@@ -20,8 +20,8 @@ MAX_OBSERVATIONS = 100000
 MAX_CSV_BYTES = 1024 * 1024
 MAX_CSV_ROWS = 5000
 MAX_IMAGE_PIXELS = 100_000_000
-MAX_CROP_SIDE = 1024
-MAX_CANDIDATES = 24
+MAX_CROP_SIDE = 2048
+MAX_CANDIDATES = 100
 
 
 def _finite(value, field):
@@ -429,33 +429,194 @@ def project_world_point(shot, camera, world):
     return u * max_side + (width - 1) / 2.0, v * max_side + (height - 1) / 2.0, depth
 
 
+MAX_TRANSFER_OBSERVATIONS = 500
+
+
+def _pixel_ray(shot, camera, px, py):
+    """World-space ray (origin, unit direction) through a pixel of a shot."""
+    import numpy as np
+    width, height = int(shot['width']), int(shot['height'])
+    max_side = float(max(width, height))
+    x, y = _normalized_to_ray(camera, (px - (width - 1) / 2.0) / max_side, (py - (height - 1) / 2.0) / max_side)
+    direction = _rotation_matrix(np.asarray(shot['rotation'], dtype=float)).T @ np.array([x, y, 1.0])
+    return np.asarray(shot['translation'], dtype=float), direction / np.linalg.norm(direction)
+
+
+def _triangulate(rays):
+    """Least-squares point closest to all rays; None if they are near parallel."""
+    import numpy as np
+    a = np.zeros((3, 3))
+    b = np.zeros(3)
+    for origin, direction in rays:
+        m = np.eye(3) - np.outer(direction, direction)
+        a += m
+        b += m @ origin
+    if np.linalg.cond(a) > 1e8:
+        return None
+    point = np.linalg.solve(a, b)
+    # The point must be in front of every camera that observed it.
+    if any(np.dot(point - origin, direction) <= 0 for origin, direction in rays):
+        return None
+    return point
+
+
+def _ray_at_horizontal(origin, direction, x, y):
+    """Point on a ray closest (horizontally) to the vertical line through (x, y)."""
+    import numpy as np
+    horizontal = direction[:2]
+    norm = float(np.dot(horizontal, horizontal))
+    if norm < 1e-9:  # a vertical ray never narrows down the height
+        return None
+    t = float(np.dot(np.array([x, y]) - origin[:2], horizontal) / norm)
+    if t <= 0:
+        return None
+    return origin + t * direction
+
+
+def _ray_at_surface(task, origin, direction):
+    """First crossing of a ray with the task DSM, or None without a usable DSM."""
+    dsm = task.assets_path('odm_dem', 'dsm.tif') if task is not None else None
+    if not dsm or not os.path.isfile(dsm) or direction[2] >= -1e-3:
+        return None
+    ground = _ground_range(task)
+    if ground is None:
+        return None
+    import numpy as np
+    import rasterio
+    try:
+        with rasterio.open(dsm) as raster:
+            top = origin[2] - 0.05  # start at the camera: tall buildings exceed any percentile
+            bottom = ground[0] - 2.0
+            if top <= bottom:
+                return None
+            t0 = (origin[2] - top) / -direction[2]
+            t1 = (origin[2] - bottom) / -direction[2]
+            step = max(abs(raster.res[0]), abs(raster.res[1]), 0.05)
+            count = int(min(4000, max(2, (t1 - t0) * math.hypot(direction[0], direction[1]) / step + 2)))
+            ts = np.linspace(t0, t1, count)
+            samples = origin[None, :] + ts[:, None] * direction[None, :]
+            nodata = raster.nodata
+            heights = np.array([v[0] for v in raster.sample([(x, y) for x, y, _ in samples], masked=True)],
+                               dtype=object)
+    except Exception:
+        return None
+    previous = None
+    for t, sample, height in zip(ts, samples, heights):
+        if height is np.ma.masked or height is None or (nodata is not None and height == nodata):
+            previous = None
+            continue
+        gap = sample[2] - float(height)
+        if gap <= 0:
+            if previous is None:
+                return None  # started inside the surface or after a hole; not trustworthy
+            pt, pgap = previous
+            ratio = pgap / (pgap - gap)
+            return origin + (pt + ratio * (t - pt)) * direction
+        previous = (t, gap)
+    return None
+
+
+def _clean_observations(point):
+    observations = point.get('observations') or []
+    if not isinstance(observations, list):
+        raise ValueError('Observations must be a list')
+    clean = []
+    for item in observations[:MAX_TRANSFER_OBSERVATIONS]:
+        if not isinstance(item, dict) or not _image_name(item.get('filename')):
+            continue
+        clean.append((item['filename'], _finite(item.get('x'), 'Mark X'), _finite(item.get('y'), 'Mark Y')))
+    return clean
+
+
+def _estimate_world_point(task, point, shots_by_name, cameras, indexed, target_crs):
+    """Best 3D estimate (task CRS) of the selected point, and how it was obtained.
+
+    Two or more confirmed marks are triangulated from image rays alone. One mark is
+    placed on its ray where it passes the point's horizontal position. Without marks,
+    the point's coordinates are used when it has a height.
+    """
+    from rasterio.warp import transform
+    import numpy as np
+    rays, used = [], []
+    for filename, px, py in _clean_observations(point):
+        shot = shots_by_name.get(filename)
+        image = indexed.get(filename)
+        camera = _camera_model(cameras, shot.get('camera')) if shot else None
+        if camera is None or image is None or (int(shot['width']), int(shot['height'])) != (image['width'], image['height']):
+            continue
+        rays.append(_pixel_ray(shot, camera, px, py))
+        used.append((shot, camera, px, py))
+    source_crs = _crs(point.get('crs', 'EPSG:4326'))
+    tx, ty = transform(source_crs, target_crs, [_finite(point.get('x'), 'X')], [_finite(point.get('y'), 'Y')])
+    if len(rays) >= 2:
+        world = _triangulate(rays)
+        if world is not None:
+            errors = []
+            for shot, camera, px, py in used:
+                projected = project_world_point(shot, camera, world)
+                if projected is not None:
+                    errors.append(math.hypot(projected[0] - px, projected[1] - py))
+            return world, {'method': 'triangulated', 'marks': len(rays),
+                           'residual_px': round(max(errors), 2) if errors else None,
+                           'offset_m': round(math.hypot(world[0] - tx[0], world[1] - ty[0]), 2)}, rays
+    if rays:
+        # The task's own surface shares the reconstruction's frame, so it does not
+        # inherit any offset between the point's coordinates and that frame.
+        world = _ray_at_surface(task, rays[0][0], rays[0][1])
+        if world is not None:
+            return world, {'method': 'one_mark_surface', 'marks': 1}, rays
+        world = _ray_at_horizontal(rays[0][0], rays[0][1], tx[0], ty[0])
+        if world is not None:
+            return world, {'method': 'one_mark', 'marks': 1}, rays
+    if point.get('z') not in (None, ''):
+        return np.array([tx[0], ty[0], _finite(point.get('z'), 'Z')]), {'method': 'coordinates', 'marks': 0}, rays
+    return None, None, rays
+
+
 def _projected_candidates(task, point, images):
-    """Project a point with a known height into every supported shot of a completed task."""
-    if point.get('z') in (None, '') or not task.epsg:
-        return []
+    """Predict the selected point's pixel position in every supported shot.
+
+    Returns (candidates, estimate); candidates are empty when no 3D estimate exists.
+    """
+    if not task.epsg:
+        return [], None
     shots_path = task.assets_path('odm_report', 'shots.geojson')
     cameras_path = task.assets_path('cameras.json')
     if not (os.path.isfile(shots_path) and os.path.isfile(cameras_path)):
-        return []
+        return [], None
     if os.path.getsize(shots_path) > MAX_SHOTS_BYTES or os.path.getsize(cameras_path) > MAX_CAMERAS_BYTES:
-        return []
+        return [], None
+    indexed = {i['filename']: i for i in images}
     try:
-        from rasterio.warp import transform
         with open(shots_path, encoding='utf-8') as fd:
-            shots = json.load(fd).get('features', [])
+            shots = [f['properties'] for f in json.load(fd).get('features', []) if isinstance(f, dict) and 'properties' in f]
         with open(cameras_path, encoding='utf-8') as fd:
             cameras = json.load(fd)
-        target_crs = 'EPSG:%s' % task.epsg
-        source_crs = _crs(point.get('crs', 'EPSG:4326'))
-        tx, ty = transform(source_crs, target_crs, [_finite(point.get('x'), 'X')], [_finite(point.get('y'), 'Y')])
-        world = (tx[0], ty[0], _finite(point.get('z'), 'Z'))
-    except (ImportError, OSError, ValueError, KeyError, TypeError):
-        return []
-    indexed = {i['filename']: i for i in images}
+        shots_by_name = {props['filename']: props for props in shots if isinstance(props.get('filename'), str)}
+        world, estimate, rays = _estimate_world_point(task, point, shots_by_name, cameras, indexed, 'EPSG:%s' % task.epsg)
+    except (ImportError, OSError, ValueError, KeyError, TypeError, ZeroDivisionError):
+        return [], None
+    if world is None:
+        return [], None
+    # With a single mark the point's depth along that ray is uncertain, so each other
+    # image also gets the ray's projection: the mark must lie on this line.
+    ray_samples = None
+    if estimate['method'].startswith('one_mark'):
+        import numpy as np
+        origin, direction = rays[0]
+        ground = _ground_range(task) or (float(world[2]) - 20.0, float(world[2]) + 20.0)
+        if direction[2] < -1e-3:
+            near = (origin[2] - min(origin[2] - 0.5, ground[1] + 3.0)) / -direction[2]
+            far = (origin[2] - (ground[0] - 3.0)) / -direction[2]
+        else:
+            depth = float(np.dot(world - origin, direction))
+            near, far = depth * 0.5, depth * 2.0
+        near = max(near, 0.5)
+        if far > near:
+            ray_samples = [origin + t * direction for t in np.geomspace(near, far, 32)]
     projected = []
-    for feature in shots:
+    for props in shots:
         try:
-            props = feature['properties']
             image = indexed.get(props['filename'])
             camera = _camera_model(cameras, props.get('camera'))
             if image is None or camera is None:
@@ -464,32 +625,227 @@ def _projected_candidates(task, point, images):
                 # The task was processed from differently sized images; pixel predictions
                 # would not line up with the files the user is marking.
                 continue
+            width, height = image['width'], image['height']
             result = project_world_point(props, camera, world)
-            if result is None:
-                continue
-            px, py, depth = result
-            if not (0 <= px < image['width'] and 0 <= py < image['height']):
-                continue
+            in_frame = result is not None and 0 <= result[0] < width and 0 <= result[1] < height
+            segment = None
+            if ray_samples is not None:
+                segment = []
+                for sample in ray_samples:
+                    hit = project_world_point(props, camera, sample)
+                    if hit is not None and -0.05 * width <= hit[0] < 1.05 * width and -0.05 * height <= hit[1] < 1.05 * height:
+                        segment.append([round(hit[0], 1), round(hit[1], 1)])
+                if len(segment) < 2:
+                    segment = None
+            if not in_frame:
+                if segment is None:
+                    continue
+                inside = [p for p in segment if 0 <= p[0] < width and 0 <= p[1] < height]
+                if not inside:
+                    continue
+                if result is not None:
+                    inside.sort(key=lambda p: math.hypot(p[0] - result[0], p[1] - result[1]))
+                    px, py = inside[0]
+                else:
+                    px, py = inside[len(inside) // 2]
+                depth = None
+            else:
+                px, py, depth = result
             # Prefer views where the point is near the image centre: less distortion,
             # less chance of occlusion, and easier to confirm.
             centrality = math.hypot((px - (image['width'] - 1) / 2.0) / image['width'],
                                     (py - (image['height'] - 1) / 2.0) / image['height'])
-            projected.append({'filename': props['filename'], 'x': float(px), 'y': float(py),
-                              'score': float(centrality), 'depth': float(depth), 'mode': 'projection'})
+            row = {'filename': props['filename'], 'x': float(px), 'y': float(py),
+                   'score': float(centrality), 'depth': None if depth is None else float(depth),
+                   'mode': 'projection'}
+            if segment is not None:
+                row['segment'] = segment
+            projected.append(row)
         except (KeyError, TypeError, ValueError, OverflowError, ZeroDivisionError):
             continue
-    return sorted(projected, key=lambda row: row['score'])[:MAX_CANDIDATES]
+    estimate['world'] = [round(float(v), 3) for v in world]
+    return sorted(projected, key=lambda row: row['score'])[:MAX_CANDIDATES], estimate
+
+
+def _normalized_to_ray(camera, u, v):
+    """Invert ``_distorted_normalized`` by fixed-point iteration; returns X/Z, Y/Z."""
+    if camera['projection_type'] == 'perspective':
+        fx = fy = float(camera['focal'])
+        cx = cy = 0.0
+    else:
+        fx = float(camera.get('focal_x', camera.get('focal')))
+        fy = float(camera.get('focal_y', fx))
+        cx, cy = float(camera.get('c_x', 0.0)), float(camera.get('c_y', 0.0))
+    target_x, target_y = (u - cx) / fx, (v - cy) / fy
+    x, y = target_x, target_y
+    for _ in range(25):
+        du, dv = _distorted_normalized(camera, x, y)
+        ex, ey = (du - cx) / fx - target_x, (dv - cy) / fy - target_y
+        x, y = x - ex, y - ey
+        if abs(ex) + abs(ey) < 1e-10:
+            break
+    return x, y
+
+
+def _ground_range(task):
+    """Plausible ground heights (task CRS metres) from the DSM or the EPT bounds."""
+    dsm = task.assets_path('odm_dem', 'dsm.tif')
+    if os.path.isfile(dsm):
+        try:
+            import numpy as np
+            import rasterio
+            with rasterio.open(dsm) as raster:
+                factor = max(1, int(max(raster.width, raster.height) / 512))
+                data = raster.read(1, masked=True, out_shape=(max(1, raster.height // factor), max(1, raster.width // factor)))
+                values = data.compressed()
+                if values.size:
+                    low, high = np.percentile(values, [2, 98])
+                    return float(low), float(high)
+        except Exception:  # pragma: no cover - fall through to EPT bounds
+            pass
+    ept = task.assets_path('entwine_pointcloud', 'ept.json')
+    if os.path.isfile(ept) and os.path.getsize(ept) < 5 * 1024 * 1024:
+        try:
+            with open(ept, encoding='utf-8') as fd:
+                meta = json.load(fd)
+            bounds = meta.get('boundsConforming') or meta.get('bounds')
+            low, high = float(bounds[2]), float(bounds[5])
+            if math.isfinite(low) and math.isfinite(high) and high >= low:
+                return low, high
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            pass
+    return None
+
+
+def _convex_hull(points):
+    points = sorted(set(points))
+    if len(points) <= 2:
+        return points
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lower, upper = [], []
+    for p in points:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(points):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _shot_footprint(shot, camera, ground):
+    """Ground polygon (task CRS) an image can see, bounded by the lowest and highest ground."""
+    import numpy as np
+    width, height = int(shot['width']), int(shot['height'])
+    max_side = float(max(width, height))
+    origin = np.asarray(shot['translation'], dtype=float)
+    to_world = _rotation_matrix(np.asarray(shot['rotation'], dtype=float)).T
+    edge = []
+    for fx, fy in ((0, 0), (.5, 0), (1, 0), (1, .5), (1, 1), (.5, 1), (0, 1), (0, .5)):
+        u = (fx * (width - 1) - (width - 1) / 2.0) / max_side
+        v = (fy * (height - 1) - (height - 1) / 2.0) / max_side
+        x, y = _normalized_to_ray(camera, u, v)
+        direction = to_world @ np.array([x, y, 1.0])
+        edge.append(direction / np.linalg.norm(direction))
+    # Ground above the camera cannot be seen looking down; clamp both planes just below
+    # it so the near field directly under an oblique camera stays inside the footprint.
+    planes = sorted({min(float(plane), origin[2] - 0.5) for plane in ground})
+    points = [(float(origin[0]), float(origin[1]))]
+    for plane in planes:
+        drop = origin[2] - plane
+        reach = max(abs(drop), 1.0) * 6.0  # cap rays near or above the horizon
+        for direction in edge:
+            if drop > 0 and direction[2] < -1e-6:
+                t = min(drop / -direction[2], reach / max(1e-6, math.hypot(direction[0], direction[1])))
+            else:
+                t = reach / max(1e-6, math.hypot(direction[0], direction[1]))
+            points.append((float(origin[0] + t * direction[0]), float(origin[1] + t * direction[1])))
+    return _convex_hull(points)
+
+
+def footprints(task):
+    """Approximate ground footprint of each task image, in longitude/latitude.
+
+    With camera poses (completed task) each image's footprint is ray-cast onto the
+    task's lowest and highest plausible ground and the union is returned, so it is a
+    conservative "may overlap" area. Otherwise the EXIF GPS position is returned
+    without a polygon.
+    """
+    images = image_inventory(task)
+    result = {'source': 'gps', 'footprints': [
+        {'filename': i['filename'], 'center': [i['gps']['lon'], i['gps']['lat']] if i['gps'] else None, 'polygon': None}
+        for i in images]}
+    shots_path = task.assets_path('odm_report', 'shots.geojson')
+    cameras_path = task.assets_path('cameras.json')
+    if not task.epsg or not (os.path.isfile(shots_path) and os.path.isfile(cameras_path)):
+        return result
+    if os.path.getsize(shots_path) > MAX_SHOTS_BYTES or os.path.getsize(cameras_path) > MAX_CAMERAS_BYTES:
+        return result
+    ground = _ground_range(task)
+    if ground is None:
+        return result
+    try:
+        from rasterio.warp import transform
+        with open(shots_path, encoding='utf-8') as fd:
+            shots = json.load(fd).get('features', [])
+        with open(cameras_path, encoding='utf-8') as fd:
+            cameras = json.load(fd)
+    except (ImportError, OSError, ValueError):
+        return result
+    by_name = {row['filename']: row for row in result['footprints']}
+    polygons = []
+    for feature in shots:
+        try:
+            props = feature['properties']
+            row = by_name.get(props['filename'])
+            camera = _camera_model(cameras, props.get('camera'))
+            if row is None or camera is None:
+                continue
+            hull = _shot_footprint(props, camera, ground)
+            if len(hull) >= 3:
+                polygons.append((row, hull, props['translation']))
+        except (KeyError, TypeError, ValueError, OverflowError, ZeroDivisionError):
+            continue
+    if not polygons:
+        return result
+    xs, ys = [], []
+    for _, hull, centre in polygons:
+        xs.extend([p[0] for p in hull] + [centre[0]])
+        ys.extend([p[1] for p in hull] + [centre[1]])
+    try:
+        lons, lats = transform('EPSG:%s' % task.epsg, 'EPSG:4326', xs, ys)
+    except Exception:
+        return result
+    at = 0
+    for row, hull, _ in polygons:
+        n = len(hull)
+        row['polygon'] = [[round(lons[at + k], 8), round(lats[at + k], 8)] for k in range(n)]
+        row['center'] = [round(lons[at + n], 8), round(lats[at + n], 8)]
+        at += n + 1
+    result['source'] = 'cameras'
+    result['ground'] = [round(ground[0], 2), round(ground[1], 2)]
+    return result
 
 
 def candidates(task, point, enable_projection=False):
-    """Rank images by EXIF GPS, optionally returning validated projection hints."""
+    """Rank images by EXIF GPS, or predict the point's position in every overlapping image."""
     if not isinstance(point, dict):
         raise ValueError('Point must be an object')
     images = image_inventory(task)
     if enable_projection:
-        projected = _projected_candidates(task, point, images)
+        projected, estimate = _projected_candidates(task, point, images)
         if projected:
-            return {'candidates': projected, 'reason': 'Camera projection suggestions; confirm each mark'}
+            reasons = {
+                'triangulated': 'Predicted from your %(marks)s confirmed marks; confirm each mark',
+                'one_mark_surface': 'From one mark: the point lies on the line shown in each image (best guess from the task surface). Mark a second image for precise predictions',
+                'one_mark': 'From one mark: the point lies on the line shown in each image (best guess from the point position). Mark a second image for precise predictions',
+                'coordinates': 'Predicted from the point coordinates and height; confirm each mark',
+            }
+            return {'candidates': projected, 'estimate': estimate,
+                    'reason': reasons[estimate['method']] % estimate}
     lon, lat = _as_lonlat(point)
     if not (-180 <= lon <= 180 and -90 <= lat <= 90):
         raise ValueError('Longitude or latitude out of range')
@@ -510,8 +866,14 @@ def candidates(task, point, enable_projection=False):
     return {'candidates': ranked[:MAX_CANDIDATES], 'reason': reason}
 
 
-def crop_jpeg(task, filename, x=None, y=None, size=512):
-    """Return a bounded, unmarked JPEG crop from an input image."""
+def crop_jpeg(task, filename, x=None, y=None, size=512, region_w=None, region_h=None):
+    """Return a bounded, unmarked JPEG crop from an input image.
+
+    The crop covers ``region_w`` x ``region_h`` source pixels centred on (x, y),
+    clamped to the image, and is downsampled so its longer side is at most ``size``.
+    Without a region the crop is ``size`` source pixels square at native resolution.
+    Returns (jpeg, left, top, width, height) with the region in source pixels.
+    """
     if not _image_name(filename):
         raise ValueError('Invalid image name')
     try:
@@ -534,12 +896,26 @@ def crop_jpeg(task, filename, x=None, y=None, size=512):
             cy = height / 2 if y in (None, '') else _finite(y, 'Crop Y')
             if not (0 <= cx < width and 0 <= cy < height):
                 raise ValueError('Crop center is outside image')
-            left = max(0, min(width - side, int(cx - side / 2)))
-            top = max(0, min(height - side, int(cy - side / 2)))
-            image = image.crop((left, top, min(width, left + side), min(height, top + side)))
-            crop_width, crop_height = image.size
+            rw = side if region_w in (None, '') else int(_finite(region_w, 'Region width'))
+            rh = side if region_h in (None, '') else int(_finite(region_h, 'Region height'))
+            if rw < 8 or rh < 8:
+                raise ValueError('Region is too small')
+            rw, rh = min(rw, width), min(rh, height)
+            left = max(0, min(width - rw, int(cx - rw / 2)))
+            top = max(0, min(height - rh, int(cy - rh / 2)))
+            scale = min(1.0, side / float(max(rw, rh)))
+            out_w, out_h = max(1, int(round(rw * scale))), max(1, int(round(rh * scale)))
+            if scale < 0.5:
+                # JPEG draft mode decodes at 1/2, 1/4 or 1/8 scale, far cheaper for big regions.
+                image.draft('RGB', (max(1, int(width * scale)), max(1, int(height * scale))))
+            ratio_x = image.size[0] / float(width)
+            ratio_y = image.size[1] / float(height)
+            image = image.crop((int(left * ratio_x), int(top * ratio_y),
+                                int(round((left + rw) * ratio_x)), int(round((top + rh) * ratio_y))))
+            if image.size != (out_w, out_h):
+                image = image.resize((out_w, out_h), Image.BILINEAR)
             out = io.BytesIO()
-            image.convert('RGB').save(out, format='JPEG', quality=82)
-            return out.getvalue(), left, top, crop_width, crop_height
+            image.convert('RGB').save(out, format='JPEG', quality=85)
+            return out.getvalue(), left, top, rw, rh
     except (OSError, UnidentifiedImageError):
         raise ValueError('Cannot read image')

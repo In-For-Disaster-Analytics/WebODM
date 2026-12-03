@@ -23,7 +23,13 @@
         orthoRow: $('gcp-ortho-row'), orthoToggle: $('gcp-ortho-toggle'),
         approxRow: $('gcp-approx-confirm-row'), approxConfirm: $('gcp-approx-confirm'),
         submitPanel: $('gcp-submit-panel'), applyResult: $('gcp-apply-result'),
-        computeConfirm: $('gcp-compute-confirm')
+        computeConfirm: $('gcp-compute-confirm'),
+        viewFilter: $('gcp-view-filter'), viewPanel: $('gcp-view-panel'), viewImages: $('gcp-view-images'),
+        viewCount: $('gcp-view-count'), viewReason: $('gcp-view-reason'), mapFootprints: $('gcp-map-footprints'),
+        viewer: $('gcp-viewer'), viewerTitle: $('gcp-viewer-title'), viewerStatus: $('gcp-viewer-status'),
+        viewerIndex: $('gcp-viewer-index'), viewerZoom: $('gcp-viewer-zoom'), viewerViewport: $('gcp-viewer-viewport'),
+        viewerStage: $('gcp-viewer-stage'), viewerBase: $('gcp-viewer-base'), viewerHires: $('gcp-viewer-hires'),
+        viewerMarks: $('gcp-viewer-marks'), viewerRemove: $('gcp-viewer-remove'), viewerHint: $('gcp-viewer-hint')
     };
     var state = {
         task: null, images: [], draft: { crs: 'EPSG:4326', vertical_datum: 'unknown', z_units: 'unknown', points: [] }, revision: null,
@@ -31,8 +37,12 @@
         surveyRows: [], surveyErrors: [], surveyFilename: '', surveyPage: 0,
         appliedTaskId: null, mapReady: false, hasDsm: false, hasOrthophoto: false, showOrthophoto: false,
         mapCenter: { lon: -97.74, lat: 30.28 }, mapZoom: 17,
-        drag: null
+        drag: null,
+        footprints: [], footprintSource: 'gps', filterToView: false, inView: [], hoverImage: null,
+        cardLimit: 24, estimate: null,
+        viewer: { open: false, filename: null, list: [], scale: 1, tx: 0, ty: 0, fit: 1, drag: null, hiresToken: 0, hiresTimer: null }
     };
+    var SVG = 'http://www.w3.org/2000/svg';
     var basemaps = {
         esri: {
             name: 'Esri Satellite',
@@ -225,9 +235,9 @@
         renderCandidates();
     }
 
-    function requestCandidates() {
+    function requestCandidates(keep) {
         var point = currentPoint();
-        state.candidates = [];
+        if (!keep) { state.candidates = []; state.estimate = null; state.cardLimit = 24; }
         renderCandidates();
         if (!point) return;
         ui.candidateReason.textContent = 'Finding likely images…';
@@ -235,8 +245,15 @@
         api('candidates', { method: 'POST', body: JSON.stringify({ point: requestPoint, crs: state.draft.crs }) }).then(function (result) {
             if (point !== currentPoint()) return;
             state.candidates = result.candidates || [];
-            ui.candidateReason.textContent = result.reason || (state.candidates.length ? 'Suggestions need your confirmation.' : 'No projected images found. Search for an image by filename.');
+            state.estimate = result.estimate || null;
+            var reason = result.reason || (state.candidates.length ? 'Suggestions need your confirmation.' : 'No projected images found. Search for an image by filename.');
+            if (state.estimate && state.estimate.method === 'triangulated' && finite(state.estimate.residual_px)) {
+                reason += ' · largest mark disagreement ' + state.estimate.residual_px.toFixed(1) + ' px' + (state.estimate.residual_px > 10 ? ' (check your marks)' : '');
+            }
+            ui.candidateReason.textContent = reason;
             renderCandidates();
+            renderViewImages();
+            renderViewer();
         }).catch(fail);
     }
 
@@ -257,14 +274,13 @@
         setDirty();
         renderPoints();
         renderCandidates();
-        showNotice('Marked ' + filename + '. Confirm the same point in other overlapping images.');
-    }
-
-    function imageClickPosition(event, image, left, top, scale) {
-        var rect = event.currentTarget.getBoundingClientRect();
-        var px = (event.clientX - rect.left) / rect.width;
-        var py = (event.clientY - rect.top) / rect.height;
-        return { x: left + px * scale.width, y: top + py * scale.height };
+        renderViewImages();
+        renderViewer();
+        var count = observations.length;
+        showNotice('Marked ' + filename + '. ' + (count === 1
+            ? 'Each overlapping image now shows a line the point must lie on. Mark one more image for precise predictions.'
+            : 'Predictions in the other images now use your ' + count + ' marks.'));
+        requestCandidates(true);
     }
 
     function crosshair(wrapper, xPercent, yPercent) {
@@ -296,6 +312,7 @@
             wrapper.replaceChildren(stage);
             var pointX = (x - crop.left) / crop.width;
             var pointY = (y - crop.top) / crop.height;
+            if (candidate.segment && !observation) segmentOverlay(stage, candidate.segment, crop.left, crop.top, crop.width, crop.height);
             if (pointX >= 0 && pointX <= 1 && pointY >= 0 && pointY <= 1) crosshair(stage, pointX, pointY);
             picture.addEventListener('click', function (event) {
                 var rect = picture.getBoundingClientRect();
@@ -319,13 +336,13 @@
         (point.observations || []).forEach(function (mark) {
             if (!selected[mark.filename] && imageFor(mark.filename)) { selected[mark.filename] = true; entries.push({ filename: mark.filename, mode: 'confirmed' }); }
         });
-        entries.slice(0, 30).forEach(function (candidate) {
+        entries.slice(0, state.cardLimit).forEach(function (candidate) {
             var image = imageFor(candidate.filename);
             var observation = (point.observations || []).find(function (item) { return item.filename === image.filename; });
             var card = element('article', 'gcp-candidate');
             var head = element('div', 'gcp-candidate-head');
             head.appendChild(element('strong', '', image.filename));
-            head.appendChild(element('span', observation ? 'Confirmed' : finite(candidate.x) && finite(candidate.y) ? 'Suggested' : 'Manual'));
+            head.appendChild(element('span', '', observation ? 'Confirmed' : candidate.segment ? 'On line' : finite(candidate.x) && finite(candidate.y) ? 'Predicted' : 'Manual'));
             card.appendChild(head);
             if (observation) card.appendChild(element('p', 'gcp-observed', 'Mark: ' + observation.x + ', ' + observation.y));
             if (finite(candidate.x) && finite(candidate.y)) {
@@ -333,24 +350,26 @@
                 card.appendChild(crop);
                 cropPreview(crop, candidate, image, observation);
             }
-            var full = element('div', 'gcp-image-wrap');
+            var full = element('div', 'gcp-image-wrap gcp-zoomable');
+            full.title = 'Open the zoomable viewer';
             var fullStage = element('div', 'gcp-image-stage');
             var picture = element('img');
             picture.loading = 'lazy';
             picture.src = '/api/projects/' + encodeURIComponent(state.task.project) + '/tasks/' + encodeURIComponent(taskId) + '/images/thumbnail/' + encodeURIComponent(image.filename) + '?size=1000';
-            picture.alt = 'Full image ' + image.filename + '. Click to mark the point.';
+            picture.alt = 'Full image ' + image.filename + '. Click to open the zoomable viewer.';
             fullStage.appendChild(picture);
             full.appendChild(fullStage);
             var mark = observation || candidate;
             if (finite(mark.x) && finite(mark.y) && image.width && image.height) crosshair(fullStage, mark.x / image.width, mark.y / image.height);
-            picture.addEventListener('click', function (event) {
-                var pos = imageClickPosition(event, image, 0, 0, { width: image.width, height: image.height });
-                observe(image.filename, pos.x, pos.y);
-            });
+            if (candidate.segment && image.width && image.height) segmentOverlay(fullStage, candidate.segment, 0, 0, image.width, image.height);
+            picture.addEventListener('click', function () { openViewer(image.filename, entries.map(function (e) { return e.filename; })); });
             card.appendChild(full);
             var actions = element('div', 'gcp-candidate-actions');
-            var fullLabel = element('span', 'gcp-help', 'Click the crop or full image to mark.');
-            actions.appendChild(fullLabel);
+            var zoom = element('button', 'btn btn-primary btn-xs', 'Zoom to mark');
+            zoom.type = 'button';
+            zoom.addEventListener('click', function () { openViewer(image.filename, entries.map(function (e) { return e.filename; }), true); });
+            actions.appendChild(zoom);
+            actions.appendChild(element('span', 'gcp-help', 'Click the crop to mark quickly, or zoom for detail.'));
             if (observation) {
                 var skip = element('button', 'btn btn-default btn-xs', 'Remove mark');
                 skip.type = 'button';
@@ -363,6 +382,12 @@
             card.appendChild(actions);
             ui.candidates.appendChild(card);
         });
+        if (entries.length > state.cardLimit) {
+            var more = element('button', 'btn btn-default', 'Show ' + Math.min(24, entries.length - state.cardLimit) + ' more of ' + (entries.length - state.cardLimit) + ' remaining images');
+            more.type = 'button';
+            more.addEventListener('click', function () { state.cardLimit += 24; renderCandidates(); });
+            ui.candidates.appendChild(more);
+        }
         if (!entries.length) ui.candidates.appendChild(element('p', 'gcp-help', 'No images shown. Search a filename to add one manually.'));
     }
 
@@ -442,6 +467,7 @@
             }
         }
         renderMapMarkers();
+        renderViewImages();
     }
 
     function mapPoint(event) {
@@ -640,6 +666,345 @@
         }).catch(fail);
     }
 
+    // ---- Line a single mark implies in another image -------------------------------
+
+    function segmentOverlay(stage, segment, left, top, width, height) {
+        var svg = document.createElementNS(SVG, 'svg');
+        svg.setAttribute('class', 'gcp-segment');
+        svg.setAttribute('viewBox', left + ' ' + top + ' ' + width + ' ' + height);
+        svg.setAttribute('preserveAspectRatio', 'none');
+        var line = document.createElementNS(SVG, 'polyline');
+        line.setAttribute('points', segment.map(function (p) { return p[0] + ',' + p[1]; }).join(' '));
+        svg.appendChild(line);
+        stage.appendChild(svg);
+    }
+
+    function candidateFor(filename) {
+        return state.candidates.find(function (item) { return item.filename === filename; }) || null;
+    }
+
+    function observationFor(filename) {
+        var point = currentPoint();
+        return point ? (point.observations || []).find(function (item) { return item.filename === filename; }) || null : null;
+    }
+
+    // ---- Image footprints and the map-view filter -----------------------------------
+
+    function loadFootprints() {
+        api('footprints').then(function (result) {
+            state.footprints = result.footprints || [];
+            state.footprintSource = result.source || 'gps';
+            renderMapMarkers();
+            renderViewImages();
+        }).catch(function () { state.footprints = []; });
+    }
+
+    function mapBounds() {
+        var width = ui.map.clientWidth, height = ui.map.clientHeight;
+        var center = world(state.mapCenter.lon, state.mapCenter.lat, state.mapZoom);
+        var nw = lonLat(center.x - width / 2, center.y - height / 2, state.mapZoom);
+        var se = lonLat(center.x + width / 2, center.y + height / 2, state.mapZoom);
+        return { west: nw.lon, east: se.lon, north: nw.lat, south: se.lat };
+    }
+
+    function insideBox(p, box) { return p[0] >= box.west && p[0] <= box.east && p[1] >= box.south && p[1] <= box.north; }
+
+    function insidePolygon(p, polygon) {
+        var inside = false;
+        for (var i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+            var a = polygon[i], b = polygon[j];
+            if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+        }
+        return inside;
+    }
+
+    function segmentsCross(p1, p2, p3, p4) {
+        function orient(a, b, c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
+        return orient(p1, p2, p3) * orient(p1, p2, p4) < 0 && orient(p3, p4, p1) * orient(p3, p4, p2) < 0;
+    }
+
+    function overlapsBox(footprint, box) {
+        if (footprint.polygon && footprint.polygon.length >= 3) {
+            var poly = footprint.polygon;
+            if (poly.some(function (p) { return insideBox(p, box); })) return true;
+            var corners = [[box.west, box.south], [box.east, box.south], [box.east, box.north], [box.west, box.north]];
+            if (corners.some(function (c) { return insidePolygon(c, poly); })) return true;
+            for (var i = 0; i < poly.length; i++) {
+                var a = poly[i], b = poly[(i + 1) % poly.length];
+                for (var k = 0; k < 4; k++) if (segmentsCross(a, b, corners[k], corners[(k + 1) % 4])) return true;
+            }
+            return false;
+        }
+        if (!footprint.center) return false;
+        // Without camera poses only the camera position is known: widen the view so
+        // images taken just outside it, which may still look into it, are included.
+        var padX = (box.east - box.west) * 0.5, padY = (box.north - box.south) * 0.5;
+        return insideBox(footprint.center, { west: box.west - padX, east: box.east + padX, south: box.south - padY, north: box.north + padY });
+    }
+
+    var viewTimer = null;
+    function renderViewImages() {
+        clearTimeout(viewTimer);
+        viewTimer = setTimeout(renderViewImagesNow, 150);
+    }
+
+    function renderViewImagesNow() {
+        ui.viewPanel.hidden = !state.filterToView;
+        if (!state.filterToView) { state.inView = []; drawFootprints(); return; }
+        var box = mapBounds();
+        state.inView = state.footprints.filter(function (fp) { return imageFor(fp.filename) && overlapsBox(fp, box); });
+        ui.viewCount.textContent = state.inView.length + ' of ' + state.images.length + ' images';
+        ui.viewReason.textContent = state.footprintSource === 'cameras'
+            ? 'Footprints come from this task’s camera positions and its range of ground heights, so they may include a little more than each image sees.'
+            : 'This task has no camera poses yet, so images are matched by their GPS position. Images taken near the edge of the view may also cover it.';
+        ui.viewImages.replaceChildren();
+        var names = state.inView.map(function (fp) { return fp.filename; });
+        state.inView.slice(0, 200).forEach(function (fp) {
+            var button = element('button', 'gcp-view-image' + (observationFor(fp.filename) ? ' marked' : ''));
+            button.type = 'button';
+            button.title = 'Open ' + fp.filename;
+            var img = element('img');
+            img.loading = 'lazy';
+            img.alt = '';
+            img.src = thumbnailUrl(fp.filename, 320);
+            button.appendChild(img);
+            button.appendChild(element('span', '', fp.filename));
+            button.addEventListener('click', function () { openViewer(fp.filename, names, true); });
+            button.addEventListener('mouseenter', function () { state.hoverImage = fp.filename; drawFootprints(); });
+            button.addEventListener('mouseleave', function () { state.hoverImage = null; drawFootprints(); });
+            ui.viewImages.appendChild(button);
+        });
+        if (state.inView.length > 200) ui.viewImages.appendChild(element('p', 'gcp-help', 'Zoom the map in to narrow the list.'));
+        if (!state.inView.length) ui.viewImages.appendChild(element('p', 'gcp-help', 'No images cover this part of the map.'));
+        drawFootprints();
+    }
+
+    function drawFootprints() {
+        ui.mapFootprints.replaceChildren();
+        if (!state.filterToView) return;
+        var width = ui.map.clientWidth, height = ui.map.clientHeight;
+        var center = world(state.mapCenter.lon, state.mapCenter.lat, state.mapZoom);
+        var shown = state.hoverImage ? state.inView.filter(function (fp) { return fp.filename === state.hoverImage; }).concat(state.inView) : state.inView;
+        shown.slice(0, 60).reverse().forEach(function (fp) {
+            if (!fp.polygon) return;
+            var poly = document.createElementNS(SVG, 'polygon');
+            poly.setAttribute('points', fp.polygon.map(function (p) {
+                var at = world(p[0], p[1], state.mapZoom);
+                return (at.x - center.x + width / 2).toFixed(1) + ',' + (at.y - center.y + height / 2).toFixed(1);
+            }).join(' '));
+            if (fp.filename === state.hoverImage) poly.setAttribute('class', 'hover');
+            ui.mapFootprints.appendChild(poly);
+        });
+    }
+
+    function thumbnailUrl(filename, size) {
+        return '/api/projects/' + encodeURIComponent(state.task.project) + '/tasks/' + encodeURIComponent(taskId) + '/images/thumbnail/' + encodeURIComponent(filename) + '?size=' + size;
+    }
+
+    function zoomMapAt(event) {
+        event.preventDefault();
+        var next = Math.max(2, Math.min(21, state.mapZoom + (event.deltaY < 0 ? 1 : -1)));
+        if (next === state.mapZoom) return;
+        var rect = ui.map.getBoundingClientRect();
+        var dx = event.clientX - rect.left - rect.width / 2, dy = event.clientY - rect.top - rect.height / 2;
+        var center = world(state.mapCenter.lon, state.mapCenter.lat, state.mapZoom);
+        var under = lonLat(center.x + dx, center.y + dy, state.mapZoom);
+        var at = world(under.lon, under.lat, next);
+        state.mapZoom = next;
+        state.mapCenter = lonLat(at.x - dx, at.y - dy, next);
+        renderMap();
+    }
+
+    // ---- Zoomable image viewer ----------------------------------------------------
+
+    function openViewer(filename, list, toMark) {
+        var image = imageFor(filename);
+        if (!image) return;
+        var v = state.viewer;
+        v.open = true;
+        v.filename = filename;
+        v.list = list && list.length ? list.slice() : [filename];
+        if (v.list.indexOf(filename) < 0) v.list.unshift(filename);
+        ui.viewer.hidden = false;
+        document.body.style.overflow = 'hidden';
+        ui.viewerHires.hidden = true;
+        ui.viewerHires.removeAttribute('src');
+        ui.viewerBase.src = thumbnailUrl(filename, 1600);
+        ui.viewerStage.style.width = image.width + 'px';
+        ui.viewerStage.style.height = image.height + 'px';
+        fitViewer();
+        var target = observationFor(filename) || candidateFor(filename);
+        if (toMark && target && finite(target.x) && finite(target.y)) centerViewer(target.x, target.y, Math.min(2, Math.max(1, v.fit * 6)));
+        renderViewer();
+        ui.viewerViewport.focus && ui.viewerViewport.focus();
+    }
+
+    function closeViewer() {
+        state.viewer.open = false;
+        ui.viewer.hidden = true;
+        document.body.style.overflow = '';
+        clearTimeout(state.viewer.hiresTimer);
+    }
+
+    function fitViewer() {
+        var v = state.viewer, image = imageFor(v.filename);
+        var vw = ui.viewerViewport.clientWidth, vh = ui.viewerViewport.clientHeight;
+        v.fit = Math.min(vw / image.width, vh / image.height);
+        v.scale = v.fit;
+        v.tx = (vw - image.width * v.scale) / 2;
+        v.ty = (vh - image.height * v.scale) / 2;
+    }
+
+    function centerViewer(x, y, scale) {
+        var v = state.viewer;
+        v.scale = scale;
+        v.tx = ui.viewerViewport.clientWidth / 2 - x * scale;
+        v.ty = ui.viewerViewport.clientHeight / 2 - y * scale;
+    }
+
+    function zoomViewer(factor, clientX, clientY) {
+        var v = state.viewer;
+        var rect = ui.viewerViewport.getBoundingClientRect();
+        var cx = clientX === undefined ? rect.width / 2 : clientX - rect.left;
+        var cy = clientY === undefined ? rect.height / 2 : clientY - rect.top;
+        var next = Math.max(v.fit * 0.5, Math.min(8, v.scale * factor));
+        var sx = (cx - v.tx) / v.scale, sy = (cy - v.ty) / v.scale;
+        v.scale = next;
+        v.tx = cx - sx * next;
+        v.ty = cy - sy * next;
+        renderViewer();
+    }
+
+    function viewerMark(x, y, cls, title) {
+        var v = state.viewer;
+        var node = element('div', 'gcp-viewer-mark ' + cls);
+        node.appendChild(element('span'));
+        node.style.left = (v.tx + x * v.scale) + 'px';
+        node.style.top = (v.ty + y * v.scale) + 'px';
+        node.title = title;
+        ui.viewerMarks.appendChild(node);
+    }
+
+    function renderViewer() {
+        var v = state.viewer;
+        if (!v.open) return;
+        var image = imageFor(v.filename);
+        if (!image) { closeViewer(); return; }
+        ui.viewerStage.style.transform = 'translate(' + v.tx + 'px,' + v.ty + 'px) scale(' + v.scale + ')';
+        ui.viewerTitle.textContent = v.filename;
+        ui.viewerIndex.textContent = (v.list.indexOf(v.filename) + 1) + ' / ' + v.list.length;
+        ui.viewerZoom.textContent = Math.round(v.scale * 100) + '%';
+        var point = currentPoint();
+        var observation = observationFor(v.filename);
+        var candidate = candidateFor(v.filename);
+        ui.viewerStatus.className = 'gcp-viewer-status' + (observation ? ' confirmed' : '');
+        ui.viewerStatus.textContent = !point ? 'Select or add a point to place marks'
+            : observation ? point.id + ' marked at ' + observation.x + ', ' + observation.y
+            : candidate && candidate.segment ? point.id + ': click on the line where the point is'
+            : candidate && finite(candidate.x) ? point.id + ': predicted mark shown, click the exact spot'
+            : point.id + ': click the point in this image';
+        ui.viewerRemove.style.display = observation ? '' : 'none';
+        // Past about 3x, show source pixels as crisp squares so a mark can be placed on one.
+        ui.viewerStage.classList.toggle('gcp-pixelated', v.scale >= 3);
+        ui.viewerMarks.replaceChildren();
+        if (candidate && candidate.segment && !observation) {
+            var svg = document.createElementNS(SVG, 'svg');
+            svg.setAttribute('class', 'gcp-viewer-segment');
+            var clip = document.createElementNS(SVG, 'clipPath');
+            clip.setAttribute('id', 'gcp-viewer-clip');
+            var rect = document.createElementNS(SVG, 'rect');
+            rect.setAttribute('x', v.tx); rect.setAttribute('y', v.ty);
+            rect.setAttribute('width', image.width * v.scale); rect.setAttribute('height', image.height * v.scale);
+            clip.appendChild(rect);
+            svg.appendChild(clip);
+            var line = document.createElementNS(SVG, 'polyline');
+            line.setAttribute('clip-path', 'url(#gcp-viewer-clip)');
+            line.setAttribute('points', candidate.segment.map(function (p) { return (v.tx + p[0] * v.scale).toFixed(1) + ',' + (v.ty + p[1] * v.scale).toFixed(1); }).join(' '));
+            svg.appendChild(line);
+            ui.viewerMarks.appendChild(svg);
+        }
+        if (candidate && finite(candidate.x) && finite(candidate.y) && !observation) viewerMark(candidate.x, candidate.y, 'suggested', 'Predicted position');
+        if (observation) viewerMark(observation.x, observation.y, 'confirmed', 'Confirmed mark');
+        scheduleHires();
+    }
+
+    function scheduleHires() {
+        var v = state.viewer;
+        clearTimeout(v.hiresTimer);
+        v.hiresTimer = setTimeout(loadHires, 160);
+    }
+
+    function loadHires() {
+        var v = state.viewer, image = imageFor(v.filename);
+        if (!v.open || !image) return;
+        var base = ui.viewerBase.naturalWidth ? ui.viewerBase.naturalWidth / image.width : 1600 / Math.max(image.width, image.height);
+        var density = window.devicePixelRatio || 1;
+        if (v.scale * density <= base * 1.1) { ui.viewerHires.hidden = true; return; }
+        var vw = ui.viewerViewport.clientWidth, vh = ui.viewerViewport.clientHeight;
+        var left = Math.max(0, -v.tx / v.scale), top = Math.max(0, -v.ty / v.scale);
+        var right = Math.min(image.width, (vw - v.tx) / v.scale), bottom = Math.min(image.height, (vh - v.ty) / v.scale);
+        if (right <= left || bottom <= top) return;
+        var padX = (right - left) * 0.15, padY = (bottom - top) * 0.15;
+        left = Math.max(0, left - padX); top = Math.max(0, top - padY);
+        right = Math.min(image.width, right + padX); bottom = Math.min(image.height, bottom + padY);
+        var rw = Math.ceil(right - left), rh = Math.ceil(bottom - top);
+        var size = Math.max(32, Math.min(2048, Math.ceil(Math.max(rw, rh) * Math.min(1, v.scale * density))));
+        var token = ++v.hiresToken, filename = v.filename;
+        var url = apiBase + 'crop/' + encodeURIComponent(filename) + '?x=' + ((left + right) / 2).toFixed(1) + '&y=' + ((top + bottom) / 2).toFixed(1) + '&rw=' + rw + '&rh=' + rh + '&size=' + size;
+        fetch(url, { credentials: 'same-origin' }).then(function (response) {
+            if (!response.ok) throw new Error('crop');
+            return response.blob().then(function (blob) {
+                return { blob: blob, left: Number(response.headers.get('X-GCP-Left')), top: Number(response.headers.get('X-GCP-Top')), width: Number(response.headers.get('X-GCP-Width')), height: Number(response.headers.get('X-GCP-Height')) };
+            });
+        }).then(function (crop) {
+            if (token !== v.hiresToken || filename !== v.filename || !v.open) return;
+            var objectUrl = URL.createObjectURL(crop.blob);
+            var img = ui.viewerHires;
+            img.onload = function () { URL.revokeObjectURL(objectUrl); };
+            img.style.left = crop.left + 'px';
+            img.style.top = crop.top + 'px';
+            img.style.width = crop.width + 'px';
+            img.style.height = crop.height + 'px';
+            img.src = objectUrl;
+            img.hidden = false;
+        }).catch(function () { /* the thumbnail stays visible */ });
+    }
+
+    function stepViewer(delta) {
+        var v = state.viewer;
+        var index = v.list.indexOf(v.filename);
+        var next = v.list[(index + delta + v.list.length) % v.list.length];
+        if (next && next !== v.filename) openViewer(next, v.list, true);
+    }
+
+    function viewerPointerDown(event) {
+        if (event.button !== 0) return;
+        var v = state.viewer;
+        v.drag = { x: event.clientX, y: event.clientY, tx: v.tx, ty: v.ty, moved: false };
+        ui.viewerViewport.setPointerCapture(event.pointerId);
+    }
+
+    function viewerPointerMove(event) {
+        var v = state.viewer;
+        if (!v.drag) return;
+        var dx = event.clientX - v.drag.x, dy = event.clientY - v.drag.y;
+        if (!v.drag.moved && Math.abs(dx) + Math.abs(dy) > 5) { v.drag.moved = true; ui.viewerViewport.classList.add('dragging'); }
+        if (v.drag.moved) { v.tx = v.drag.tx + dx; v.ty = v.drag.ty + dy; renderViewer(); }
+    }
+
+    function viewerPointerUp(event) {
+        var v = state.viewer;
+        if (!v.drag) return;
+        var moved = v.drag.moved;
+        v.drag = null;
+        ui.viewerViewport.classList.remove('dragging');
+        if (moved) return;
+        if (!currentPoint()) { showNotice('Select or add a point before placing marks.', 'warning'); return; }
+        var rect = ui.viewerViewport.getBoundingClientRect();
+        var x = (event.clientX - rect.left - v.tx) / v.scale, y = (event.clientY - rect.top - v.ty) / v.scale;
+        observe(v.filename, x, y);
+    }
+
     function loadState() {
         api('state').then(function (result) {
             state.task = { project: result.project, name: result.task_name, id: result.task_id || taskId };
@@ -663,7 +1028,7 @@
             ui.mode.textContent = result.mode === 'refine' ? 'Refine mode' : 'Fresh mode';
             var first = state.images.map(gpsOf).find(function (gps) { return !!gps; });
             if (first) state.mapCenter = first;
-            resetForm(); renderMap();
+            resetForm(); renderMap(); loadFootprints();
             if (state.draft.points.length) selectPoint(0);
             if (!state.images.length) showNotice('No task images are available yet.', 'warning');
         }).catch(fail);
@@ -687,6 +1052,44 @@
     });
     $('gcp-zoom-in').addEventListener('click', function () { state.mapZoom = Math.min(20, state.mapZoom + 1); renderMap(); });
     $('gcp-zoom-out').addEventListener('click', function () { state.mapZoom = Math.max(2, state.mapZoom - 1); renderMap(); });
+    ui.map.addEventListener('wheel', zoomMapAt, { passive: false });
+    ui.viewFilter.addEventListener('change', function () { state.filterToView = ui.viewFilter.checked; renderViewImages(); });
+    ui.viewerViewport.addEventListener('wheel', function (event) { event.preventDefault(); zoomViewer(Math.exp(-event.deltaY * 0.0018), event.clientX, event.clientY); }, { passive: false });
+    ui.viewerViewport.addEventListener('pointerdown', viewerPointerDown);
+    ui.viewerViewport.addEventListener('pointermove', viewerPointerMove);
+    ui.viewerViewport.addEventListener('pointerup', viewerPointerUp);
+    ui.viewerViewport.addEventListener('pointercancel', function () { state.viewer.drag = null; ui.viewerViewport.classList.remove('dragging'); });
+    ui.viewerBase.addEventListener('load', scheduleHires);
+    $('gcp-viewer-close').addEventListener('click', closeViewer);
+    $('gcp-viewer-in').addEventListener('click', function () { zoomViewer(1.6); });
+    $('gcp-viewer-out').addEventListener('click', function () { zoomViewer(1 / 1.6); });
+    $('gcp-viewer-fit').addEventListener('click', function () { fitViewer(); renderViewer(); });
+    $('gcp-viewer-native').addEventListener('click', function () { zoomViewer(1 / state.viewer.scale); });
+    $('gcp-viewer-prev').addEventListener('click', function () { stepViewer(-1); });
+    $('gcp-viewer-next').addEventListener('click', function () { stepViewer(1); });
+    $('gcp-viewer-goto').addEventListener('click', function () {
+        var target = observationFor(state.viewer.filename) || candidateFor(state.viewer.filename);
+        if (target && finite(target.x) && finite(target.y)) { centerViewer(target.x, target.y, Math.max(state.viewer.scale, 1)); renderViewer(); }
+        else showNotice('No mark or prediction in this image yet.', 'warning');
+    });
+    ui.viewerRemove.addEventListener('click', function () {
+        var point = currentPoint();
+        if (!point) return;
+        point.observations = (point.observations || []).filter(function (item) { return item.filename !== state.viewer.filename; });
+        setDirty(); renderPoints(); renderCandidates(); renderViewImages(); renderViewer(); requestCandidates(true);
+    });
+    document.addEventListener('keydown', function (event) {
+        if (!state.viewer.open) return;
+        if (event.key === 'Escape') closeViewer();
+        else if (event.key === 'ArrowRight') stepViewer(1);
+        else if (event.key === 'ArrowLeft') stepViewer(-1);
+        else if (event.key === '+' || event.key === '=') zoomViewer(1.6);
+        else if (event.key === '-') zoomViewer(1 / 1.6);
+        else if (event.key === '0') { fitViewer(); renderViewer(); }
+        else if (event.key === '1') zoomViewer(1 / state.viewer.scale);
+        else return;
+        event.preventDefault();
+    });
     ui.map.addEventListener('pointerdown', startMapDrag);
     ui.map.addEventListener('pointermove', moveMapDrag);
     ui.map.addEventListener('pointerup', endMapDrag);
@@ -697,7 +1100,7 @@
     });
     ui.verticalDatum.addEventListener('change', setDirty);
     ui.zUnits.addEventListener('change', setDirty);
-    window.addEventListener('resize', renderMap);
+    window.addEventListener('resize', function () { renderMap(); if (state.viewer.open) renderViewer(); });
     window.addEventListener('beforeunload', function (event) {
         if (!state.dirty) return;
         event.preventDefault();

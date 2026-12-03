@@ -34,12 +34,12 @@ class DraftConflict(exceptions.APIException):
 
 class CropThrottle(UserRateThrottle):
     scope = 'guidedgcp_crop'
-    rate = '120/min'
+    rate = '600/min'
 
 
 class CandidateThrottle(UserRateThrottle):
     scope = 'guidedgcp_candidates'
-    rate = '60/min'
+    rate = '240/min'
 
 
 def _draft_path(task):
@@ -343,7 +343,9 @@ class CropView(GuidedGCPView):
             x = float(request.query_params.get('x', 0))
             y = float(request.query_params.get('y', 0))
             size = int(request.query_params.get('size', 512))
-            payload, left, top, width, height = gcp_service.crop_jpeg(task, filename, x, y, size)
+            payload, left, top, width, height = gcp_service.crop_jpeg(
+                task, filename, x, y, size,
+                request.query_params.get('rw'), request.query_params.get('rh'))
         except (TypeError, ValueError) as error:
             raise exceptions.ValidationError(str(error))
         response = HttpResponse(payload, content_type='image/jpeg')
@@ -353,6 +355,12 @@ class CropView(GuidedGCPView):
         response['X-GCP-Width'] = str(width)
         response['X-GCP-Height'] = str(height)
         return response
+
+
+class FootprintsView(GuidedGCPView):
+    def get(self, request, pk=None):
+        task = self.task(request, pk)
+        return Response(gcp_service.footprints(task))
 
 
 class DraftView(GuidedGCPView):
