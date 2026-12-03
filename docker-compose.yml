@@ -88,6 +88,16 @@ services:
       - WO_EMBEDDINGS_DB_URL
       - WO_EMBEDDINGS_ACTOR_ID
       - WO_MODEL_ACTOR_ID
+      - WO_STAC_API_URL
+      - WO_TERRAIN_COLLECTIONS
+      - WO_TERRAIN_MAX_GRID
+      - WO_TERRAIN_BUFFER
+      - WO_TERRAIN_MAX_AREA_KM2
+      - WO_TERRAIN_MAX_CONCURRENT_BUILDS
+      - WO_TERRAIN_BUILD_TIME_LIMIT
+      - WO_TERRAIN_ERROR_TTL
+      - WO_TERRAIN_GEOID_DIR
+      - WO_TERRAIN_GEOID_SHIFT
       # Prevent numpy/GDAL from each spawning their own thread pool per
       # gunicorn worker; under concurrent raster requests this oversubscribes
       # CPU cores and causes severe slowdowns.
@@ -167,6 +177,16 @@ services:
       - WO_EMBEDDINGS_DB_URL
       - WO_EMBEDDINGS_ACTOR_ID
       - WO_MODEL_ACTOR_ID
+      - WO_STAC_API_URL
+      - WO_TERRAIN_COLLECTIONS
+      - WO_TERRAIN_MAX_GRID
+      - WO_TERRAIN_BUFFER
+      - WO_TERRAIN_MAX_AREA_KM2
+      - WO_TERRAIN_MAX_CONCURRENT_BUILDS
+      - WO_TERRAIN_BUILD_TIME_LIMIT
+      - WO_TERRAIN_ERROR_TTL
+      - WO_TERRAIN_GEOID_DIR
+      - WO_TERRAIN_GEOID_SHIFT
       # Prevent numpy/GDAL from each spawning their own thread pool per
       # worker process; under concurrent raster tasks this oversubscribes
       # CPU cores and causes severe slowdowns.

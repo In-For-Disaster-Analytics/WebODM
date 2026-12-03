@@ -688,3 +688,20 @@ NODESPLAT_PROFILE = os.environ.get('WO_NODESPLAT_PROFILE', 'nodesplat-v1')
 NODESPLAT_AUDIENCE = os.environ.get('WO_NODESPLAT_AUDIENCE', '')
 NODESPLAT_GRANT_KEY_ID = os.environ.get('WO_NODESPLAT_GRANT_KEY_ID', '')
 NODESPLAT_GRANT_SECRET = os.environ.get('WO_NODESPLAT_GRANT_SECRET', '')
+
+# Terrain under the point cloud (app/terrain.py). Empty WO_STAC_API_URL disables the
+# feature: the endpoint answers 404 and the viewer hides its button. The production value
+# is https://stacapi.pods.portals.tapis.io/api/v1.
+STAC_API_URL = os.environ.get('WO_STAC_API_URL', '').rstrip('/')
+TERRAIN_COLLECTIONS = os.environ.get('WO_TERRAIN_COLLECTIONS', 'auto')   # 'auto' = keyword dso:terrain-dem
+TERRAIN_MAX_GRID = int(os.environ.get('WO_TERRAIN_MAX_GRID', '512'))      # cells on the longer side
+TERRAIN_BUFFER = float(os.environ.get('WO_TERRAIN_BUFFER', '0.25'))       # fraction of the cloud's longer side
+TERRAIN_MAX_AREA_KM2 = float(os.environ.get('WO_TERRAIN_MAX_AREA_KM2', '100'))
+TERRAIN_MAX_CONCURRENT_BUILDS = int(os.environ.get('WO_TERRAIN_MAX_CONCURRENT_BUILDS', '1'))
+TERRAIN_BUILD_TIME_LIMIT = int(os.environ.get('WO_TERRAIN_BUILD_TIME_LIMIT', '600'))   # seconds
+TERRAIN_ERROR_TTL = int(os.environ.get('WO_TERRAIN_ERROR_TTL', '300'))                # seconds a failure is cached
+# Directory holding the geoid grid (us_noaa_g2018u0.tif). pyproj ignores PROJ_DATA, so
+# the directory is appended to its search path at build time.
+TERRAIN_GEOID_DIR = os.environ.get('WO_TERRAIN_GEOID_DIR', '/usr/share/proj')
+# Constant geoid separation in metres for deployments without the grid; unset = fail closed.
+TERRAIN_GEOID_SHIFT = os.environ.get('WO_TERRAIN_GEOID_SHIFT', '') or None
