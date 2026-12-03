@@ -119,22 +119,77 @@ def _gps_from_exif(image):
         return None
 
 
-def image_inventory(task):
-    """Image dimensions and EXIF location for the task's source images."""
+INVENTORY_CACHE_VERSION = 1
+
+
+def _inventory_cache_path(task):
+    """Private per-task cache file, or None outside a WebODM install (unit tests)."""
+    task_id = getattr(task, 'id', None)
+    if task_id is None:
+        return None
+    try:
+        from app.plugins.functions import get_plugins_persistent_path
+        return get_plugins_persistent_path('guidedgcp', 'inventory', '%s.json' % task_id)
+    except Exception:
+        return None
+
+
+def _read_image_entry(filename, path):
     from PIL import Image, UnidentifiedImageError
+    try:
+        with Image.open(path) as image:
+            width, height = image.size
+            if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+                return None
+            return {'filename': filename, 'width': width, 'height': height, 'gps': _gps_from_exif(image)}
+    except (OSError, ValueError, UnidentifiedImageError):
+        return None
+
+
+def image_inventory(task):
+    """Image dimensions and EXIF location for the task's source images.
+
+    Reading every header is slow on network storage (several seconds per hundred
+    images on a cold cache), so entries are cached per task and re-read only for
+    files whose size or modification time changed.
+    """
+    cache_path = _inventory_cache_path(task)
+    cached = {}
+    if cache_path and os.path.isfile(cache_path):
+        try:
+            with open(cache_path, encoding='utf-8') as fd:
+                stored = json.load(fd)
+            if stored.get('version') == INVENTORY_CACHE_VERSION and isinstance(stored.get('files'), dict):
+                cached = stored['files']
+        except (OSError, ValueError, AttributeError):
+            cached = {}
+    files = {}
     inventory = []
+    changed = False
     for filename, path in _image_paths(task):
         try:
-            with Image.open(path) as image:
-                width, height = image.size
-                if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
-                    continue
-                inventory.append({
-                    'filename': filename, 'width': width, 'height': height,
-                    'gps': _gps_from_exif(image),
-                })
-        except (OSError, ValueError, UnidentifiedImageError):
+            stat = os.stat(path, follow_symlinks=False)
+        except OSError:
             continue
+        signature = [stat.st_size, stat.st_mtime_ns]
+        hit = cached.get(filename)
+        if isinstance(hit, dict) and hit.get('signature') == signature and 'entry' in hit:
+            entry = hit['entry']
+        else:
+            entry = _read_image_entry(filename, path)
+            changed = True
+        files[filename] = {'signature': signature, 'entry': entry}
+        if entry is not None:
+            inventory.append(entry)
+    if cache_path and (changed or set(files) != set(cached)):
+        try:
+            os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+            temporary = cache_path + '.tmp%d' % os.getpid()
+            with open(temporary, 'w', encoding='utf-8') as fd:
+                json.dump({'version': INVENTORY_CACHE_VERSION, 'files': files}, fd)
+            os.replace(temporary, cache_path)
+        except OSError:
+            pass
     return inventory
 
 
@@ -282,7 +337,10 @@ def validate_draft(task, payload):
             py = _finite(observation.get('y'), 'Image Y')
             if not (0 <= px < image['width'] and 0 <= py < image['height']):
                 raise ValueError('Image mark is outside image bounds')
-            clean_observations.append({'filename': filename, 'x': px, 'y': py})
+            mark_source = observation.get('source', 'manual')
+            if mark_source not in ('manual', 'accepted'):
+                raise ValueError('Invalid observation source')
+            clean_observations.append({'filename': filename, 'x': px, 'y': py, 'source': mark_source})
         normalized.append({
             'id': identifier, 'x': x, 'y': y, 'z': z,
             'source': source, 'source_detail': source_detail.strip(),
@@ -523,6 +581,10 @@ def _clean_observations(point):
     clean = []
     for item in observations[:MAX_TRANSFER_OBSERVATIONS]:
         if not isinstance(item, dict) or not _image_name(item.get('filename')):
+            continue
+        # Accepted proposals came from this same estimate; feeding them back in would
+        # only confirm it. Predictions use the marks the user placed by hand.
+        if item.get('source') == 'accepted':
             continue
         clean.append((item['filename'], _finite(item.get('x'), 'Mark X'), _finite(item.get('y'), 'Mark Y')))
     return clean
@@ -866,6 +928,28 @@ def candidates(task, point, enable_projection=False):
     return {'candidates': ranked[:MAX_CANDIDATES], 'reason': reason}
 
 
+def _band_limits(image):
+    """2nd and 98th percentile of a high bit depth image, from a reduced copy."""
+    import numpy as np
+    preview = image.copy()
+    preview.thumbnail((512, 512))
+    values = np.asarray(preview, dtype=np.float64)
+    values = values[np.isfinite(values)]
+    if not values.size:
+        return (0.0, 1.0)
+    low, high = np.percentile(values, [2, 98])
+    return (float(low), float(high if high > low else low + 1.0))
+
+
+def _stretch_to_8bit(image, limits):
+    import numpy as np
+    from PIL import Image
+    low, high = limits
+    values = np.asarray(image, dtype=np.float64)
+    scaled = np.clip((values - low) * (255.0 / (high - low)), 0, 255)
+    return Image.fromarray(np.nan_to_num(scaled).astype(np.uint8), mode='L')
+
+
 def crop_jpeg(task, filename, x=None, y=None, size=512, region_w=None, region_h=None):
     """Return a bounded, unmarked JPEG crop from an input image.
 
@@ -896,6 +980,10 @@ def crop_jpeg(task, filename, x=None, y=None, size=512, region_w=None, region_h=
             cy = height / 2 if y in (None, '') else _finite(y, 'Crop Y')
             if not (0 <= cx < width and 0 <= cy < height):
                 raise ValueError('Crop center is outside image')
+            # 16-bit and float bands (multispectral, thermal) cannot be converted to RGB
+            # directly: values above 255 all clip to white. Stretch them with limits from
+            # the whole image so every crop of one image shares the same contrast.
+            stretch = _band_limits(image) if image.mode not in ('1', 'L', 'P', 'RGB', 'RGBA', 'CMYK', 'YCbCr', 'LA') else None
             rw = side if region_w in (None, '') else int(_finite(region_w, 'Region width'))
             rh = side if region_h in (None, '') else int(_finite(region_h, 'Region height'))
             if rw < 8 or rh < 8:
@@ -914,6 +1002,8 @@ def crop_jpeg(task, filename, x=None, y=None, size=512, region_w=None, region_h=
                                 int(round((left + rw) * ratio_x)), int(round((top + rh) * ratio_y))))
             if image.size != (out_w, out_h):
                 image = image.resize((out_w, out_h), Image.BILINEAR)
+            if stretch is not None:
+                image = _stretch_to_8bit(image, stretch)
             out = io.BytesIO()
             image.convert('RGB').save(out, format='JPEG', quality=85)
             return out.getvalue(), left, top, rw, rh

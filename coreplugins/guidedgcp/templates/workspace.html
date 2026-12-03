@@ -130,6 +130,8 @@
       <button id="gcp-viewer-fit" type="button" class="btn btn-default btn-sm" title="Fit image (0)">Fit</button>
       <button id="gcp-viewer-native" type="button" class="btn btn-default btn-sm" title="Full resolution (1)">1:1</button>
       <button id="gcp-viewer-goto" type="button" class="btn btn-default btn-sm" title="Center on the mark or suggestion">Go to mark</button>
+      <button id="gcp-viewer-accept" type="button" class="btn btn-success btn-sm" style="display: none" title="Accept the proposed mark and go to the next image (A)">Accept proposal</button>
+      <button id="gcp-viewer-reject" type="button" class="btn btn-default btn-sm" style="display: none" title="Remove the proposed mark and go to the next image (Delete)">Remove proposal</button>
       <button id="gcp-viewer-remove" type="button" class="btn btn-default btn-sm" style="display: none">Remove mark</button>
       <button id="gcp-viewer-close" type="button" class="btn btn-primary btn-sm" title="Close (Esc)">Done</button>
     </div>
@@ -138,7 +140,7 @@
     <div id="gcp-viewer-stage" class="gcp-viewer-stage"><img id="gcp-viewer-base" alt="" draggable="false"><img id="gcp-viewer-hires" alt="" draggable="false" hidden></div>
     <div id="gcp-viewer-marks" class="gcp-viewer-marks"></div>
   </div>
-  <p id="gcp-viewer-hint" class="gcp-viewer-hint">Scroll to zoom, drag to pan, click to place the mark for the selected point.</p>
+  <p id="gcp-viewer-hint" class="gcp-viewer-hint">Scroll to zoom, drag to pan, click to place the mark for the selected point. Drag a mark to move it. A accepts a proposed mark, Delete removes it, arrow keys change image.</p>
 </div>
 <script defer src="/plugins/guidedgcp/workspace.js"></script>
 {% endblock %}
