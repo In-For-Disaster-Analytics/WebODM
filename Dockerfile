@@ -70,6 +70,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     # Clean up apt caches to keep cache mount small
     apt-get clean
     rm -rf /var/lib/apt/lists/*
+    # GEOID18 grid (16 MB) so the terrain layer (app/terrain.py) can move the Texas DTMs
+    # from NAVD88 onto the ellipsoid the UAS clouds use. PROJ_LIB above points pyproj here.
+    curl -fsSL -o /usr/share/proj/us_noaa_g2018u0.tif https://cdn.proj.org/us_noaa_g2018u0.tif
     # Build entwine
     mkdir /staging && cd /staging
     git clone -b 290 https://github.com/WebODM/entwine && cd entwine

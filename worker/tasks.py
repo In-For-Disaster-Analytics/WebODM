@@ -413,3 +413,43 @@ def check_quotas():
                         break
         else:
             p.clear_quota_deadline()
+
+
+@app.task(bind=True, time_limit=settings.TERRAIN_BUILD_TIME_LIMIT, max_retries=60)
+def build_terrain(self, task_id, datum=None):
+    """Build the terrain under a task's point cloud (app/terrain.py) and cache it with the
+    task's assets. At most TERRAIN_MAX_CONCURRENT_BUILDS run at once across the workers;
+    a build that finds the slots full retries shortly instead of holding a worker."""
+    from app import terrain
+    slot_key = 'terrain:slots'
+    slot_taken = False
+    try:
+        try:
+            taken = redis_client.incr(slot_key)
+            redis_client.expire(slot_key, settings.TERRAIN_BUILD_TIME_LIMIT * 2)
+            slot_taken = True
+            if taken > settings.TERRAIN_MAX_CONCURRENT_BUILDS:
+                redis_client.decr(slot_key)
+                slot_taken = False
+                raise self.retry(countdown=10)
+        except redis.exceptions.RedisError:
+            slot_taken = False  # no coordination without Redis; build anyway
+
+        try:
+            task = Task.objects.get(pk=task_id)
+        except ObjectDoesNotExist:
+            logger.warning("Terrain build: task %s no longer exists", task_id)
+            terrain.release_building(task_id)
+            return {'error': 'task not found'}
+        try:
+            doc = terrain.build(task, datum)
+        finally:
+            terrain.release_building(task_id)
+        logger.info("Terrain for task %s: %s in %ss", task_id, doc.get('status'), doc.get('build_seconds'))
+        return {'output': doc.get('status'), 'detail': doc.get('detail')}
+    finally:
+        if slot_taken:
+            try:
+                redis_client.decr(slot_key)
+            except redis.exceptions.RedisError:
+                pass
