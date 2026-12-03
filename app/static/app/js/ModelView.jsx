@@ -14,6 +14,8 @@ import * as THREE from 'THREE';
 import $ from 'jquery';
 import { _, interpolate } from './classes/gettext';
 import UnitSelector from './components/UnitSelector';
+import TerrainPanel from './components/TerrainPanel';
+import { terrainArrays } from './classes/TerrainMesh';
 import { getUnitSystem, setUnitSystem, onUnitSystemChanged, offUnitSystemChanged } from './classes/Units';
 
 require('./vendor/OBJLoader');
@@ -169,6 +171,7 @@ class ModelView extends React.Component {
     this.modelReference = null;
     this.splatsReference = null;
     this.sparkRenderer = null;
+    this.terrainMesh = null;
 
     this.cameraMeshes = [];
   }
@@ -374,6 +377,18 @@ class ModelView extends React.Component {
           $("#cameras_container").hide();
       }
 
+      if (this.props.task.terrain_enabled){
+          window.ReactDOM.render(<TerrainPanel
+                task={this.props.task}
+                onShow={this.showTerrain}
+                onHide={this.hideTerrain}
+                onStyleChange={this.styleTerrain}
+            />, $("#terrain_button").get(0));
+      }else{
+          $("#terrain_menu").hide();
+          $("#terrain_container").hide();
+      }
+
       if (!this.props.public){
           const $scv = $("<div id='set-camera-view'></div>");
           $scv.prependTo($("#scene_export").parent());
@@ -565,7 +580,64 @@ this.pointCloudSource(pointCloud =>{
     viewer.renderer.domElement.removeEventListener( 'mousedown', this.handleRenderMouseClick );
     viewer.renderer.domElement.removeEventListener( 'mousemove', this.handleRenderMouseMove );
     viewer.renderer.domElement.removeEventListener( 'touchstart', this.handleRenderTouchStart );
+    this.disposeTerrain();
+  }
 
+  // Terrain layer (TerrainPanel). The grid arrives in scene coordinates minus the RTC
+  // offset; like the textured model, the mesh keeps local vertices and is translated by
+  // the offset, so float32 positions keep centimetre precision. It is a plain mesh: Potree
+  // picking and measurements only look at point clouds, so they are unaffected.
+  showTerrain = (doc, heights, style) => {
+    if (!doc){
+      // the panel asks to show the grid it already handed over
+      if (this.terrainMesh) this.terrainMesh.visible = true;
+      this.styleTerrain(style);
+      return;
+    }
+
+    const arrays = terrainArrays(doc, heights);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(arrays.positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(arrays.colors, 3));
+    geometry.setIndex(new THREE.BufferAttribute(arrays.indices, 1));
+    geometry.computeVertexNormals();
+
+    const material = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      side: THREE.DoubleSide,
+      transparent: true
+    });
+
+    this.disposeTerrain();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = "terrain";
+    mesh.position.set(doc.rtc_offset[0], doc.rtc_offset[1], 0);
+    viewer.scene.scene.add(mesh);
+    this.terrainMesh = mesh;
+    this.styleTerrain(style);
+  }
+
+  hideTerrain = () => {
+    if (this.terrainMesh) this.terrainMesh.visible = false;
+  }
+
+  styleTerrain = (style) => {
+    const mesh = this.terrainMesh;
+    if (!mesh || !style) return;
+    mesh.material.opacity = style.opacity;
+    // A see-through surface must not hide what lies behind it in the depth buffer
+    mesh.material.depthWrite = style.opacity >= 1;
+    mesh.material.wireframe = !!style.wireframe;
+    mesh.material.needsUpdate = true;
+    mesh.position.z = style.offset || 0;
+  }
+
+  disposeTerrain(){
+    if (!this.terrainMesh) return;
+    viewer.scene.scene.remove(this.terrainMesh);
+    this.terrainMesh.geometry.dispose();
+    this.terrainMesh.material.dispose();
+    this.terrainMesh = null;
   }
 
   getCameraUnderCursor = (evt) => {

@@ -288,3 +288,30 @@
 #profile_window{
     z-index: 999999999999 !important;
 }
+// Terrain section of the Potree sidebar (components/TerrainPanel.jsx)
+.terrain-panel{
+    .terrain-status{
+        margin-top: 6px;
+        font-size: 12px;
+        line-height: 1.35;
+        white-space: normal;
+    }
+
+    .terrain-style{
+        margin-top: 10px;
+
+        > div{
+            margin-bottom: 8px;
+        }
+
+        input[type="range"]{
+            width: 100%;
+        }
+
+        .terrain-offset{
+            width: 90px;
+            margin-top: 4px;
+            display: inline-block;
+        }
+    }
+}
