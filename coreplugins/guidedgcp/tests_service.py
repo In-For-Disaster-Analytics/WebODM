@@ -98,6 +98,16 @@ class DraftTests(unittest.TestCase):
             service.validate_draft(self.task, self.draft(observations=[
                 {'filename': '../DJI 001.JPG', 'x': 0, 'y': 0}]))
 
+    def test_observation_source_is_kept_and_checked(self):
+        draft = service.validate_draft(self.task, self.draft(observations=[
+            {'filename': 'DJI 001.JPG', 'x': 10, 'y': 10, 'source': 'accepted'},
+            {'filename': 'DJI 002.JPG', 'x': 20, 'y': 20}]))
+        sources = [obs['source'] for obs in draft['points'][0]['observations']]
+        self.assertEqual(sources, ['accepted', 'manual'])
+        with self.assertRaisesRegex(ValueError, 'source'):
+            service.validate_draft(self.task, self.draft(observations=[
+                {'filename': 'DJI 001.JPG', 'x': 10, 'y': 10, 'source': 'auto'}]))
+
     def test_rejects_id_injection(self):
         with self.assertRaisesRegex(ValueError, 'point ID'):
             service.validate_draft(self.task, self.draft(id='A\n0 0 0 0 0 bad'))
@@ -302,6 +312,14 @@ class TransferTests(unittest.TestCase):
             distance = min(_point_segment_distance(want, a, b) for a, b in zip(segment, segment[1:]))
             self.assertLess(distance, 2.0, name)
 
+    def test_accepted_proposals_do_not_feed_the_estimate(self):
+        point = self.point(['DJI_20260409040213_0007_D.JPG'], offset=(3.0, -2.0))
+        # A wildly wrong accepted proposal must not change the hand-placed estimate.
+        point['observations'].append({'filename': 'DJI_20260409040225_0009_D.JPG', 'x': 5.0, 'y': 5.0, 'source': 'accepted'})
+        result = service.candidates(self.task, point, enable_projection=True)
+        self.assertEqual(result['estimate']['method'], 'one_mark')
+        self.assertEqual(result['estimate']['marks'], 1)
+
     def test_marks_on_unknown_or_mismatched_images_are_ignored(self):
         point = self.point(['DJI_20260409040213_0007_D.JPG'])
         point['observations'].append({'filename': 'missing.JPG', 'x': 10, 'y': 10})
@@ -352,7 +370,48 @@ def _inside_polygon(p, polygon):
     return inside
 
 
+class InventoryCacheTests(unittest.TestCase):
+    @unittest.skipUnless(__import__('importlib').util.find_spec('PIL'), 'Pillow not installed')
+    def test_headers_are_read_once_and_again_only_when_a_file_changes(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as cache_dir:
+            for name in ('a.jpg', 'b.jpg'):
+                Image.new('RGB', (40, 30), 'red').save(os.path.join(root, name))
+            cache = os.path.join(cache_dir, 'inventory', 'task.json')
+            task = FakeTask(root)
+            reads = []
+            real = service._read_image_entry
+
+            def counting(filename, path):
+                reads.append(filename)
+                return real(filename, path)
+            with mock.patch.object(service, '_inventory_cache_path', return_value=cache), \
+                    mock.patch.object(service, '_read_image_entry', side_effect=counting):
+                first = service.image_inventory(task)
+                second = service.image_inventory(task)
+                self.assertEqual(first, second)
+                self.assertEqual(sorted(reads), ['a.jpg', 'b.jpg'])
+                Image.new('RGB', (80, 60), 'red').save(os.path.join(root, 'b.jpg'))
+                os.utime(os.path.join(root, 'b.jpg'), ns=(1, 1))
+                third = service.image_inventory(task)
+            self.assertEqual(reads[2:], ['b.jpg'])
+            self.assertEqual({i['filename']: i['width'] for i in third}, {'a.jpg': 40, 'b.jpg': 80})
+
+
 class CropRegionTests(unittest.TestCase):
+    @unittest.skipUnless(__import__('importlib').util.find_spec('numpy'), 'numpy not installed')
+    def test_sixteen_bit_band_is_stretched_not_clipped_white(self):
+        import numpy as np
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as root:
+            ramp = (np.tile(np.linspace(4000, 60000, 200), (100, 1))).astype(np.uint16)
+            Image.fromarray(ramp, mode='I;16').save(os.path.join(root, 'band.tif'))
+            jpeg, *_ = service.crop_jpeg(FakeTask(root), 'band.tif', None, None, 200, 200, 100)
+            out = np.asarray(Image.open(io.BytesIO(jpeg)).convert('L'), dtype=float)
+            self.assertLess(out[:, :20].mean(), 30)     # dark end of the ramp
+            self.assertGreater(out[:, -20:].mean(), 225)  # bright end
+            self.assertLess((out >= 254).mean(), 0.2)     # not a white image
+
     @unittest.skipUnless(__import__('importlib').util.find_spec('PIL'), 'Pillow not installed')
     def test_region_is_downsampled_and_reported_in_source_pixels(self):
         from PIL import Image

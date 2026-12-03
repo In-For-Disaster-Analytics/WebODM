@@ -29,7 +29,8 @@
         viewer: $('gcp-viewer'), viewerTitle: $('gcp-viewer-title'), viewerStatus: $('gcp-viewer-status'),
         viewerIndex: $('gcp-viewer-index'), viewerZoom: $('gcp-viewer-zoom'), viewerViewport: $('gcp-viewer-viewport'),
         viewerStage: $('gcp-viewer-stage'), viewerBase: $('gcp-viewer-base'), viewerHires: $('gcp-viewer-hires'),
-        viewerMarks: $('gcp-viewer-marks'), viewerRemove: $('gcp-viewer-remove'), viewerHint: $('gcp-viewer-hint')
+        viewerMarks: $('gcp-viewer-marks'), viewerRemove: $('gcp-viewer-remove'), viewerHint: $('gcp-viewer-hint'),
+        viewerAccept: $('gcp-viewer-accept'), viewerReject: $('gcp-viewer-reject')
     };
     var state = {
         task: null, images: [], draft: { crs: 'EPSG:4326', vertical_datum: 'unknown', z_units: 'unknown', points: [] }, revision: null,
@@ -39,10 +40,13 @@
         mapCenter: { lon: -97.74, lat: 30.28 }, mapZoom: 17,
         drag: null,
         footprints: [], footprintSource: 'gps', filterToView: false, inView: [], hoverImage: null,
-        cardLimit: 24, estimate: null,
-        viewer: { open: false, filename: null, list: [], scale: 1, tx: 0, ty: 0, fit: 1, drag: null, hiresToken: 0, hiresTimer: null }
+        cardLimit: 24, estimate: null, rejected: {},
+        viewer: { open: false, filename: null, list: [], scale: 1, tx: 0, ty: 0, fit: 1, drag: null, dragMark: null, hiresToken: 0, hiresTimer: null }
     };
     var SVG = 'http://www.w3.org/2000/svg';
+    // The viewer must not live inside the page's content column: WebODM's navigation
+    // forms a higher stacking context, so it would draw on top of a nested overlay.
+    document.body.appendChild(ui.viewer);
     var basemaps = {
         esri: {
             name: 'Esri Satellite',
@@ -268,18 +272,19 @@
         if (x < 0 || y < 0 || x >= image.width || y >= image.height) { showNotice('The mark is outside this image.', 'warning'); return; }
         var observations = point.observations || (point.observations = []);
         var previous = observations.find(function (item) { return item.filename === filename; });
-        var mark = { filename: filename, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) };
-        if (previous) { previous.x = mark.x; previous.y = mark.y; }
+        var mark = { filename: filename, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), source: 'manual' };
+        if (previous) { previous.x = mark.x; previous.y = mark.y; previous.source = 'manual'; }
         else observations.push(mark);
+        delete rejectedFor(point)[filename];
         setDirty();
         renderPoints();
         renderCandidates();
         renderViewImages();
         renderViewer();
-        var count = observations.length;
+        var count = observations.filter(function (item) { return item.source !== 'accepted'; }).length;
         showNotice('Marked ' + filename + '. ' + (count === 1
-            ? 'Each overlapping image now shows a line the point must lie on. Mark one more image for precise predictions.'
-            : 'Predictions in the other images now use your ' + count + ' marks.'));
+            ? 'Proposed marks now appear on the other overlapping images, on the line the point must lie on. They are approximate until you mark a second image.'
+            : 'Proposed marks in the other images now use your ' + count + ' hand-placed marks. Accept them, or remove the wrong ones.'));
         requestCandidates(true);
     }
 
@@ -327,7 +332,30 @@
         if (!point) { ui.candidateReason.textContent = 'Select a point to find likely overlapping images.'; return; }
         var selected = {};
         var entries = [];
+        var rejected = rejectedFor(point);
+        var pending = proposals();
+        var hiddenCount = Object.keys(rejected).length;
+        if (pending.length || hiddenCount) {
+            var bar = element('div', 'gcp-proposal-bar');
+            if (pending.length) {
+                var all = element('button', 'btn btn-success btn-sm', 'Accept all ' + pending.length + ' proposed marks');
+                all.type = 'button';
+                all.addEventListener('click', acceptAllProposals);
+                bar.appendChild(all);
+                bar.appendChild(element('span', 'gcp-help', state.estimate && state.estimate.method === 'triangulated'
+                    ? 'Proposals use your hand-placed marks. Remove any that land on the wrong feature.'
+                    : 'Proposals from one mark are approximate. Mark a second image to make them precise.'));
+            }
+            if (hiddenCount) {
+                var restore = element('button', 'btn btn-link btn-sm', 'Restore ' + hiddenCount + ' removed');
+                restore.type = 'button';
+                restore.addEventListener('click', function () { state.rejected[point.id] = {}; refreshMarks(); });
+                bar.appendChild(restore);
+            }
+            ui.candidates.appendChild(bar);
+        }
         state.candidates.concat(state.manualMatches).forEach(function (candidate) {
+            if (candidate && candidate.filename && rejected[candidate.filename] && !observationFor(candidate.filename)) return;
             if (candidate && candidate.filename && !selected[candidate.filename] && imageFor(candidate.filename)) {
                 selected[candidate.filename] = true;
                 entries.push(candidate);
@@ -342,7 +370,10 @@
             var card = element('article', 'gcp-candidate');
             var head = element('div', 'gcp-candidate-head');
             head.appendChild(element('strong', '', image.filename));
-            head.appendChild(element('span', '', observation ? 'Confirmed' : candidate.segment ? 'On line' : finite(candidate.x) && finite(candidate.y) ? 'Predicted' : 'Manual'));
+            var proposal = proposalFor(image.filename);
+            card.classList.toggle('proposed', !!proposal);
+            card.classList.toggle('accepted', !!(observation && observation.source === 'accepted'));
+            head.appendChild(element('span', '', observation ? (observation.source === 'accepted' ? 'Accepted proposal' : 'Marked') : proposal ? 'Proposed' : 'Manual'));
             card.appendChild(head);
             if (observation) card.appendChild(element('p', 'gcp-observed', 'Mark: ' + observation.x + ', ' + observation.y));
             if (finite(candidate.x) && finite(candidate.y)) {
@@ -370,13 +401,20 @@
             zoom.addEventListener('click', function () { openViewer(image.filename, entries.map(function (e) { return e.filename; }), true); });
             actions.appendChild(zoom);
             actions.appendChild(element('span', 'gcp-help', 'Click the crop to mark quickly, or zoom for detail.'));
+            if (proposal) {
+                var accept = element('button', 'btn btn-success btn-xs', 'Accept');
+                accept.type = 'button';
+                accept.addEventListener('click', function () { acceptProposal(image.filename); });
+                actions.insertBefore(accept, actions.firstChild);
+                var reject = element('button', 'btn btn-default btn-xs', 'Remove');
+                reject.type = 'button';
+                reject.addEventListener('click', function () { removeProposal(image.filename); });
+                actions.insertBefore(reject, accept.nextSibling);
+            }
             if (observation) {
                 var skip = element('button', 'btn btn-default btn-xs', 'Remove mark');
                 skip.type = 'button';
-                skip.addEventListener('click', function () {
-                    point.observations = point.observations.filter(function (item) { return item.filename !== image.filename; });
-                    setDirty(); renderPoints(); renderCandidates();
-                });
+                skip.addEventListener('click', function () { removeMark(image.filename); });
                 actions.appendChild(skip);
             }
             card.appendChild(actions);
@@ -423,49 +461,73 @@
         });
     }
 
-    function renderMap() {
-        ui.mapTiles.replaceChildren();
-        ui.mapOrthophoto.replaceChildren();
-        ui.mapOrthophoto.hidden = !state.showOrthophoto;
-        state.mapReady = false;
-        ui.mapStatus.textContent = 'Loading external tiles…';
+    var MAX_TILE_ZOOM = 19;  // basemaps run out of imagery above this; deeper zoom scales tiles up
+
+    function placeTiles(layer, z, buildUrl, onLoad, onError) {
         var width = ui.map.clientWidth, height = ui.map.clientHeight;
-        var z = state.mapZoom, max = Math.pow(2, z), center = world(state.mapCenter.lon, state.mapCenter.lat, z);
+        var tileZ = Math.max(0, Math.min(MAX_TILE_ZOOM, Math.round(z)));
+        var size = 256 * Math.pow(2, z - tileZ), max = Math.pow(2, tileZ);
+        var center = world(state.mapCenter.lon, state.mapCenter.lat, z);
         var left = center.x - width / 2, top = center.y - height / 2;
-        var firstX = Math.floor(left / 256), firstY = Math.floor(top / 256);
-        var lastX = Math.floor((left + width) / 256), lastY = Math.floor((top + height) / 256);
+        var keep = {};
+        Array.prototype.forEach.call(layer.children, function (tile) { keep[tile.dataset.key] = tile; });
+        var used = {};
+        for (var ty = Math.floor(top / size); ty <= Math.floor((top + height) / size); ty += 1) {
+            if (ty < 0 || ty >= max) continue;
+            for (var tx = Math.floor(left / size); tx <= Math.floor((left + width) / size); tx += 1) {
+                var wrapped = ((tx % max) + max) % max;
+                var key = tileZ + '/' + tx + '/' + ty;
+                var tile = keep[key];
+                if (!tile) {
+                    tile = element('img');
+                    tile.alt = '';
+                    tile.draggable = false;
+                    tile.dataset.key = key;
+                    if (onLoad) tile.addEventListener('load', onLoad);
+                    if (onError) tile.addEventListener('error', onError);
+                    tile.src = buildUrl(tileZ, wrapped, ty);
+                    layer.appendChild(tile);
+                }
+                tile.style.left = (tx * size - left) + 'px';
+                tile.style.top = (ty * size - top) + 'px';
+                tile.style.width = tile.style.height = (size + 0.5) + 'px';
+                used[key] = true;
+            }
+        }
+        // Keep the previous zoom level's tiles underneath until the new ones load.
+        Array.prototype.forEach.call(Array.prototype.slice.call(layer.children), function (tile) {
+            if (used[tile.dataset.key]) return;
+            if (tile.dataset.key.split('/')[0] !== String(tileZ)) {
+                tile.style.zIndex = '-1';
+                if (!tile.dataset.stale) { tile.dataset.stale = '1'; setTimeout(function () { tile.remove(); }, 1200); }
+            } else tile.remove();
+        });
+    }
+
+    var mapFrame = null;
+    function renderMap() {
+        if (mapFrame) return;
+        mapFrame = requestAnimationFrame(function () { mapFrame = null; renderMapNow(); });
+    }
+
+    function renderMapNow() {
         var provider = basemaps[ui.basemap.value];
+        if (ui.mapTiles.dataset.provider !== ui.basemap.value) { ui.mapTiles.replaceChildren(); ui.mapTiles.dataset.provider = ui.basemap.value; state.mapReady = false; }
+        ui.mapOrthophoto.hidden = !state.showOrthophoto;
+        if (!state.mapReady) ui.mapStatus.textContent = 'Loading external tiles…';
         ui.mapAttribution.innerHTML = ui.basemap.value === 'esri'
             ? 'Imagery &copy; Esri and its data providers. Map positions are approximate.'
             : 'Map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>. Map positions are approximate.';
-        for (var ty = firstY; ty <= lastY; ty += 1) {
-            if (ty < 0 || ty >= max) continue;
-            for (var tx = firstX; tx <= lastX; tx += 1) {
-                var wrapped = ((tx % max) + max) % max;
-                var tile = element('img');
-                tile.alt = '';
-                tile.draggable = false;
-                tile.style.left = (tx * 256 - left) + 'px';
-                tile.style.top = (ty * 256 - top) + 'px';
-                tile.addEventListener('load', function () {
-                    if (!ui.mapTiles.contains(this)) return;
-                    state.mapReady = true;
-                    ui.mapStatus.textContent = provider.name + ' · click to add an approximate point';
-                });
-                tile.src = provider.tile(z, wrapped, ty);
-                ui.mapTiles.appendChild(tile);
-                if (state.showOrthophoto && state.task) {
-                    var overlay = element('img');
-                    overlay.alt = '';
-                    overlay.draggable = false;
-                    overlay.style.left = (tx * 256 - left) + 'px';
-                    overlay.style.top = (ty * 256 - top) + 'px';
-                    overlay.addEventListener('error', function () { this.remove(); });
-                    overlay.src = '/api/projects/' + encodeURIComponent(state.task.project) + '/tasks/' + encodeURIComponent(taskId) + '/orthophoto/tiles/' + z + '/' + wrapped + '/' + ty + '.png';
-                    ui.mapOrthophoto.appendChild(overlay);
-                }
-            }
-        }
+        placeTiles(ui.mapTiles, state.mapZoom, provider.tile, function () {
+            if (state.mapReady) return;
+            state.mapReady = true;
+            ui.mapStatus.textContent = provider.name + ' · scroll to zoom, click to add an approximate point';
+        });
+        if (state.showOrthophoto && state.task) {
+            placeTiles(ui.mapOrthophoto, state.mapZoom, function (z, x, y) {
+                return '/api/projects/' + encodeURIComponent(state.task.project) + '/tasks/' + encodeURIComponent(taskId) + '/orthophoto/tiles/' + z + '/' + x + '/' + y + '.png';
+            }, null, function () { this.style.visibility = 'hidden'; });
+        } else ui.mapOrthophoto.replaceChildren();
         renderMapMarkers();
         renderViewImages();
     }
@@ -679,6 +741,65 @@
         stage.appendChild(svg);
     }
 
+    function rejectedFor(point) {
+        var key = point.id;
+        return state.rejected[key] || (state.rejected[key] = {});
+    }
+
+    function proposalFor(filename) {
+        var point = currentPoint();
+        if (!point || observationFor(filename) || rejectedFor(point)[filename]) return null;
+        var candidate = candidateFor(filename);
+        return candidate && candidate.mode === 'projection' && finite(candidate.x) && finite(candidate.y) ? candidate : null;
+    }
+
+    function proposals() {
+        return state.candidates.filter(function (candidate) { return imageFor(candidate.filename) && proposalFor(candidate.filename); });
+    }
+
+    function refreshMarks() {
+        renderPoints(); renderCandidates(); renderViewImages(); renderViewer();
+    }
+
+    function acceptProposal(filename) {
+        var point = currentPoint(), proposal = proposalFor(filename);
+        if (!point || !proposal) return;
+        (point.observations || (point.observations = [])).push({ filename: filename, x: Number(proposal.x.toFixed(2)), y: Number(proposal.y.toFixed(2)), source: 'accepted' });
+        setDirty();
+        refreshMarks();
+    }
+
+    function acceptAllProposals() {
+        var point = currentPoint(), list = proposals();
+        if (!point || !list.length) return;
+        if (state.estimate && state.estimate.method !== 'triangulated' && !window.confirm('These proposals come from a single mark and can be tens of pixels off. Accept all ' + list.length + ' anyway? Marking a second image first makes them precise.')) return;
+        list.forEach(function (proposal) {
+            (point.observations || (point.observations = [])).push({ filename: proposal.filename, x: Number(proposal.x.toFixed(2)), y: Number(proposal.y.toFixed(2)), source: 'accepted' });
+        });
+        setDirty();
+        refreshMarks();
+        showNotice('Accepted ' + list.length + ' proposed marks. Review them and remove any that are wrong before saving.');
+    }
+
+    function removeProposal(filename) {
+        var point = currentPoint();
+        if (!point) return;
+        rejectedFor(point)[filename] = true;
+        refreshMarks();
+    }
+
+    function removeMark(filename) {
+        var point = currentPoint();
+        if (!point) return;
+        var removed = (point.observations || []).find(function (item) { return item.filename === filename; });
+        point.observations = (point.observations || []).filter(function (item) { return item.filename !== filename; });
+        // A removed accepted proposal should not immediately be proposed again.
+        if (removed && removed.source === 'accepted') rejectedFor(point)[filename] = true;
+        setDirty();
+        refreshMarks();
+        if (removed && removed.source !== 'accepted') requestCandidates(true);
+    }
+
     function candidateFor(filename) {
         return state.candidates.find(function (item) { return item.filename === filename; }) || null;
     }
@@ -752,30 +873,41 @@
         ui.viewPanel.hidden = !state.filterToView;
         if (!state.filterToView) { state.inView = []; drawFootprints(); return; }
         var box = mapBounds();
-        state.inView = state.footprints.filter(function (fp) { return imageFor(fp.filename) && overlapsBox(fp, box); });
-        ui.viewCount.textContent = state.inView.length + ' of ' + state.images.length + ' images';
+        var posed = state.footprintSource === 'cameras';
+        var unposed = posed ? state.footprints.filter(function (fp) { return !fp.polygon; }).length : 0;
+        state.inView = state.footprints.filter(function (fp) { return imageFor(fp.filename) && (!posed || fp.polygon) && overlapsBox(fp, box); });
+        ui.viewCount.textContent = state.inView.length + ' of ' + (state.images.length - unposed) + ' images' + (unposed ? ' · ' + unposed + ' without a camera pose hidden' : '');
         ui.viewReason.textContent = state.footprintSource === 'cameras'
             ? 'Footprints come from this task’s camera positions and its range of ground heights, so they may include a little more than each image sees.'
             : 'This task has no camera poses yet, so images are matched by their GPS position. Images taken near the edge of the view may also cover it.';
-        ui.viewImages.replaceChildren();
-        var names = state.inView.map(function (fp) { return fp.filename; });
-        state.inView.slice(0, 200).forEach(function (fp) {
-            var button = element('button', 'gcp-view-image' + (observationFor(fp.filename) ? ' marked' : ''));
-            button.type = 'button';
-            button.title = 'Open ' + fp.filename;
-            var img = element('img');
-            img.loading = 'lazy';
-            img.alt = '';
-            img.src = thumbnailUrl(fp.filename, 320);
-            button.appendChild(img);
-            button.appendChild(element('span', '', fp.filename));
-            button.addEventListener('click', function () { openViewer(fp.filename, names, true); });
-            button.addEventListener('mouseenter', function () { state.hoverImage = fp.filename; drawFootprints(); });
-            button.addEventListener('mouseleave', function () { state.hoverImage = null; drawFootprints(); });
-            ui.viewImages.appendChild(button);
+        // Reuse existing thumbnails: rebuilding them on every map move restarts their
+        // downloads, so slow thumbnails would flash and never finish loading.
+        var existing = {};
+        Array.prototype.forEach.call(ui.viewImages.querySelectorAll('.gcp-view-image'), function (node) { existing[node.dataset.filename] = node; });
+        var nodes = state.inView.slice(0, 200).map(function (fp) {
+            var button = existing[fp.filename];
+            if (!button) {
+                button = element('button', 'gcp-view-image');
+                button.type = 'button';
+                button.dataset.filename = fp.filename;
+                button.title = 'Open ' + fp.filename;
+                var img = element('img');
+                img.loading = 'lazy';
+                img.alt = '';
+                img.src = thumbnailUrl(fp.filename, 320);
+                button.appendChild(img);
+                button.appendChild(element('span', '', fp.filename));
+                button.addEventListener('click', function () { openViewer(fp.filename, state.inView.map(function (item) { return item.filename; }), true); });
+                button.addEventListener('mouseenter', function () { state.hoverImage = fp.filename; drawFootprints(); });
+                button.addEventListener('mouseleave', function () { state.hoverImage = null; drawFootprints(); });
+            }
+            button.classList.toggle('marked', !!observationFor(fp.filename));
+            button.classList.toggle('proposed', !!proposalFor(fp.filename));
+            return button;
         });
-        if (state.inView.length > 200) ui.viewImages.appendChild(element('p', 'gcp-help', 'Zoom the map in to narrow the list.'));
-        if (!state.inView.length) ui.viewImages.appendChild(element('p', 'gcp-help', 'No images cover this part of the map.'));
+        if (state.inView.length > 200) nodes.push(element('p', 'gcp-help', 'Zoom the map in to narrow the list.'));
+        if (!state.inView.length) nodes.push(element('p', 'gcp-help', 'No images cover this part of the map.'));
+        ui.viewImages.replaceChildren.apply(ui.viewImages, nodes);
         drawFootprints();
     }
 
@@ -803,8 +935,11 @@
 
     function zoomMapAt(event) {
         event.preventDefault();
-        var next = Math.max(2, Math.min(21, state.mapZoom + (event.deltaY < 0 ? 1 : -1)));
-        if (next === state.mapZoom) return;
+        // Proportional to the scroll: about a quarter level per mouse-wheel notch, and
+        // correspondingly less for the many small events a trackpad sends.
+        var delta = event.deltaMode === 1 ? event.deltaY * 33 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY;
+        var next = Math.max(2, Math.min(22, state.mapZoom - delta * 0.0025));
+        if (Math.abs(next - state.mapZoom) < 1e-4) return;
         var rect = ui.map.getBoundingClientRect();
         var dx = event.clientX - rect.left - rect.width / 2, dy = event.clientY - rect.top - rect.height / 2;
         var center = world(state.mapCenter.lon, state.mapCenter.lat, state.mapZoom);
@@ -897,13 +1032,17 @@
         var point = currentPoint();
         var observation = observationFor(v.filename);
         var candidate = candidateFor(v.filename);
+        var proposal = proposalFor(v.filename);
         ui.viewerStatus.className = 'gcp-viewer-status' + (observation ? ' confirmed' : '');
         ui.viewerStatus.textContent = !point ? 'Select or add a point to place marks'
-            : observation ? point.id + ' marked at ' + observation.x + ', ' + observation.y
+            : observation ? point.id + (observation.source === 'accepted' ? ' accepted proposal at ' : ' marked at ') + observation.x + ', ' + observation.y + '. Drag to adjust'
+            : proposal && candidate.segment ? point.id + ': proposed mark on the line the point must lie on. Drag it to the exact spot, accept (A), or remove (Delete)'
+            : proposal ? point.id + ': proposed mark. Drag it to the exact spot, accept (A), or remove (Delete)'
             : candidate && candidate.segment ? point.id + ': click on the line where the point is'
-            : candidate && finite(candidate.x) ? point.id + ': predicted mark shown, click the exact spot'
             : point.id + ': click the point in this image';
         ui.viewerRemove.style.display = observation ? '' : 'none';
+        ui.viewerAccept.style.display = proposal ? '' : 'none';
+        ui.viewerReject.style.display = proposal ? '' : 'none';
         // Past about 3x, show source pixels as crisp squares so a mark can be placed on one.
         ui.viewerStage.classList.toggle('gcp-pixelated', v.scale >= 3);
         ui.viewerMarks.replaceChildren();
@@ -923,8 +1062,11 @@
             svg.appendChild(line);
             ui.viewerMarks.appendChild(svg);
         }
-        if (candidate && finite(candidate.x) && finite(candidate.y) && !observation) viewerMark(candidate.x, candidate.y, 'suggested', 'Predicted position');
-        if (observation) viewerMark(observation.x, observation.y, 'confirmed', 'Confirmed mark');
+        if (v.dragMark) viewerMark(v.dragMark.x, v.dragMark.y, 'confirmed', 'Moving mark');
+        else {
+            if (candidate && finite(candidate.x) && finite(candidate.y) && !observation) viewerMark(candidate.x, candidate.y, proposal ? 'suggested' : 'suggested faint', proposal ? 'Proposed mark: drag to move' : 'Predicted position');
+            if (observation) viewerMark(observation.x, observation.y, observation.source === 'accepted' ? 'confirmed accepted' : 'confirmed', (observation.source === 'accepted' ? 'Accepted proposal' : 'Your mark') + ': drag to move');
+        }
         scheduleHires();
     }
 
@@ -939,7 +1081,7 @@
         if (!v.open || !image) return;
         var base = ui.viewerBase.naturalWidth ? ui.viewerBase.naturalWidth / image.width : 1600 / Math.max(image.width, image.height);
         var density = window.devicePixelRatio || 1;
-        if (v.scale * density <= base * 1.1) { ui.viewerHires.hidden = true; return; }
+        if (v.scale * density <= base * 1.1) { ui.viewerHires.hidden = true; v.hiresToken += 1; return; }
         var vw = ui.viewerViewport.clientWidth, vh = ui.viewerViewport.clientHeight;
         var left = Math.max(0, -v.tx / v.scale), top = Math.max(0, -v.ty / v.scale);
         var right = Math.min(image.width, (vw - v.tx) / v.scale), bottom = Math.min(image.height, (vh - v.ty) / v.scale);
@@ -959,14 +1101,24 @@
         }).then(function (crop) {
             if (token !== v.hiresToken || filename !== v.filename || !v.open) return;
             var objectUrl = URL.createObjectURL(crop.blob);
-            var img = ui.viewerHires;
-            img.onload = function () { URL.revokeObjectURL(objectUrl); };
+            // Decode into a fresh element and swap it in only once it is ready, so the
+            // previous detail (or the thumbnail) stays visible meanwhile.
+            var img = element('img');
+            img.alt = '';
+            img.draggable = false;
             img.style.left = crop.left + 'px';
             img.style.top = crop.top + 'px';
             img.style.width = crop.width + 'px';
             img.style.height = crop.height + 'px';
+            img.onload = function () {
+                URL.revokeObjectURL(objectUrl);
+                if (token !== v.hiresToken || filename !== v.filename || !v.open) return;
+                img.id = 'gcp-viewer-hires';
+                ui.viewerHires.replaceWith(img);
+                ui.viewerHires = img;
+            };
+            img.onerror = function () { URL.revokeObjectURL(objectUrl); };
             img.src = objectUrl;
-            img.hidden = false;
         }).catch(function () { /* the thumbnail stays visible */ });
     }
 
@@ -977,32 +1129,73 @@
         if (next && next !== v.filename) openViewer(next, v.list, true);
     }
 
+    function viewerTarget() {
+        // The mark a drag can move: the user's mark, or the proposal if there is none.
+        var filename = state.viewer.filename;
+        return observationFor(filename) || proposalFor(filename);
+    }
+
+    function nearTarget(event) {
+        var v = state.viewer, target = viewerTarget();
+        if (!target || !finite(target.x) || !finite(target.y)) return null;
+        var rect = ui.viewerViewport.getBoundingClientRect();
+        var sx = rect.left + v.tx + target.x * v.scale, sy = rect.top + v.ty + target.y * v.scale;
+        return Math.hypot(event.clientX - sx, event.clientY - sy) <= 18 ? target : null;
+    }
+
+    function viewerSource(event) {
+        var v = state.viewer, rect = ui.viewerViewport.getBoundingClientRect();
+        return { x: (event.clientX - rect.left - v.tx) / v.scale, y: (event.clientY - rect.top - v.ty) / v.scale };
+    }
+
     function viewerPointerDown(event) {
         if (event.button !== 0) return;
-        var v = state.viewer;
-        v.drag = { x: event.clientX, y: event.clientY, tx: v.tx, ty: v.ty, moved: false };
+        var v = state.viewer, target = currentPoint() ? nearTarget(event) : null;
+        v.drag = { x: event.clientX, y: event.clientY, tx: v.tx, ty: v.ty, moved: false, mark: !!target };
+        if (target) {
+            // Keep the grab offset so the mark does not jump to the cursor.
+            var at = viewerSource(event);
+            v.drag.offsetX = target.x - at.x;
+            v.drag.offsetY = target.y - at.y;
+        }
         ui.viewerViewport.setPointerCapture(event.pointerId);
     }
 
     function viewerPointerMove(event) {
         var v = state.viewer;
-        if (!v.drag) return;
+        if (!v.drag) {
+            ui.viewerViewport.classList.toggle('over-mark', !!(currentPoint() && nearTarget(event)));
+            return;
+        }
         var dx = event.clientX - v.drag.x, dy = event.clientY - v.drag.y;
-        if (!v.drag.moved && Math.abs(dx) + Math.abs(dy) > 5) { v.drag.moved = true; ui.viewerViewport.classList.add('dragging'); }
-        if (v.drag.moved) { v.tx = v.drag.tx + dx; v.ty = v.drag.ty + dy; renderViewer(); }
+        if (!v.drag.moved && Math.abs(dx) + Math.abs(dy) > 3) {
+            v.drag.moved = true;
+            ui.viewerViewport.classList.add(v.drag.mark ? 'moving-mark' : 'dragging');
+        }
+        if (!v.drag.moved) return;
+        if (v.drag.mark) {
+            var at = viewerSource(event);
+            v.dragMark = { x: at.x + v.drag.offsetX, y: at.y + v.drag.offsetY };
+        } else {
+            v.tx = v.drag.tx + dx;
+            v.ty = v.drag.ty + dy;
+        }
+        renderViewer();
     }
 
     function viewerPointerUp(event) {
         var v = state.viewer;
         if (!v.drag) return;
-        var moved = v.drag.moved;
+        var drag = v.drag, moved = drag.moved, dropped = v.dragMark;
         v.drag = null;
-        ui.viewerViewport.classList.remove('dragging');
-        if (moved) return;
+        v.dragMark = null;
+        ui.viewerViewport.classList.remove('dragging', 'moving-mark');
+        if (drag.mark && moved && dropped) { observe(v.filename, dropped.x, dropped.y); return; }
+        if (moved) { renderViewer(); return; }
+        if (drag.mark) return;  // a click on the mark itself leaves it where it is
         if (!currentPoint()) { showNotice('Select or add a point before placing marks.', 'warning'); return; }
-        var rect = ui.viewerViewport.getBoundingClientRect();
-        var x = (event.clientX - rect.left - v.tx) / v.scale, y = (event.clientY - rect.top - v.ty) / v.scale;
-        observe(v.filename, x, y);
+        var at = viewerSource(event);
+        observe(v.filename, at.x, at.y);
     }
 
     function loadState() {
@@ -1050,8 +1243,8 @@
         renderMap();
         if (state.showOrthophoto) showNotice('Task orthophoto shown for comparison. Hide it before choosing an external map coordinate.', 'warning');
     });
-    $('gcp-zoom-in').addEventListener('click', function () { state.mapZoom = Math.min(20, state.mapZoom + 1); renderMap(); });
-    $('gcp-zoom-out').addEventListener('click', function () { state.mapZoom = Math.max(2, state.mapZoom - 1); renderMap(); });
+    $('gcp-zoom-in').addEventListener('click', function () { state.mapZoom = Math.min(22, Math.round(state.mapZoom) + 1); renderMap(); });
+    $('gcp-zoom-out').addEventListener('click', function () { state.mapZoom = Math.max(2, Math.round(state.mapZoom) - 1); renderMap(); });
     ui.map.addEventListener('wheel', zoomMapAt, { passive: false });
     ui.viewFilter.addEventListener('change', function () { state.filterToView = ui.viewFilter.checked; renderViewImages(); });
     ui.viewerViewport.addEventListener('wheel', function (event) { event.preventDefault(); zoomViewer(Math.exp(-event.deltaY * 0.0018), event.clientX, event.clientY); }, { passive: false });
@@ -1072,12 +1265,9 @@
         if (target && finite(target.x) && finite(target.y)) { centerViewer(target.x, target.y, Math.max(state.viewer.scale, 1)); renderViewer(); }
         else showNotice('No mark or prediction in this image yet.', 'warning');
     });
-    ui.viewerRemove.addEventListener('click', function () {
-        var point = currentPoint();
-        if (!point) return;
-        point.observations = (point.observations || []).filter(function (item) { return item.filename !== state.viewer.filename; });
-        setDirty(); renderPoints(); renderCandidates(); renderViewImages(); renderViewer(); requestCandidates(true);
-    });
+    ui.viewerRemove.addEventListener('click', function () { removeMark(state.viewer.filename); });
+    ui.viewerAccept.addEventListener('click', function () { acceptProposal(state.viewer.filename); stepViewer(1); });
+    ui.viewerReject.addEventListener('click', function () { removeProposal(state.viewer.filename); stepViewer(1); });
     document.addEventListener('keydown', function (event) {
         if (!state.viewer.open) return;
         if (event.key === 'Escape') closeViewer();
@@ -1087,6 +1277,8 @@
         else if (event.key === '-') zoomViewer(1 / 1.6);
         else if (event.key === '0') { fitViewer(); renderViewer(); }
         else if (event.key === '1') zoomViewer(1 / state.viewer.scale);
+        else if ((event.key === 'a' || event.key === 'A') && proposalFor(state.viewer.filename)) { acceptProposal(state.viewer.filename); stepViewer(1); }
+        else if ((event.key === 'Delete' || event.key === 'Backspace') && proposalFor(state.viewer.filename)) { removeProposal(state.viewer.filename); stepViewer(1); }
         else return;
         event.preventDefault();
     });

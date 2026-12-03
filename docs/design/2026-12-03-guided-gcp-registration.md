@@ -167,9 +167,18 @@ Ship disabled by default alongside POSM. Validate on a nonproduction representat
 - **User feedback:** "ideally we should calculate approximately where the mark should be on all the other images that overlap."
 - **Impact on implementation:** New `footprints` route (project view permission); `crop` gains `rw`/`rh` and a 2048 px output cap; candidate and crop throttles raised to 240 and 600 per minute for interactive use; candidates cap raised to 100 with paged cards.
 
+### 2026-12-03 - Feedback round: proposals, draggable marks, multispectral, speed
+
+- **Decision:** Every overlapping image gets a proposed mark after the first hand-placed mark; proposals can be accepted individually or all at once, removed, or dragged. Marks store `source` (`manual` or `accepted`), and predictions use only manual marks. Also: 16-bit/float crops are percentile-stretched per image; the image inventory is cached per task in private plugin storage and re-read only for changed files; the map zooms fractionally (about a quarter level per wheel notch) with reused tiles; the viewer is moved to the document body above WebODM's navigation; the map-view grid reuses thumbnails and hides unposed images when the task has poses.
+- **Reason:** Testing PR #56 on the multispectral task 2291091e: crops of 16-bit bands were 100% white (images appeared, then vanished under the crop); one wheel event was a full zoom level; the navigation drew over the viewer; first load re-read every image header on Corral (6.7 s cold for 173 images, repeated on every candidates request). The user asked that marks be proposed on the other images, removable, and movable.
+- **Alternatives rejected:** Accepting proposals without a user action (spec rule that suggestions are never silently accepted); feeding accepted proposals back into triangulation (self-reinforcing, and it would hide mark disagreement).
+- **User feedback:** "after you select a location it should propose marks on the other images and allow the user to remove them"; "they should be movable not just select or delete."
+- **Impact on implementation:** Draft observations gain an optional `source` field (validated; defaults to `manual`). No route or permission changes.
+
 ## User feedback / decisions
 
 - 2026-12-03: User requested easier task-aware GCP registration and chose both modes, survey-sheet import, and approximate map coordinates when no survey positions exist.
 - 2026-12-03: User approved the reviewed design spec and implementation plan ("approve"). Implementation is in progress.
 - 2026-12-03: User asked to validate the projection against real LS6 output; validation passed and projected suggestions were enabled by default (see Decisions).
 - 2026-12-03: After deploying PR #55, the user asked for image zoom, a map-area image filter, and predicted marks in all overlapping images (see Decisions).
+- 2026-12-03: After deploying PR #56 the user reported fast map zoom, vanishing images, navigation over the viewer, and slow load, and asked for removable, movable proposed marks (see Decisions).
