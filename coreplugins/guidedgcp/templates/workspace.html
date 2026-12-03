@@ -1,0 +1,115 @@
+{% extends "app/plugins/templates/base.html" %}
+{% load static %}
+
+{% block content %}
+<link rel="stylesheet" href="/plugins/guidedgcp/workspace.css">
+<div id="guided-gcp" class="guided-gcp" data-task-id="{{ task_id|escape }}">
+  <header class="gcp-heading">
+    <div>
+      <a href="/dashboard/" class="gcp-back">&larr; Dashboard</a>
+      <h1>Guided GCPs</h1>
+      <p id="gcp-subtitle" class="text-muted">Loading task…</p>
+    </div>
+    <span id="gcp-mode" class="gcp-mode"></span>
+  </header>
+
+  <div id="gcp-notice" class="gcp-notice" role="status" aria-live="polite" hidden></div>
+
+  <div class="gcp-workspace">
+    <aside class="gcp-sidebar">
+      <section class="gcp-panel">
+        <h2>Coordinates</h2>
+        <label for="gcp-crs">Horizontal CRS</label>
+        <input id="gcp-crs" type="text" value="EPSG:4326" placeholder="EPSG:4326" autocomplete="off">
+        <div class="gcp-grid-two">
+          <div><label for="gcp-vertical-datum">Elevation datum</label><select id="gcp-vertical-datum"><option value="unknown">Unknown / no elevation</option><option value="ellipsoidal">Ellipsoidal</option><option value="orthometric">Orthometric</option></select></div>
+          <div><label for="gcp-z-units">Elevation units</label><select id="gcp-z-units"><option value="unknown">Unknown / no elevation</option><option value="m">Meters</option><option value="ft">Feet</option></select></div>
+        </div>
+        <p class="gcp-help">Map clicks use longitude and latitude in EPSG:4326. A point needs an external coordinate source to become a GCP.</p>
+        <div class="gcp-grid-two">
+          <div><label for="gcp-point-id">Point name</label><input id="gcp-point-id" type="text" maxlength="64" placeholder="GCP-1"></div>
+          <div><label for="gcp-role">Role</label><select id="gcp-role"><option value="gcp">Control</option><option value="checkpoint">Checkpoint</option></select></div>
+        </div>
+        <div class="gcp-grid-two">
+          <div><label for="gcp-x">X / longitude</label><input id="gcp-x" type="number" step="any" placeholder="-97.7"></div>
+          <div><label for="gcp-y">Y / latitude</label><input id="gcp-y" type="number" step="any" placeholder="30.3"></div>
+        </div>
+        <div class="gcp-grid-two">
+          <div><label for="gcp-z">Elevation (optional)</label><input id="gcp-z" type="number" step="any" placeholder="Unknown"></div>
+          <div><label for="gcp-source">Source</label><select id="gcp-source"><option value="manual">Entered coordinates</option><option value="survey">Surveyed</option><option value="map">External basemap</option></select></div>
+        </div>
+        <div id="gcp-height-row" hidden><button id="gcp-sample-height" type="button" class="btn btn-default btn-sm">Sample task DSM height</button><p id="gcp-height-hint" class="gcp-help">A DSM height inherits errors from this task. Confirm its datum and units before updating the point.</p></div>
+        <label for="gcp-source-detail">External source / vertical datum</label>
+        <input id="gcp-source-detail" type="text" maxlength="160" placeholder="Survey sheet, GNSS, map, height datum…">
+        <div class="gcp-action-row"><button id="gcp-add-point" type="button" class="btn btn-primary">Add point</button><button id="gcp-new-point" type="button" class="btn btn-default">New point</button></div>
+      </section>
+
+      <section class="gcp-panel">
+        <h2>Import survey CSV</h2>
+        <p class="gcp-help">Choose a UTF-8 CSV with point name, X/Y (or lon/lat), and optional Z and role columns. Preview the rows before adding them.</p>
+        <label for="gcp-csv-crs">CSV horizontal CRS</label>
+        <input id="gcp-csv-crs" type="text" value="EPSG:4326" placeholder="EPSG:4326">
+        <details class="gcp-csv-mapping"><summary>Map unusual CSV headers</summary>
+          <p class="gcp-help">Leave blank to detect common headers automatically. Enter the header names from your sheet for any columns that differ.</p>
+          <div class="gcp-grid-two">
+            <div><label for="gcp-csv-map-id">Point name column</label><input id="gcp-csv-map-id" type="text" placeholder="auto"></div>
+            <div><label for="gcp-csv-map-x">X / longitude column</label><input id="gcp-csv-map-x" type="text" placeholder="auto"></div>
+            <div><label for="gcp-csv-map-y">Y / latitude column</label><input id="gcp-csv-map-y" type="text" placeholder="auto"></div>
+            <div><label for="gcp-csv-map-z">Z / elevation column</label><input id="gcp-csv-map-z" type="text" placeholder="auto"></div>
+            <div><label for="gcp-csv-map-role">Role column</label><input id="gcp-csv-map-role" type="text" placeholder="auto"></div>
+          </div>
+        </details>
+        <input id="gcp-csv" type="file" accept=".csv,text/csv">
+        <button id="gcp-preview" type="button" class="btn btn-default">Preview CSV</button>
+        <div id="gcp-survey-preview" class="gcp-survey-preview" hidden></div>
+      </section>
+
+      <section class="gcp-panel">
+        <h2>Points <span id="gcp-point-count" class="gcp-count">0</span></h2>
+        <div id="gcp-point-list" class="gcp-point-list" role="listbox" aria-label="Ground control points"></div>
+      </section>
+    </aside>
+
+    <main class="gcp-main">
+      <section class="gcp-panel">
+        <div class="gcp-section-heading"><h2>External reference map</h2><span class="gcp-help">Map-picked coordinates are approximate</span></div>
+        <div class="gcp-map-toolbar">
+          <label for="gcp-basemap">Basemap</label>
+          <select id="gcp-basemap"><option value="esri">Esri Satellite</option><option value="osm">OpenStreetMap</option></select>
+          <label id="gcp-ortho-row" class="gcp-ortho-toggle" hidden><input id="gcp-ortho-toggle" type="checkbox"> Show task orthophoto context</label>
+          <button id="gcp-zoom-in" type="button" class="btn btn-default btn-sm" aria-label="Zoom in">+</button>
+          <button id="gcp-zoom-out" type="button" class="btn btn-default btn-sm" aria-label="Zoom out">−</button>
+          <span id="gcp-map-status" class="gcp-help"></span>
+        </div>
+        <div id="gcp-map" class="gcp-map" role="img" aria-label="External reference map. Drag to pan; click to add an approximate point when the task orthophoto is hidden."><div id="gcp-map-tiles" class="gcp-map-tiles"></div><div id="gcp-map-orthophoto" class="gcp-map-orthophoto" hidden></div><div id="gcp-map-markers" class="gcp-map-markers"></div></div>
+        <p id="gcp-map-attribution" class="gcp-help"></p>
+        <p class="gcp-help">The task orthophoto is a visual comparison only. Hide it before choosing a point on the external basemap. A map-picked point does not provide an independent accuracy check. If map tiles do not load, enter coordinates from another named source instead.</p>
+      </section>
+
+      <section class="gcp-panel">
+        <div class="gcp-section-heading"><h2>Image observations</h2><span id="gcp-observation-count" class="gcp-count">Choose a point</span></div>
+        <p id="gcp-candidate-reason" class="gcp-help">Select a point to find likely overlapping images.</p>
+        <div class="gcp-image-search"><label for="gcp-image-query">Find any image</label><input id="gcp-image-query" type="search" placeholder="Search image filename"><button id="gcp-add-image" type="button" class="btn btn-default">Show image</button></div>
+        <div id="gcp-candidates" class="gcp-candidates"></div>
+      </section>
+
+      <section class="gcp-panel gcp-actions">
+        <h2>Save and process</h2>
+        <p class="gcp-help">Saving keeps an editable draft. Export downloads a file. Apply puts the file on a task; it does not start processing. Submit starts a new processing run and may incur compute cost.</p>
+        <div class="gcp-action-row">
+          <button id="gcp-save" type="button" class="btn btn-primary">Save draft</button>
+          <button id="gcp-export" type="button" class="btn btn-default">Export GCP file</button>
+          <button id="gcp-apply" type="button" class="btn btn-warning">Apply to task</button>
+        </div>
+        <label id="gcp-approx-confirm-row" hidden><input id="gcp-approx-confirm" type="checkbox"> I understand that map-picked or otherwise approximate coordinates may repeat or worsen positioning errors and cannot validate accuracy.</label>
+        <div id="gcp-submit-panel" class="gcp-submit-panel" hidden>
+          <p id="gcp-apply-result"></p>
+          <label><input id="gcp-compute-confirm" type="checkbox"> I understand that submission starts a processing run and may incur compute cost.</label>
+          <button id="gcp-submit" type="button" class="btn btn-danger">Submit processing task</button>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<script defer src="/plugins/guidedgcp/workspace.js"></script>
+{% endblock %}

@@ -1,0 +1,57 @@
+# Guided GCPs
+
+Guided GCPs is a task-aware editor for creating an ODM `gcp_list.txt` from image marks and coordinates. It uses the images already attached to a WebODM task. The plugin ships **disabled**; enable it in **Administration → Plugins** after validating it in your environment. The existing POSM GCP Interface remains available.
+
+## Use the editor
+
+Open a task with uploaded images from the dashboard and select **Guided GCPs**. You need project view permission to open the workspace and project change permission to preview a survey sheet, save, export, or apply points. Public-task visibility by itself does not grant access to this editor.
+
+1. Set one horizontal CRS for the draft, such as `EPSG:4326`. Enter surveyed coordinates, import a survey CSV, or pick an **approximate** position on the external Esri Satellite or OpenStreetMap basemap. Name the coordinate source. A position copied solely from the task's own orthophoto is not independent control.
+2. If any point has elevation, choose the elevation datum and units for the draft. The editor accepts meters or feet and writes heights in meters. Leave elevation blank if it is unknown; the file then contains `nan` for that point's Z. Verify this path with your ODX processing deployment before relying on it.
+3. Select a point, review candidate images, and click the same feature in each image to confirm its pixel position. Search by filename to inspect images outside the candidate list. Suggested marks are never accepted automatically. Remove or correct marks before saving.
+4. Use **Save draft**, **Export GCP file**, **Apply to task**, then **Submit processing task** as separate actions. Each task submission may incur compute cost.
+
+For **Fresh** mode, images with EXIF GPS are ranked by distance to the point. If GPS is missing, choose images manually. The editor does not claim that this ranking is a camera footprint. A completed task with `shots.geojson` and `cameras.json` is labeled **Refine** mode: a point with a height is projected through each camera (OpenSfM perspective and Brown lens models, with distortion) and the candidate images show a suggested mark. On LS6 output the suggestion lands within a few pixels on nadir imagery and within roughly ten pixels on oblique urban imagery (see `validation/README.md`). Shots from unsupported lens models, images processed at a different size, or points without a height fall back to GPS ranking. An administrator can disable projection with `WO_GUIDED_GCP_PROJECTION_VALIDATED=NO`.
+
+**Approximate coordinates are not surveyed GCPs.** They may help coarse placement, but can repeat or worsen a reconstruction's location error. Applying a draft containing approximate points requires an acknowledgement. Only independently surveyed points may be marked as checkpoints; checkpoints appear in the file with `CHK-` before their name.
+
+## Import a survey sheet
+
+Choose a UTF-8 CSV (maximum 1 MiB and 5,000 data rows), enter its EPSG horizontal CRS, and preview it. The preview reports row errors and does not change the draft. Select valid rows on each preview page and add them explicitly. All points in a draft must use the same horizontal CRS; the editor does not reproject imported rows to an existing draft CRS.
+
+The automatic header names are:
+
+| Field | Accepted headers |
+| --- | --- |
+| Point name | `id`, `point_id`, `name`, `label` |
+| X | `x`, `lon`, `longitude`, `easting` |
+| Y | `y`, `lat`, `latitude`, `northing` |
+| Optional Z | `z`, `elevation`, `altitude`, `height` |
+| Optional role | `role`, `type` |
+
+Headers are matched without regard to case. Use **Map unusual CSV headers** when your sheet uses other column names. Roles `gcp`/`control` and `checkpoint`/`check` are recognized; a point name beginning `CHK-` is imported as a checkpoint. For `EPSG:4326`, X means longitude and Y means latitude. Review axis order, units, and height datum before accepting rows; the importer does not infer them.
+
+Example:
+
+```csv
+id,lon,lat,elevation,role
+GCP-1,-97.7421,30.2879,185.4,gcp
+CHK-1,-97.7416,30.2882,185.1,checkpoint
+```
+
+Choose the draft's elevation datum and units before adding rows with Z. Point names must be unique. The manual form accepts letters, numbers, `_`, and `-`; CSV names may also contain `.`. CSV rows with duplicate names or invalid coordinates appear as preview errors.
+
+## Save, export, apply, and submit
+
+- **Save draft** writes editable data to private plugin storage outside the task input directory. It does not change processing inputs. If another editor has saved a newer revision, reload before saving again.
+- **Export GCP file** downloads `gcp_list.txt` from the saved revision without changing task inputs. At least one confirmed image mark is required.
+- **Apply to task** writes the file into an uncommitted partial task. For a completed task, it prepares a new private partial task from validated source images and supported input files, leaving the completed task and outputs untouched. An existing, unmanaged GCP file on a fresh task is not overwritten. Apply does not start processing.
+- **Submit processing task** calls WebODM's normal task commit route after a separate compute-cost acknowledgement. The user who submits must satisfy WebODM's existing allocation and Tapis requirements. The editor hides Submit if an already-applied task is no longer uncommitted.
+
+Before enabling Apply for production users, run a representative ClusterODX/LS6 processing test that confirms `gcp_list.txt` reaches ODX. Local API tests verify task preparation but do not prove this remote handoff.
+
+## API and rollout notes
+
+The plugin mounts task-scoped routes under `/api/plugins/guidedgcp/task/{task_id}/`: `state`, `survey-preview`, `candidates`, `crop/{image}`, `draft`, `export`, and `apply`. All routes require an authenticated user with the relevant project permission. Crop and candidate endpoints are rate-limited, and input sizes, image names, point names, and pixel bounds are validated server-side.
+
+Projection is on by default and can be switched off with `WO_GUIDED_GCP_PROJECTION_VALIDATED=NO`. Its conventions were verified on 2026-12-03 against two LS6 tasks (`validation/README.md`), and `tests_service.py` pins them with a real shot and camera from that output. Disable the plugin to roll back the editor; previously exported files and created WebODM tasks remain ordinary task artifacts.
