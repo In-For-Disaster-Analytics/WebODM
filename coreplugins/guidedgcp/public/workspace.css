@@ -1,0 +1,63 @@
+.guided-gcp { max-width: 1600px; margin: 0 auto 3rem; color: #263545; }
+.gcp-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 0 0 1.2rem; }
+.gcp-heading h1 { margin: .35rem 0; font-size: 2rem; }
+.gcp-back { font-size: .9rem; }
+.gcp-mode { padding: .4rem .7rem; border-radius: 1rem; background: #e5f3f5; color: #075b66; font-weight: 700; }
+.gcp-notice { padding: .75rem 1rem; border-radius: .35rem; margin-bottom: 1rem; background: #e6f4ed; border: 1px solid #a8d6bb; }
+.gcp-notice.error { background: #fff0ed; border-color: #e6a99d; color: #8c2d23; }
+.gcp-notice.warning { background: #fff6e8; border-color: #e3c584; color: #6d4b0e; }
+.gcp-workspace { display: grid; grid-template-columns: minmax(275px, 340px) minmax(0, 1fr); gap: 1.1rem; align-items: start; }
+.gcp-sidebar, .gcp-main { min-width: 0; display: grid; gap: 1.1rem; }
+.gcp-panel { background: #fff; border: 1px solid #dce3e8; border-radius: .5rem; padding: 1rem; box-shadow: 0 2px 8px rgba(18, 43, 61, .04); }
+.gcp-panel h2 { font-size: 1.2rem; margin: 0 0 .85rem; }
+.gcp-section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.gcp-panel label { display: block; font-weight: 600; font-size: .86rem; margin: .65rem 0 .25rem; }
+.gcp-panel input[type=text], .gcp-panel input[type=number], .gcp-panel input[type=search], .gcp-panel select { width: 100%; max-width: 100%; padding: .5rem; border: 1px solid #b8c4cc; border-radius: .28rem; background: #fff; }
+.gcp-grid-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+.gcp-help { color: #667782; font-size: .84rem; line-height: 1.4; margin: .55rem 0; }
+.gcp-count { color: #55707b; font-size: .82rem; font-weight: 600; }
+#gcp-add-point, #gcp-preview { margin-top: .8rem; }
+.gcp-point-list { display: grid; gap: .4rem; max-height: 22rem; overflow: auto; }
+.gcp-point { width: 100%; text-align: left; display: flex; justify-content: space-between; gap: .3rem; padding: .55rem .65rem; background: #f7fafb; border: 1px solid #dce5ea; border-radius: .3rem; cursor: pointer; }
+.gcp-point.selected { border-color: #23899b; background: #e9f7f8; }
+.gcp-point-select { color: #234e61; font-weight: 700; background: transparent; border: 0; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.gcp-point small { color: #668; }
+.gcp-point-remove { color: #a33; border: 0; background: transparent; cursor: pointer; }
+.gcp-map-toolbar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-bottom: .6rem; }
+.gcp-map-toolbar label { margin: 0; }
+.gcp-map-toolbar select { width: auto; min-width: 10rem; }
+.gcp-map { position: relative; height: 320px; background: #dce7e9; overflow: hidden; cursor: crosshair; border-radius: .3rem; touch-action: none; user-select: none; }
+.gcp-map-tiles, .gcp-map-orthophoto, .gcp-map-markers { position: absolute; inset: 0; pointer-events: none; }
+.gcp-map-orthophoto { opacity: .42; }
+.gcp-map-tiles img, .gcp-map-orthophoto img { position: absolute; width: 256px; height: 256px; user-select: none; }
+.gcp-ortho-toggle { display: inline-flex !important; align-items: center; gap: .3rem; margin: 0 !important; font-weight: 500 !important; }
+.gcp-map-marker { position: absolute; width: 9px; height: 9px; border-radius: 50%; background: #f26c25; border: 2px solid #fff; box-shadow: 0 0 0 1px #9d4319; transform: translate(-50%, -50%); }
+.gcp-map-marker.point { background: #087b87; box-shadow: 0 0 0 1px #054f57; width: 12px; height: 12px; }
+.gcp-map-marker.active { width: 17px; height: 17px; }
+.gcp-image-search { display: flex; gap: .5rem; align-items: end; margin: .3rem 0 1rem; }
+.gcp-image-search label { min-width: 6rem; }
+.gcp-image-search input { flex: 1; }
+.gcp-candidates { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .8rem; }
+.gcp-candidate { border: 1px solid #d7e2e7; border-radius: .38rem; padding: .65rem; min-width: 0; }
+.gcp-candidate-head { display: flex; justify-content: space-between; gap: .4rem; align-items: center; margin-bottom: .4rem; }
+.gcp-candidate-head strong { overflow-wrap: anywhere; font-size: .86rem; }
+.gcp-candidate-head span { color: #637681; font-size: .75rem; }
+.gcp-image-wrap { position: relative; background: #1a2329; min-height: 100px; display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: crosshair; }
+.gcp-image-stage { position: relative; display: inline-block; max-width: 100%; }
+.gcp-image-wrap img { max-width: 100%; max-height: 260px; display: block; }
+.gcp-image-wrap .gcp-crosshair { position: absolute; width: 17px; height: 17px; transform: translate(-50%, -50%); border: 2px solid #f7d247; border-radius: 50%; box-shadow: 0 0 0 2px #1d2528; pointer-events: none; }
+.gcp-image-wrap .gcp-crosshair::before, .gcp-image-wrap .gcp-crosshair::after { content: ''; position: absolute; background: #f7d247; }
+.gcp-image-wrap .gcp-crosshair::before { width: 1px; height: 23px; left: 6px; top: -5px; }
+.gcp-image-wrap .gcp-crosshair::after { width: 23px; height: 1px; left: -5px; top: 6px; }
+.gcp-observed { color: #087b56; font-weight: 700; }
+.gcp-candidate-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .5rem; }
+.gcp-survey-preview { max-height: 240px; overflow: auto; margin-top: .7rem; font-size: .82rem; }
+.gcp-csv-mapping { margin-top: .7rem; }
+.gcp-csv-mapping summary { cursor: pointer; color: #236679; font-weight: 600; }
+.gcp-survey-preview table { width: 100%; }
+.gcp-survey-preview th, .gcp-survey-preview td { padding: .3rem; border-bottom: 1px solid #eee; text-align: left; }
+.gcp-action-row { display: flex; flex-wrap: wrap; gap: .6rem; }
+.gcp-submit-panel { margin-top: 1rem; padding: .8rem; background: #fff7e9; border: 1px solid #efd3a0; border-radius: .35rem; }
+.gcp-submit-panel label { font-weight: 400; }
+@media (max-width: 950px) { .gcp-workspace { grid-template-columns: 1fr; } .gcp-sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .gcp-sidebar { grid-template-columns: 1fr; } .gcp-grid-two { grid-template-columns: 1fr; } .gcp-image-search { flex-wrap: wrap; } .gcp-map { height: 280px; } }

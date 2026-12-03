@@ -537,6 +537,10 @@ WO_DSO_AGENT_URL = os.environ.get('WO_DSO_AGENT_URL', '')
 # Externally reachable base URL for WebODM (used to build CKAN resource links).
 WO_URL           = os.environ.get('WO_URL', 'http://localhost:8000')
 
+# Guided GCPs plugin: camera-projected GCP suggestions. Validated against LS6 output on
+# 2026-12-03 (coreplugins/guidedgcp/validation/README.md); set NO to fall back to EXIF ranking.
+WO_GUIDED_GCP_PROJECTION_VALIDATED = os.environ.get('WO_GUIDED_GCP_PROJECTION_VALIDATED', 'YES') == 'YES'
+
 # Label Studio integration (coreplugins/embeddings) — self-hosted Label Studio
 # Pod, e.g. https://labelstudio.pods.portals.tapis.io (see label-studio-tapis-auth).
 # Feature is inactive unless WO_LABEL_STUDIO_URL is set.

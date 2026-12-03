@@ -1,0 +1,13 @@
+{
+  "name": "Guided GCPs",
+  "webodmMinVersion": "2.6.0",
+  "description": "Mark task-aware ground control points from surveyed or approximate coordinates",
+  "version": "0.1.0",
+  "author": "DSO / TACC",
+  "email": "",
+  "repository": "https://github.com/In-For-Disaster-Analytics/odm-suite",
+  "tags": ["gcp", "georeferencing", "dso"],
+  "homepage": "https://github.com/In-For-Disaster-Analytics/odm-suite",
+  "experimental": true,
+  "deprecated": false
+}
