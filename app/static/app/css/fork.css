@@ -181,6 +181,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 /* The administrator's steps stay folded away for researchers (setup-9). */
 .alert .no-nodes-admin summary {
+    display: list-item;   /* Bootstrap's `summary {display:block}` hides the disclosure arrow */
     cursor: pointer;
     color: var(--fork-muted);
 }
