@@ -1452,6 +1452,7 @@ Deviations and choices made while building Release 1:
   - create the user guide repo and turn on GitHub Pages: "yes".
   - bind port 8000 to the host only: "we have access to webodm.tacc.utexas.edu and it
     works why would i change anything?" (left as it is).
+  - one line about the Release 1 SEC-6 change in the Release 2 announcement: "skip it".
 
 ## Appendix A · Finding register
 
