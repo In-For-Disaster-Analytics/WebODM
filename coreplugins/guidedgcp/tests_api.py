@@ -6,6 +6,7 @@ or submitting work to a processing node.
 """
 
 import os
+import stat
 import tempfile
 from unittest import mock
 
@@ -192,11 +193,14 @@ class GuidedGCPApiTests(BootTestCase):
         os.makedirs(self.task.assets_path(), exist_ok=True)
         with open(self.task.assets_path('cameras.json'), 'w', encoding='utf-8') as stream:
             stream.write('{}')
+        os.chmod(self.task.task_path(), 0o2771)
         revision = self.save()
         response = self.call(api_views.ApplyView, 'post', {'revision': revision}, self.owner)
         self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
         target = Task.objects.get(pk=response.data['task_id'])
         self.assertNotEqual(target.id, self.task.id)
+        # Processing runs as another user via group access; a private 0700 folder fails with EACCES.
+        self.assertEqual(stat.S_IMODE(os.stat(target.task_path()).st_mode), 0o2771)
         self.assertTrue(target.partial)
         self.assertFalse(target.public)
         self.assertFalse(target.public_edit)
