@@ -563,7 +563,7 @@ def ws11_colours():
         # A real element, not a sample: the first project link on the dashboard.
         link = page.locator('.project-list-item a').first
         fg = _rgb(link.evaluate('e => getComputedStyle(e).color'))
-        check('STYLE-1 a real dashboard link is the new blue', fg == (31, 111, 168) or _contrast(fg, (255, 255, 255)) >= 4.5, fg)
+        check('STYLE-1 a real dashboard link is the TACC link blue', fg == (61, 106, 204) or _contrast(fg, (255, 255, 255)) >= 4.5, fg)
 
 
 def ws11_focus_ring():

@@ -495,7 +495,7 @@ contrast part of gcp-7 and view-12.
   | Element | Current | Proposed |
   |---|---|---|
   | Secondary buttons, tags, version badges | white on #95A5A6 (2.56) | #2C3E50 on #E9EDF0 (9.33) |
-  | Links | #3498DB (3.15) | #1F6FA8 (5.39) |
+  | Links | #3498DB (3.15) | #3D6ACC (5.08), TACC's link blue; #003399 inside tinted boxes |
   | Muted text | #8D8D8D (3.10) | #5F6B76 (5.09) |
   | "Recommended" badge and success buttons | white on #18BC9C (2.41) | white on #0E7C66 (5.13) |
   | Plan warnings | #F39C12 (2.05) | #9A5B00 (5.06) |
@@ -1397,6 +1397,13 @@ Deviations and choices made while building Release 1:
   the Options step explains the slower dense stage without a multiplier; the Compute step
   suggests a run time that never exceeds the queue's and the node's limit, and says when
   the limit cut it.
+- **TACC colours (WS1.1).** Will asked for a review of TACC's Core-Styles library
+  (v2.59). Links and the focus ring take TACC's link blue #3D6ACC (5.08:1 on white) instead
+  of #1F6FA8. On tinted boxes (alerts, notices) it drops to about 4.2, so links there use
+  TACC's main blue #003399. TACC's success green (#26885F, 4.40 with white text), warning
+  text (#996F0A, 4.53) and grey (#707070, 4.50 on light grey) fail or sit at the limit, so
+  the fork keeps its own. The production Theme change is #3498DB → #3D6ACC. Release 3
+  (WS3.1) aims to match TACC's portals: Roboto, TACC buttons, possibly its icon set.
 - **User guide (WS1.9).** Approved: a new public repo `In-For-Disaster-Analytics/WEBODM_USERGUIDE`
   (MkDocs, built-in theme, `gh-pages` branch, like `DYNAMO_USERGUIDE`), published with the
   Release 2 deploy.
@@ -1453,6 +1460,10 @@ Deviations and choices made while building Release 1:
   - bind port 8000 to the host only: "we have access to webodm.tacc.utexas.edu and it
     works why would i change anything?" (left as it is).
   - one line about the Release 1 SEC-6 change in the Release 2 announcement: "skip it".
+  - TACC Core-Styles colours: links and the focus ring use TACC's link blue #3D6ACC, and
+    links inside tinted boxes TACC's main blue #003399; the production Theme's link colour
+    becomes #3D6ACC in the Release 2 window; Release 3's theme work matches TACC's portals:
+    "do it".
 
 ## Appendix A · Finding register
 

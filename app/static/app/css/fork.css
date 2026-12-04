@@ -8,7 +8,8 @@
  */
 
 :root {
-    --fork-link: #1F6FA8;                 /* links on white: 5.39 (was #3498DB, 3.15) */
+    --fork-link: #3D6ACC;                 /* TACC Core-Styles link blue; links on white: 5.08 (was #3498DB, 3.15) */
+    --fork-link-strong: #003399;          /* TACC Core-Styles main blue; links on tinted boxes: 8.4 or more */
     --fork-muted: #5F6B76;                /* muted text on white: 5.09 (was #8D8D8D, 3.10) */
     --fork-warning: #9A5B00;              /* plan warnings on white: 5.06 (was #F39C12, 2.05) */
     --fork-success: #0E7C66;              /* white on this: 5.13 (was white on #18BC9C, 2.41) */
@@ -17,7 +18,7 @@
     --fork-secondary-bg-hover: #D8DEE3;
     --fork-secondary-border: #C5CDD3;
     --fork-secondary-text: #2C3E50;
-    --fork-focus: #1F6FA8;
+    --fork-focus: #3D6ACC;
     --fork-error: #A12B20;                /* failure text and border on --fork-error-bg: 6.26 */
     --fork-error-bg: #FBEAE8;
 }
@@ -28,6 +29,13 @@ a, a:hover, a:focus {
 }
 .leaflet-popup-content-wrapper a {
     color: var(--fork-link) !important;
+}
+
+/* On tinted boxes the link blue drops below 4.5:1 (4.2 on Bootstrap's alert colours), so
+   links there use TACC's main blue. */
+.alert a:not(.btn), .view-notice a, .fork-about-help a,
+.pagination li > a:hover, .pagination li > a:focus {
+    color: var(--fork-link-strong);
 }
 
 /* Muted text (the theme dims it with opacity, which lowers the contrast further) */
@@ -42,8 +50,8 @@ a, a:hover, a:focus {
     opacity: 1;
 }
 
-/* The darker link blue is close to the body text colour, so links inside running
-   text need more than colour to stand out (axe: link-in-text-block). */
+/* The link blue is close to the body text colour, so links inside running text need
+   more than colour to stand out (axe: link-in-text-block). */
 p a:not(.btn), .alert a:not(.btn), .help-block a, .project-list-item .project-links a {
     text-decoration: underline;
 }
