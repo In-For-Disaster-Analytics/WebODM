@@ -856,6 +856,7 @@ class ProjectListItem extends React.Component {
                       ref={this.setRef("uploadButton")}>
                   <i className="glyphicon glyphicon-upload"></i>
                   <span className="hidden-xs">{_("Select Images and GCP")}</span>
+                  <span className="visible-xs-inline">{_("Images")}</span>{/* Fork (UX-19, wait-5): a word on phones */}
                 </button>
                 {supportsDirectoryUpload ?
                   <button type="button"
@@ -864,6 +865,7 @@ class ProjectListItem extends React.Component {
                         onClick={this.handleSelectDirectories}>
                     <i className="glyphicon glyphicon-folder-open"></i>
                     <span className="hidden-xs">{_("Select Image Directories")}</span>
+                    <span className="visible-xs-inline">{_("Folders")}</span>{/* Fork (UX-19, wait-5) */}
                   </button>
                 : ""}
                 <input type="file"
@@ -876,7 +878,7 @@ class ProjectListItem extends React.Component {
                 <button type="button"
                       className="btn btn-default btn-sm btn-import"
                       data-toggle="dropdown">
-                  <i className="glyphicon glyphicon-import"></i> <span className="hidden-xs">{_("Import")}</span> <span className="caret hidden-xs"></span>
+                  <i className="glyphicon glyphicon-import"></i> <span>{_("Import")}</span> <span className="caret hidden-xs"></span>{/* Fork (UX-19, wait-5): label on phones too */}
                 </button>
                 <ul className="dropdown-menu import-dropdown">
                   <li><a href="javascript:void(0)" onClick={this.handleImportTask}><i className={"far fa-file-archive fa-fw"}></i> {_("Assets / Backups")}</a></li>
@@ -912,7 +914,7 @@ class ProjectListItem extends React.Component {
               <span>
                 <i className='fa fa-tasks'></i>
                 <a href="javascript:void(0);" onClick={this.toggleTaskList}>
-                  {interpolate(_("%(count)s Tasks"), { count: numTasks})} <i className={'fa fa-caret-' + (this.state.showTaskList ? 'down' : 'right')}></i>
+                  {interpolate(numTasks === 1 ? _("%(count)s Task") : _("%(count)s Tasks"), { count: numTasks})} {/* Fork (UX-19, wait-5): singular */}<i className={'fa fa-caret-' + (this.state.showTaskList ? 'down' : 'right')}></i>
                 </a>
               </span>
               : ""}

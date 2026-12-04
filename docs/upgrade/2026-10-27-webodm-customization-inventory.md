@@ -1109,6 +1109,24 @@ the workstream's issue on the fork.
   upstream rewrites the error area, keep the call to `noNodesMessage`.
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-19"></a>
+
+### UX-19 — Project list item: phone labels and the task count
+
+- **State:** Present (Release 2, WS1.8).
+- **What it does:** On phones, the upload button says "Images" and the folder button says
+  "Folders" instead of showing an icon alone, and the Import button keeps its label. The task
+  link says "1 Task" for one task and "N Tasks" otherwise.
+- **Why:** Audit finding wait-5: the phone layout dropped the button names, and "1 Tasks" read
+  wrong.
+- **How:** Upstream file. In `ProjectListItem.jsx`: a `visible-xs-inline` label next to the two
+  upload buttons, the `hidden-xs` class removed from the Import label, and a singular string for
+  the task count, each marked `Fork (UX-19, wait-5)`.
+- **Source:** [app/static/app/js/components/ProjectListItem.jsx](../../app/static/app/js/components/ProjectListItem.jsx), [app/static/app/js/components/tests/ProjectListItem.test.jsx](../../app/static/app/js/components/tests/ProjectListItem.test.jsx).
+- **Upgrade checks:** Run the `ProjectListItem` Jest suite ("phone layout and task count") and
+  `checks.py ws18` (wait-5 on a phone).
+- **Upgrade disposition:** Unreviewed.
+
 <a id="ux-20"></a>
 
 ### UX-20 — Map view: map type buttons and missing-type fallback
@@ -1436,3 +1454,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-29 and UX-30 for the task status display, the single Task ID and the advice layout (WS1.8); closed two unclosed rules in `fork.css`.
 - 2026-12-04: Added UX-22 for the HPC access status page, and pointed the sidebar's HPC access entry at it (WS1.5).
 - 2026-12-04: Added UX-31, UX-32 and UX-33 for the node request handling maintenance change.
+- 2026-12-04: Added UX-19 for the phone labels and the singular task count in the project list (WS1.8, wait-5).

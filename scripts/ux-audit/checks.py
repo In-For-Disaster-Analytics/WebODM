@@ -1274,6 +1274,12 @@ def ws18_phone():
         box = row.locator('.fork-task-status').bounding_box()
         check('wait-5 on a phone the status fits its column', box and box['x'] >= 0 and box['x'] + box['width'] <= 400, box)
         shot(page, 'ws18-phone', selector='.task-list-item:has(.fork-status-bar)', out=OUT_CHECKS)
+        buttons = page.locator('.project-buttons').first
+        upload = buttons.locator('button.btn-primary').first.inner_text().strip()
+        check('wait-5 on a phone the upload button says "Images"', upload == 'Images', upload)
+        imported = buttons.locator('.btn-import').first.inner_text().strip()
+        check('wait-5 on a phone the import button says "Import"', imported == 'Import', imported)
+        shot(page, 'ws18-phone-buttons', selector='.project-buttons', out=OUT_CHECKS)
 
 
 def ws18_hpc_box():
