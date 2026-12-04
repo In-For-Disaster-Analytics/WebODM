@@ -23,6 +23,7 @@ import PdfPopup from './PdfPopup';
 import HpcAccess from '../classes/HpcAccess';
 import HpcAccessBanner from './HpcAccessBanner';
 import TaskCancel from '../classes/TaskCancel'; // fork (UX-03)
+import TaskNodeRequests from '../classes/TaskNodeRequests'; // fork (UX-32)
 import { unitSystem } from '../classes/Units';
 import { _, interpolate } from '../classes/gettext';
 
@@ -552,6 +553,7 @@ class TaskListItem extends React.Component {
 
   render() {
     const task = this.state.task;
+    const nodeNotices = TaskNodeRequests.forTask(task); // Fork (UX-32)
     const name = task.name !== null ? task.name : interpolate(_("Task #%(number)s"), { number: task.id });
     const imported = task.import_url !== "";
 
@@ -805,6 +807,8 @@ class TaskListItem extends React.Component {
                     maximumLines={500}
                     /> : ""}
 
+              {nodeNotices.map(n => <div key={n.key} className="task-warning node-request-notice"><i className="fa fa-exclamation-triangle"></i> {n.text}</div>) /* Fork (UX-32) */}
+
               {task.status === statusCodes.FAILED && HpcAccess.errorLooksLikeMissingCredential(task.last_error) ?
               <div className="task-warning hpc-access-task-warning">
                 <i className="fa fa-key"></i> {_("This task failed because your TACC account has no credential on the processing system yet.")}
@@ -868,7 +872,10 @@ class TaskListItem extends React.Component {
     let statusLabel = "";
     let showEditLink = false;
 
-    if (task.last_error){
+    if (nodeNotices.length > 0){
+      statusIcon = "fa fa-exclamation-triangle fa-fw";
+      statusLabel = getStatusLabel(nodeNotices[0].short, 'neutral');
+    }else if (task.last_error){
       statusLabel = getStatusLabel(task.last_error, 'error');
     }else if (!task.processing_node && !imported && this.props.hasPermission("change") && task.status !== statusCodes.COMPLETED){
       statusLabel = getStatusLabel(_("Set a processing node"));

@@ -98,5 +98,5 @@ def model_display_iframe(request, task_pk=None):
 @handle_302
 def task_json(request, task_pk=None):
     task = get_public_task(task_pk)
-    serializer = TaskSerializer(task)
+    serializer = TaskSerializer(task, context={'request': request})
     return JsonResponse(serializer.data)

@@ -49,6 +49,8 @@ from app.video import extract_subtitles, srt_file_for_video, extract_gps_from_sr
 from nodeodm import status_codes
 from nodeodm.url_security import redact_text
 from nodeodm.models import ProcessingNode, is_primary_clusterodm_node
+from nodeodm.node_requests import NodeAuthRefused  # Fork (UX-32)
+from app.services import node_requests  # Fork (UX-32)
 from pyodx.exceptions import NodeResponseError, NodeConnectionError, NodeServerError, GenericError
 from webodm import settings
 from app.classes.gcp import GCPFile
@@ -287,6 +289,9 @@ class Task(models.Model):
     import_url = models.TextField(null=False, default="", blank=True, help_text=_("URL this task is imported from (only for imported tasks)"), verbose_name=_("Import URL"))
     images_count = models.IntegerField(null=False, blank=True, default=0, help_text=_("Number of images associated with this task"), verbose_name=_("Images Count"))
     submitted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='submitted_tasks', help_text=_("User who last started or restarted this task. Their Tapis identity is used for all processing node calls. Falls back to the project owner when empty."), verbose_name=_("Submitted by"))
+    # Fork (UX-32): states of requests to a Tapis-backed processing node
+    cancel_requested_at = models.DateTimeField(null=True, blank=True, help_text=_("When a cancel was requested. While this is set and the status is not canceled, the cancel is not yet confirmed by the processing node."), verbose_name=_("Cancel requested at"))
+    needs_tapis_login = models.BooleanField(default=False, help_text=_("True when a start, restart or resume could not be sent because the user's Tapis session is missing or expired."), verbose_name=_("Needs Tapis login"))
     active_splat_run = models.ForeignKey('app.SplatRun', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
                                          help_text=_("The splat version shown for this task; its model is materialized at splats/model.rad"))
     partial = models.BooleanField(default=False, help_text=_("A flag indicating whether this task is currently waiting for information or files to be uploaded before being considered for processing."), verbose_name=_("Partial"))
@@ -839,6 +844,12 @@ class Task(models.Model):
                 # Need to process some images (UUID not yet set and task doesn't have pending actions)?
                 if not self.uuid and self.pending_action is None and self.status is None:
 
+                    # Get JWT token for the user this task runs under, if available
+                    jwt_token = self._get_tapis_jwt_token()
+                    # Fork (UX-32): no Tapis session: keep the status, show "needs Tapis login", try again later
+                    if not node_requests.has_session_or_hold(self, jwt_token):
+                        return
+
                     logger.info("Processing... {}".format(self))
 
                     images_path = self.task_path()
@@ -863,13 +874,6 @@ class Task(models.Model):
                             Task.objects.filter(pk=self.id).update(upload_progress=float(progress) / 100.0)
                             last_update = time.time()
 
-                    # Get JWT token for the user this task runs under, if available
-                    jwt_token = self._get_tapis_jwt_token()
-                    if jwt_token is None and is_primary_clusterodm_node(self.processing_node):
-                        # ClusterODM routes tasks per Tapis token; submitting without one
-                        # yields a 502 or an orphaned task, so fail clearly instead.
-                        raise NodeServerError(gettext('Authentication required: the Tapis session for %(user)s is missing or expired. %(user)s must log in to WebODM, then restart the task.') % {'user': self._tapis_token_user().username})
-
                     # This takes a while
                     try:
                         uuid = self.processing_node.process_new_task(images, self.name, self.options, callback, jwt_token=jwt_token)
@@ -877,6 +881,9 @@ class Task(models.Model):
                         # Check if this is a JWT token expiration error
                         if 'JWTTokenExpiredError' in str(type(e).__name__) or 'session has expired' in str(e).lower():
                             logger.error(f"JWT token expired for task {self.id}: {str(e)}")
+                            if node_requests.is_tapis_task(self):  # Fork (UX-32)
+                                node_requests.hold_for_login(self)
+                                return
                             raise NodeServerError(gettext('Authentication expired: Your Tapis session has expired. Please refresh the page to re-authenticate.'))
                         elif isinstance(e, NodeConnectionError):
                             # If we can't create a task because the node is offline
@@ -890,6 +897,8 @@ class Task(models.Model):
                     self.refresh_from_db()
                     self.upload_progress = 1.0
                     self.uuid = uuid
+                    self.needs_tapis_login = False  # Fork (UX-32)
+                    self.cancel_requested_at = None
                     self.save()
 
                     # TODO: log process has started processing
@@ -898,7 +907,10 @@ class Task(models.Model):
                 if self.pending_action == pending_actions.CANCEL:
                     # Do we need to cancel the task on the processing node?
                     logger.info("Canceling {}".format(self))
-                    if self.processing_node and self.uuid:
+                    if node_requests.is_tapis_task(self) and self.uuid:
+                        # Fork (UX-32): canceled only once the node confirms (or has no such task)
+                        node_requests.process_cancel(self)
+                    elif self.processing_node and self.uuid:
                         # Attempt to cancel the task on the processing node
                         # We don't care if this fails (we tried)
                         try:
@@ -914,6 +926,7 @@ class Task(models.Model):
                         # Tasks with no processing node or UUID need no special action
                         self.status = status_codes.CANCELED
                         self.pending_action = None
+                        self.needs_tapis_login = False  # Fork (UX-32)
                         self.save()
 
                 elif self.pending_action == pending_actions.RESTART:
@@ -921,6 +934,9 @@ class Task(models.Model):
                     if self.processing_node:
 
                         jwt_token = self._get_tapis_jwt_token()
+                        # Fork (UX-32): no Tapis session: keep the status, show "needs Tapis login"
+                        if not node_requests.has_session_or_hold(self, jwt_token, pending_actions.RESTART):
+                            return
 
                         need_to_reprocess = False
 
@@ -928,8 +944,18 @@ class Task(models.Model):
                             try:
                                 self.processing_node.restart_task(self.uuid, self.options, jwt_token=jwt_token)
                             except Exception as e:
+                                # Fork (UX-32): a declined or unreachable node is not a reason to start a new run
+                                if node_requests.is_tapis_task(self):
+                                    if isinstance(e, NodeAuthRefused):
+                                        node_requests.hold_for_login(self, pending_actions.RESTART)
+                                        return
+                                    if isinstance(e, NodeConnectionError):
+                                        raise
                                 if 'JWTTokenExpiredError' in str(type(e).__name__) or 'session has expired' in str(e).lower():
                                     logger.error(f"JWT token expired for task {self.id} restart: {str(e)}")
+                                    if node_requests.is_tapis_task(self):
+                                        node_requests.hold_for_login(self, pending_actions.RESTART)
+                                        return
                                     self.set_failure(gettext('Authentication expired: Your Tapis session has expired. Please refresh the page to re-authenticate.'))
                                     return
 
@@ -957,6 +983,8 @@ class Task(models.Model):
                         self.last_error = None
                         self.pending_action = None
                         self.running_progress = 0
+                        self.needs_tapis_login = False  # Fork (UX-32)
+                        self.cancel_requested_at = None
                         self.save()
                     else:
                         raise NodeServerError(gettext("Cannot restart a task that has no processing node"))
@@ -967,6 +995,9 @@ class Task(models.Model):
                         raise NodeServerError(gettext("Cannot resume a task that has no processing node or parent checkpoint"))
 
                     jwt_token = self._get_tapis_jwt_token()
+                    # Fork (UX-32): no Tapis session: keep the status, show "needs Tapis login"
+                    if not node_requests.has_session_or_hold(self, jwt_token, pending_actions.RESUME):
+                        return
                     try:
                         # The node mints the uuid of the new version; the parent is untouched.
                         # A refusal is shown as is: there is no silent fallback to a full run.
@@ -975,8 +1006,15 @@ class Task(models.Model):
                         new_uuid = result.get('uuid')
                         if not new_uuid:
                             raise NodeResponseError(gettext("Resume failed: the processing node did not return a task id"))
+                    except NodeAuthRefused:
+                        # Fork (UX-32): declined: keep the status, show "needs Tapis login"
+                        node_requests.hold_for_login(self, pending_actions.RESUME)
+                        return
                     except NodeResponseError as e:
                         if 'JWTTokenExpiredError' in str(type(e).__name__) or 'session has expired' in str(e).lower():
+                            if node_requests.is_tapis_task(self):  # Fork (UX-32)
+                                node_requests.hold_for_login(self, pending_actions.RESUME)
+                                return
                             self.set_failure(gettext('Authentication expired: Your Tapis session has expired. Please refresh the page to re-authenticate.'))
                         else:
                             self.set_failure(str(e))
@@ -996,11 +1034,17 @@ class Task(models.Model):
                     self.last_error = None
                     self.pending_action = None
                     self.running_progress = 0
+                    self.needs_tapis_login = False  # Fork (UX-32)
+                    self.cancel_requested_at = None
                     self.save()
 
                 elif self.pending_action == pending_actions.REMOVE:
                     logger.info("Removing {}".format(self))
-                    if self.processing_node and self.uuid:
+                    if node_requests.is_tapis_task(self) and self.uuid:
+                        # Fork (UX-32): the record is deleted only once the node confirms (or has no such task)
+                        if not node_requests.remove_on_node(self):
+                            return
+                    elif self.processing_node and self.uuid:
                         # Attempt to delete the resources on the processing node
                         # We don't care if this fails, as resources on processing nodes
                         # Are expected to be purged on their own after a set amount of time anyway
@@ -1024,9 +1068,13 @@ class Task(models.Model):
                     self.save()
                     return
 
+            # Fork (UX-32): send an unconfirmed cancel again (at most once per minute)
+            node_requests.resend_cancel_if_due(self)
+
             if self.processing_node:
                 # Need to update status (first time, queued or running?)
-                if self.uuid and self.status in [None, status_codes.QUEUED, status_codes.RUNNING]:
+                if (self.uuid and self.status in [None, status_codes.QUEUED, status_codes.RUNNING]
+                        and not node_requests.poll_backed_off(self)):  # Fork (UX-32)
                     # Update task info from processing node
                     if not self.console.output():
                         current_lines_count = 0
@@ -1035,6 +1083,7 @@ class Task(models.Model):
 
                     jwt_token = self._get_tapis_jwt_token()
                     info = self.processing_node.get_task_info(self.uuid, current_lines_count, jwt_token)
+                    node_requests.clear_notice(self)  # Fork (UX-32)
 
                     self.processing_time = info.processing_time
                     self.status = info.status.value
@@ -1135,6 +1184,9 @@ class Task(models.Model):
                     time.sleep(30)
             else:
                 self.set_failure(str(e))
+        except NodeAuthRefused as e:
+            # Fork (UX-32): the node declined a request: keep the status, leave a notice, try again at the next tick
+            node_requests.note_declined(self, e, backoff=True)
         except NodeConnectionError as e:
             logger.warning("{} connection/timeout error: {}. We'll try reprocessing at the next tick.".format(self, str(e)))
         except TaskInterruptedException as e:
@@ -1931,14 +1983,16 @@ class Task(models.Model):
             ).order_by('-created_at').first()
 
             if not token:
-                logger.info(f"No Tapis OAuth2 token found for user {user.username}")
+                if node_requests.log_missing_token(self):  # Fork (UX-32)
+                    logger.info(f"No Tapis OAuth2 token found for user {user.username}")
                 return None
 
             access_token = token.get_valid_access_token()
             if access_token:
                 return access_token
 
-            logger.warning(f"Could not obtain a valid JWT token for user {user.username}")
+            if node_requests.log_missing_token(self):  # Fork (UX-32)
+                logger.warning(f"Could not obtain a valid JWT token for user {user.username}")
             return None
 
         except Exception as e:

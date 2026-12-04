@@ -39,6 +39,9 @@ from nodeodm.models import ProcessingNode
 from worker import tasks as worker_tasks
 from .common import get_and_check_project, get_asset_download_filename, check_project_perms
 from .task_write_access import check_task_write_access  # fork (UX-02)
+from .task_node_ids import (can_see_node_ids, hide_node_ids, node_ids_of, strip_node_ids,  # fork (UX-31)
+                            uuid_input_allowed, HIDDEN_ORDERING_FIELDS)
+from app.services import node_requests  # fork (UX-32)
 from .permissions import HasRequiredAllocation
 from .tags import TagsField
 from app.security import path_traversal_check
@@ -72,6 +75,27 @@ class TaskSerializer(serializers.ModelSerializer):
     tags = TagsField(required=False)
     crop = PolygonGeometryField(required=False, allow_null=True)
     srs = serializers.SerializerMethodField()
+    node_notice = serializers.SerializerMethodField()  # fork (UX-32)
+
+    def to_representation(self, obj):
+        # Fork (UX-31): node identifiers only for users who can change the task
+        data = super().to_representation(obj)
+        if not can_see_node_ids(self.context.get('request'), obj.project):
+            hide_node_ids(data, obj)
+        return data
+
+    def validate_uuid(self, value):
+        # Fork (UX-31): the node task id is set by the processing node, not by a request
+        current = self.instance.uuid if isinstance(self.instance, models.Task) else ''
+        if not uuid_input_allowed(value, current):
+            raise serializers.ValidationError(_("This value cannot be set."))
+        return value
+
+    def get_node_notice(self, obj):
+        # Fork (UX-32): shown to the users who can change the task
+        if can_see_node_ids(self.context.get('request'), obj.project):
+            return node_requests.get_notice(obj)
+        return ''
 
     def get_processing_node_name(self, obj):
         if obj.processing_node is not None:
@@ -115,7 +139,8 @@ class TaskSerializer(serializers.ModelSerializer):
         exclude = ('orthophoto_extent', 'dsm_extent', 'dtm_extent', )
         read_only_fields = ('processing_time', 'status', 'last_error', 'created_at', 'pending_action', 'available_assets', 'size', 'ckan_url',
                             'parent_task', 'parent_task_ref', 'parent_task_uuid', 'parent_task_name', 'parent_options',
-                            'version', 'images_from_parent', 'resume_info', 'active_splat_run', )
+                            'version', 'images_from_parent', 'resume_info', 'active_splat_run',
+                            'cancel_requested_at', 'needs_tapis_login', )
 
 
 def check_processing_node_perms(request):
@@ -139,7 +164,7 @@ class TaskViewSet(viewsets.ViewSet):
     )
 
     parser_classes = (parsers.MultiPartParser, parsers.JSONParser, parsers.FormParser, )
-    ordering_fields = '__all__'
+    ordering_fields = tuple(f.name for f in models.Task._meta.fields if f.name not in HIDDEN_ORDERING_FIELDS)  # fork (UX-31)
 
     def get_permissions(self):
         """
@@ -173,7 +198,8 @@ class TaskViewSet(viewsets.ViewSet):
             # Whoever restarts a task runs it under their own Tapis identity
             task.submitted_by = request.user
         task.last_error = None
-        task.save()
+        # update_fields: do not overwrite the request states the worker writes
+        task.save(update_fields=['pending_action', 'partial', 'submitted_by', 'last_error'])
 
         # Process task right away
         worker_tasks.process_task.delay(task.id)
@@ -226,7 +252,10 @@ class TaskViewSet(viewsets.ViewSet):
         except ValueError:
             raise exceptions.ValidationError("Invalid parameter")
 
-        lines = task.console.output().rstrip().split('\n')
+        console_text = task.console.output()
+        if not can_see_node_ids(request, task.project):  # fork (UX-31)
+            console_text = strip_node_ids(console_text, node_ids_of(task))
+        lines = console_text.rstrip().split('\n')
         count = len(lines)
         line_start = min(line_num, count)
         line_end = None
@@ -282,7 +311,7 @@ class TaskViewSet(viewsets.ViewSet):
 
         tasks = self.queryset.filter(query)
         tasks = filters.OrderingFilter().filter_queryset(self.request, tasks, self)
-        serializer = TaskSerializer(tasks, many=True)
+        serializer = TaskSerializer(tasks, many=True, context={'request': request})
         return Response(serializer.data)
 
     def retrieve(self, request, pk=None, project_pk=None):
@@ -294,7 +323,7 @@ class TaskViewSet(viewsets.ViewSet):
         if not (task.public or task.project.public):
             check_project_perms(request, task.project)
 
-        serializer = TaskSerializer(task)
+        serializer = TaskSerializer(task, context={'request': request})
         return Response(serializer.data)
 
     @action(detail=True, methods=['post'])
@@ -324,7 +353,7 @@ class TaskViewSet(viewsets.ViewSet):
         task.save()
         worker_tasks.process_task.delay(task.id)
 
-        serializer = TaskSerializer(task)
+        serializer = TaskSerializer(task, context={'request': request})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
@@ -375,7 +404,7 @@ class TaskViewSet(viewsets.ViewSet):
         if len(uploaded) > 0:
             task.images_count = len(task.scan_images())
             # Update other parameters such as processing node, task name, etc.
-            serializer = TaskSerializer(task, data=request.data, partial=True)
+            serializer = TaskSerializer(task, data=request.data, partial=True, context={'request': request})
             serializer.is_valid(raise_exception=True)
             serializer.save()
 
@@ -395,7 +424,7 @@ class TaskViewSet(viewsets.ViewSet):
         as_version = request.data.get('as_version') in (True, 'true', 'True', '1', 1)
         new_task = task.duplicate(as_version=as_version)
         if new_task:
-            return Response({'success': True, 'task': TaskSerializer(new_task).data}, status=status.HTTP_200_OK)
+            return Response({'success': True, 'task': TaskSerializer(new_task, context={'request': request}).data}, status=status.HTTP_200_OK)
         else:
             return Response({'error': _("Cannot duplicate task")}, status=status.HTTP_200_OK)
 
@@ -490,6 +519,10 @@ class TaskViewSet(viewsets.ViewSet):
         # Check if user has permissions to set processing node
         check_processing_node_perms(request)
 
+        # Fork (UX-31): a new task has no node task id
+        if not uuid_input_allowed(request.data.get('uuid', ''), ''):
+            raise exceptions.ValidationError(detail={'uuid': [_("This value cannot be set.")]})
+
         # Check if an alignment field is set to a valid task
         # this means a user wants to align this task with another
         align_to = request.data.get('align_to')
@@ -509,7 +542,7 @@ class TaskViewSet(viewsets.ViewSet):
             if align_task is not None:
                 task.set_alignment_file_from(align_task)
 
-            serializer = TaskSerializer(task, data=request.data, partial=True)
+            serializer = TaskSerializer(task, data=request.data, partial=True, context={'request': request})
             serializer.is_valid(raise_exception=True)
             serializer.save()
         else:
@@ -527,7 +560,7 @@ class TaskViewSet(viewsets.ViewSet):
                 task.images_count = len(task.scan_images())
 
                 # Update other parameters such as processing node, task name, etc.
-                serializer = TaskSerializer(task, data=request.data, partial=True)
+                serializer = TaskSerializer(task, data=request.data, partial=True, context={'request': request})
                 serializer.is_valid(raise_exception=True)
                 serializer.save()
 
@@ -553,7 +586,7 @@ class TaskViewSet(viewsets.ViewSet):
             except exceptions.NotFound:
                 raise exceptions.PermissionDenied()
 
-        serializer = TaskSerializer(task, data=request.data, partial=partial)
+        serializer = TaskSerializer(task, data=request.data, partial=partial, context={'request': request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
 
@@ -985,7 +1018,7 @@ class TaskAssetsImport(APIView):
             task.update_size()
             task.save()
 
-        serializer = TaskSerializer(task)
+        serializer = TaskSerializer(task, context={'request': self.request})
         return Response({
             'task': serializer.data,
             'images': len(images)
@@ -1141,7 +1174,7 @@ class TaskAssetsImport(APIView):
 
         worker_tasks.process_task.delay(task.id)
 
-        serializer = TaskSerializer(task)
+        serializer = TaskSerializer(task, context={'request': request})
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
@@ -1346,7 +1379,7 @@ class TaskExternalImportCommit(APIView):
 
             worker_tasks.process_task.delay(task.id)
 
-            serializer = TaskSerializer(task)
+            serializer = TaskSerializer(task, context={'request': request})
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         finally:
             if tmp_upload_dir and os.path.isdir(tmp_upload_dir):

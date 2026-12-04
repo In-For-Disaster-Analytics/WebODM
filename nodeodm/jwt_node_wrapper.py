@@ -15,6 +15,8 @@ from pyodx import Node
 from pyodx.exceptions import NodeServerError, NodeConnectionError
 from pyodx.types import TaskStatus
 from .url_security import redact_query_params, redact_text, redact_url
+from .node_requests import (NodeAuthRefused, RETRY_STATUS_CODES, is_unknown_task_answer,  # Fork (UX-32, UX-33)
+                            service_headers)
 
 logger = logging.getLogger('app.logger')
 
@@ -31,7 +33,7 @@ class JWTNodeWrapper:
     in API requests, which pyodm doesn't support natively.
     """
     
-    def __init__(self, hostname, port, token, timeout, jwt_token):
+    def __init__(self, hostname, port, token, timeout, jwt_token, tapis_backed=False, primary_node=False):
         """
         Initialize the JWT-enabled node wrapper.
         
@@ -40,16 +42,24 @@ class JWTNodeWrapper:
         :param token: Processing node token (if any)
         :param timeout: Request timeout
         :param jwt_token: JWT token for Tapis authentication
+        :param tapis_backed: True for a Tapis-backed node (ClusterODX). Requests to such a node
+            carry the service header, and refusals and outages are reported to the caller
+            instead of being worked around (UX-32).
+        :param primary_node: True for the node ``CLUSTERODM_URL`` names. Only requests to that
+            node, over https, carry the service header (UX-33).
         """
         self.hostname = hostname
         self.port = port
         self.token = token
         self.timeout = timeout
         self.jwt_token = jwt_token
+        self.tapis_backed = tapis_backed
+        self.primary_node = primary_node
         self.auth_token = jwt_token if jwt_token else token
         # Use HTTPS for port 443, HTTP for others
         protocol = "https" if port == 443 else "http"
         self.base_url = f"{protocol}://{hostname}:{port}"
+        self.scheme = protocol
         
         # Create underlying Node instance for fallback operations
         self._node = Node(hostname, port, token, timeout)
@@ -64,6 +74,30 @@ class JWTNodeWrapper:
     def _apply_auth_token(self, params):
         if self.auth_token:
             params['token'] = self.auth_token
+
+    def _headers(self):
+        """Request headers for a server-side call (the service header: configured node, https only)."""
+        return service_headers(primary=self.primary_node, scheme=self.scheme)
+
+    def _req_opts(self):
+        """requests keyword arguments for a server-side call. A request that carries the header does not follow redirects."""
+        headers = self._headers()
+        return {'headers': headers, 'allow_redirects': False} if headers else {'headers': headers}
+
+    def _raise_for_status(self, status_code, text, what):
+        """
+        Tapis-backed nodes only: classify an unsuccessful answer. 401, 403 and a 404 that is
+        not an unknown-task answer are NodeAuthRefused; 5xx is NodeConnectionError (the task
+        loop retries on the next tick).
+        """
+        if not self.tapis_backed:
+            return
+        if status_code in RETRY_STATUS_CODES or 300 <= status_code < 400:
+            raise NodeConnectionError("ClusterODM {} will be retried (HTTP {})".format(what, status_code))
+        if status_code in (401, 403) or (status_code == 404 and not is_unknown_task_answer(status_code, text)):
+            raise NodeAuthRefused(status_code, "ClusterODM {} was declined (HTTP {})".format(what, status_code))
+        if status_code >= 500:
+            raise NodeConnectionError("ClusterODM {} failed: HTTP {}".format(what, status_code))
 
     def _get_json(self, path, log_label):
         endpoint = f"{self.base_url}/{path.lstrip('/')}"
@@ -351,7 +385,12 @@ class JWTNodeWrapper:
         logger.info(f"Timeout: {self.timeout}s")
         logger.info(f"=========================================")
 
-        response = requests.get(endpoint, timeout=self.timeout)
+        try:
+            response = requests.get(endpoint, **self._req_opts(), timeout=self.timeout)
+        except requests.exceptions.RequestException as e:
+            if not self.tapis_backed:
+                raise
+            raise NodeConnectionError("Failed to connect to ClusterODM task info: {}".format(redact_text(e)))
 
         logger.info(f"=== HTTP RESPONSE DETAILS (Task Info) ===")
         logger.info(f"Status Code: {response.status_code}")
@@ -370,8 +409,11 @@ class JWTNodeWrapper:
         if response.status_code != 200:
             error_msg = f"Failed to get task info: HTTP {response.status_code} - {response.text}"
             logger.error(error_msg)
+            self._raise_for_status(response.status_code, response.text, 'task info')  # Fork (UX-32)
             if response.status_code in (502, 503, 504):
                 raise NodeConnectionError(error_msg)
+            if self.tapis_backed:
+                raise NodeServerError(error_msg)
             raise Exception(error_msg)
 
         data = response.json()
@@ -411,7 +453,12 @@ class JWTNodeWrapper:
         logger.info(f"Timeout: {self.timeout}s")
         logger.info(f"==========================================")
 
-        response = requests.get(endpoint, timeout=self.timeout)
+        try:
+            response = requests.get(endpoint, **self._req_opts(), timeout=self.timeout)
+        except requests.exceptions.RequestException as e:
+            if not self.tapis_backed:
+                raise
+            raise NodeConnectionError("Failed to connect to ClusterODM task output: {}".format(redact_text(e)))
 
         logger.info(f"=== HTTP RESPONSE DETAILS (Task Output) ===")
         logger.info(f"Status Code: {response.status_code}")
@@ -428,6 +475,7 @@ class JWTNodeWrapper:
         logger.warning(f"Failed to get task output. Status: {response.status_code}")
         logger.warning(f"Error Response: {error_text}")
         logger.info(f"============================================")
+        self._raise_for_status(response.status_code, error_text, 'task output')  # Fork (UX-32)
 
         if ("no task table entry" in error_text.lower() or
                 "invalid route" in error_text.lower() or
@@ -437,13 +485,24 @@ class JWTNodeWrapper:
             return f"Authentication failed when retrieving output for task {uuid}\n\nThis may indicate a JWT token issue.\nError: {error_text}"
         return f"Unable to retrieve output for task {uuid}\n\nHTTP Status: {response.status_code}\nError: {error_text}\n\nThis task may be in an error state or not accessible."
 
-    def _download_task_zip(self, uuid, destination, progress_callback=None, parallel_downloads=1):
-        tokens_to_try = []
+    def _download_tokens(self):
+        """
+        Tokens to try, in order, for a download. A Tapis-backed node gets no token-less
+        fallback after the real tokens (UX-32); it is attempted without a token only when
+        there is no token at all, with the service header.
+        """
+        tokens = []
         if self.auth_token:
-            tokens_to_try.append(self.auth_token)
-        if self.token and self.token not in tokens_to_try:
-            tokens_to_try.append(self.token)
-        tokens_to_try.append(None)
+            tokens.append(self.auth_token)
+        if self.token and self.token not in tokens:
+            tokens.append(self.token)
+        if self.tapis_backed:
+            return tokens or [None]
+        tokens.append(None)
+        return tokens
+
+    def _download_task_zip(self, uuid, destination, progress_callback=None, parallel_downloads=1):
+        tokens_to_try = self._download_tokens()
 
         last_error = None
 
@@ -469,7 +528,7 @@ class JWTNodeWrapper:
             logger.info(f"[JWTNodeWrapper] Downloading task assets from {redact_url(zip_endpoint)} {attempt_info}")
 
             try:
-                with requests.get(zip_endpoint, stream=True, timeout=self.timeout) as response:
+                with requests.get(zip_endpoint, stream=True, **self._req_opts(), timeout=self.timeout) as response:
                     if response.status_code != 200:
                         error_text = response.text[:500]
                         logger.warning(f"[JWTNodeWrapper] Download attempt failed for {uuid} {attempt_info}: "
@@ -477,6 +536,7 @@ class JWTNodeWrapper:
                         if idx + 1 < len(tokens_to_try):
                             last_error = (response.status_code, error_text)
                             continue
+                        self._raise_for_status(response.status_code, error_text, 'download')
                         raise NodeServerError(
                             f"ClusterODM download failed with status {response.status_code}: {error_text}"
                         )
@@ -511,8 +571,10 @@ class JWTNodeWrapper:
                 last_error = (None, str(e))
                 if idx + 1 < len(tokens_to_try):
                     continue
+                if self.tapis_backed:
+                    raise NodeConnectionError(f"Error downloading assets from ClusterODM: {redact_text(e)}")
                 raise NodeServerError(f"Error downloading assets from ClusterODM: {str(e)}")
-            except NodeServerError:
+            except (NodeServerError, NodeConnectionError, NodeAuthRefused):
                 raise
             except Exception as e:
                 logger.warning(f"[JWTNodeWrapper] Unexpected error downloading assets {attempt_info}: {str(e)}")
@@ -527,12 +589,18 @@ class JWTNodeWrapper:
                 raise NodeServerError(f"ClusterODM download failed with status {status}: {message}")
             raise NodeServerError(f"ClusterODM download failed: {message}")
     
-    def get_task(self, uuid):
+    def get_task(self, uuid, fetch_info=True):
         """
         Get task with JWT token support for task info queries.
+
+        :param fetch_info: when False, no info request is made (for cancel, remove, restart,
+            output and download, which do not need it). Only used for Tapis-backed nodes.
         """
         try:
-            task_info_data = self._fetch_task_info(uuid)
+            if fetch_info:
+                task_info_data = self._fetch_task_info(uuid)
+            else:
+                task_info_data = {'uuid': uuid, 'options': [], 'output': []}
 
             class TaskWrapper:
                 def __init__(self, uuid, task_info_data, wrapper, auth_token, timeout):
@@ -574,7 +642,7 @@ class JWTNodeWrapper:
                         logger.info(f"==========================================")
 
                         try:
-                            output_response = requests.get(output_endpoint, timeout=self.timeout)
+                            output_response = requests.get(output_endpoint, **self._wrapper._req_opts(), timeout=self.timeout)
 
                             logger.info(f"=== HTTP RESPONSE DETAILS (Task Output) ===")
                             logger.info(f"Status Code: {output_response.status_code}")
@@ -591,6 +659,7 @@ class JWTNodeWrapper:
                                 logger.warning(f"Failed to get task output. Status: {output_response.status_code}")
                                 logger.warning(f"Error Response: {error_text}")
                                 logger.info(f"============================================")
+                                self._wrapper._raise_for_status(output_response.status_code, error_text, 'task output')  # Fork (UX-32)
 
                                 # Check if this is a "task not found" error
                                 if ("no task table entry" in error_text.lower() or
@@ -603,13 +672,19 @@ class JWTNodeWrapper:
                                     # For other errors, provide helpful debugging info
                                     return f"Unable to retrieve output for task {self.uuid}\n\nHTTP Status: {output_response.status_code}\nError: {error_text}\n\nThis task may be in an error state or not accessible."
 
+                        except (NodeAuthRefused, NodeConnectionError):
+                            raise
                         except requests.exceptions.ConnectionError as e:
                             logger.warning(f"Connection error while retrieving task output: {str(e)}")
                             logger.info(f"============================================")
+                            if self._wrapper.tapis_backed:
+                                raise NodeConnectionError(f"Connection error while retrieving task output: {redact_text(e)}")
                             return f"Unable to connect to ClusterODM for task output (UUID: {self.uuid})\n\nConnection Error: {str(e)}\n\nClusterODM may be unreachable or the task may not exist."
                         except requests.exceptions.Timeout as e:
                             logger.warning(f"Timeout while retrieving task output: {str(e)}")
                             logger.info(f"============================================")
+                            if self._wrapper.tapis_backed:
+                                raise NodeConnectionError(f"Timeout while retrieving task output: {redact_text(e)}")
                             return f"Timeout retrieving output for task {self.uuid}\n\nThe request timed out after {self.timeout} seconds.\nClusterODM may be slow or unresponsive."
                         except Exception as e:
                             logger.warning(f"Exception while retrieving task output: {str(e)}")
@@ -617,12 +692,7 @@ class JWTNodeWrapper:
                             return f"Error retrieving output for task {self.uuid}\n\nException: {str(e)}\n\nPlease check the logs for more details."
 
                 def download_zip(self, destination, progress_callback=None, parallel_downloads=1):
-                        tokens_to_try = []
-                        if self.auth_token:
-                            tokens_to_try.append(self.auth_token)
-                        if self._wrapper and self._wrapper.token and self._wrapper.token not in tokens_to_try:
-                            tokens_to_try.append(self._wrapper.token)
-                        tokens_to_try.append(None)  # final attempt without token for backwards compat
+                        tokens_to_try = self._wrapper._download_tokens()  # Fork (UX-32)
 
                         last_error = None
 
@@ -648,7 +718,7 @@ class JWTNodeWrapper:
                             logger.info(f"[JWTNodeWrapper] Downloading task assets from {redact_url(zip_endpoint)} {attempt_info}")
 
                             try:
-                                with requests.get(zip_endpoint, stream=True, timeout=self.timeout) as response:
+                                with requests.get(zip_endpoint, stream=True, **self._wrapper._req_opts(), timeout=self.timeout) as response:
                                     if response.status_code != 200:
                                         error_text = response.text[:500]
                                         logger.warning(f"[JWTNodeWrapper] Download attempt failed for {self.uuid} {attempt_info}: "
@@ -659,6 +729,7 @@ class JWTNodeWrapper:
                                             last_error = (response.status_code, error_text)
                                             continue
 
+                                        self._wrapper._raise_for_status(response.status_code, error_text, 'download')
                                         raise NodeServerError(
                                             f"ClusterODM download failed with status {response.status_code}: {error_text}"
                                         )
@@ -696,8 +767,10 @@ class JWTNodeWrapper:
                                 last_error = (None, str(e))
                                 if idx + 1 < len(tokens_to_try):
                                     continue
+                                if self._wrapper.tapis_backed:
+                                    raise NodeConnectionError(f"Error downloading assets from ClusterODM: {redact_text(e)}")
                                 raise NodeServerError(f"Error downloading assets from ClusterODM: {str(e)}")
-                            except NodeServerError:
+                            except (NodeServerError, NodeConnectionError, NodeAuthRefused):
                                 raise
                             except Exception as e:
                                 logger.warning(f"[JWTNodeWrapper] Unexpected error downloading assets {attempt_info}: {str(e)}")
@@ -727,7 +800,7 @@ class JWTNodeWrapper:
                             payload['options'] = json.dumps([{'name': k, 'value': v} for k, v in options.items()])
 
                         try:
-                            restart_response = requests.post(restart_endpoint, json=payload, timeout=self.timeout)
+                            restart_response = requests.post(restart_endpoint, json=payload, **self._wrapper._req_opts(), timeout=self.timeout)
                             if restart_response.status_code == 200:
                                 result = restart_response.json()
                                 # ClusterODM answers 200 with {"error": ...} when it cannot restart,
@@ -740,7 +813,13 @@ class JWTNodeWrapper:
                             else:
                                 error_msg = f"Failed to restart task: {restart_response.status_code} - {restart_response.text}"
                                 logger.error(error_msg)
+                                self._wrapper._raise_for_status(restart_response.status_code, restart_response.text, 'restart')  # Fork (UX-32)
                                 raise Exception(error_msg)
+                        except requests.exceptions.RequestException as e:
+                            logger.error(f"Error restarting task with JWT token: {redact_text(e)}")
+                            if self._wrapper.tapis_backed:
+                                raise NodeConnectionError(f"Failed to connect to ClusterODM restart: {redact_text(e)}")
+                            raise
                         except Exception as e:
                             logger.error(f"Error restarting task with JWT token: {str(e)}")
                             raise
@@ -763,7 +842,7 @@ class JWTNodeWrapper:
                         payload = {'uuid': self.uuid}
 
                         try:
-                            remove_response = requests.post(remove_endpoint, json=payload, timeout=self.timeout)
+                            remove_response = requests.post(remove_endpoint, json=payload, **self._wrapper._req_opts(), timeout=self.timeout)
 
                             logger.info(f"=== HTTP RESPONSE DETAILS (Task Remove) ===")
                             logger.info(f"Status Code: {remove_response.status_code}")
@@ -786,6 +865,15 @@ class JWTNodeWrapper:
                                 logger.warning(f"Failed to remove task from ClusterODM. Status: {remove_response.status_code}")
                                 logger.warning(f"Error Response: {error_text}")
 
+                                if self._wrapper.tapis_backed:
+                                    # Fork (UX-32): the record is only dropped when the node confirms the
+                                    # removal or says it has no such task (the 200 case returned above).
+                                    logger.info(f"============================================")
+                                    if is_unknown_task_answer(remove_response.status_code, error_text):
+                                        return {"success": True, "message": "Task not found on ClusterODM, removed from WebODM"}
+                                    return {"success": False, "status": remove_response.status_code,
+                                            "message": f"ClusterODM remove not confirmed (HTTP {remove_response.status_code})"}
+
                                 # Check if this is a "task not found" error - if so, consider it successful
                                 # since the task doesn't exist on ClusterODM anyway
                                 if ("no task table entry" in error_text.lower() or
@@ -800,11 +888,17 @@ class JWTNodeWrapper:
                                     logger.info(f"============================================")
                                     return {"success": True, "message": f"WebODM cleanup completed (ClusterODM error: {error_text})"}
                         except requests.exceptions.RequestException as e:
+                            if self._wrapper.tapis_backed:
+                                logger.warning(f"Request error when removing task from ClusterODM: {redact_text(e)}")
+                                return {"success": False, "status": None, "message": "ClusterODM remove not confirmed (unreachable)"}
                             logger.warning(f"Request error when removing task from ClusterODM: {str(e)}")
                             logger.warning(f"ClusterODM may be unreachable, continuing with WebODM cleanup")
                             logger.info(f"============================================")
                             return {"success": True, "message": f"WebODM cleanup completed (ClusterODM unreachable: {str(e)})"}
                         except Exception as e:
+                            if self._wrapper.tapis_backed:
+                                logger.warning(f"Exception while removing task from ClusterODM: {redact_text(e)}")
+                                return {"success": False, "status": None, "message": "ClusterODM remove not confirmed (error)"}
                             logger.warning(f"Exception while removing task from ClusterODM: {str(e)}")
                             logger.warning(f"Continuing with WebODM cleanup despite ClusterODM error")
                             logger.info(f"============================================")
@@ -877,7 +971,12 @@ class JWTNodeWrapper:
             return TaskWrapper(uuid, task_info_data, self, self.auth_token, self.timeout)
                 
         except Exception as e:
-            logger.error(f"Error getting task info with JWT token: {str(e)}")
+            logger.error(f"Error getting task info with JWT token: {redact_text(e)}")
+            if self.tapis_backed:
+                # Fork (UX-32): no fallback request without the service header; the caller decides.
+                if isinstance(e, (NodeAuthRefused, NodeConnectionError, NodeServerError)):
+                    raise
+                raise NodeConnectionError("Unexpected ClusterODM task info answer: {}".format(redact_text(e)))
             # Fall back to regular node for compatibility
             return self._node.get_task(uuid)
     
@@ -902,7 +1001,7 @@ class JWTNodeWrapper:
         payload = {'uuid': uuid}
 
         try:
-            cancel_response = requests.post(cancel_endpoint, json=payload, timeout=self.timeout)
+            cancel_response = requests.post(cancel_endpoint, json=payload, **self._req_opts(), timeout=self.timeout)
 
             logger.info(f"=== HTTP RESPONSE DETAILS (Task Cancel - Direct) ===")
             logger.info(f"Status Code: {cancel_response.status_code}")
@@ -924,6 +1023,14 @@ class JWTNodeWrapper:
                 logger.warning(f"Failed to cancel task on ClusterODM. Status: {cancel_response.status_code}")
                 logger.warning(f"Error Response: {error_text}")
 
+                if self.tapis_backed:
+                    # Fork (UX-32): only a success answer, or an unknown-task answer, counts as confirmed.
+                    logger.info(f"============================================")
+                    if is_unknown_task_answer(cancel_response.status_code, error_text):
+                        return {"success": True, "message": "Task not found on ClusterODM, considered canceled"}
+                    return {"success": False, "status": cancel_response.status_code,
+                            "message": f"ClusterODM cancel not confirmed (HTTP {cancel_response.status_code})"}
+
                 if ("no task table entry" in error_text.lower() or
                     "invalid route" in error_text.lower() or
                     cancel_response.status_code == 404):
@@ -934,11 +1041,17 @@ class JWTNodeWrapper:
                 logger.info(f"============================================")
                 return {"success": False, "message": f"ClusterODM cancel failed: {error_text}"}
         except requests.exceptions.RequestException as e:
+            if self.tapis_backed:
+                logger.warning(f"Request error when canceling task from ClusterODM: {redact_text(e)}")
+                return {"success": False, "status": None, "message": "ClusterODM cancel not confirmed (unreachable)"}
             logger.warning(f"Request error when canceling task from ClusterODM: {str(e)}")
             logger.warning(f"Continuing with WebODM cancel despite ClusterODM error")
             logger.info(f"============================================")
             return {"success": False, "message": f"ClusterODM cancel request failed: {str(e)}"}
         except Exception as e:
+            if self.tapis_backed:
+                logger.warning(f"Exception while canceling task from ClusterODM: {redact_text(e)}")
+                return {"success": False, "status": None, "message": "ClusterODM cancel not confirmed (error)"}
             logger.warning(f"Exception while canceling task from ClusterODM: {str(e)}")
             logger.warning(f"Continuing with WebODM cancel despite ClusterODM error")
             logger.info(f"============================================")
