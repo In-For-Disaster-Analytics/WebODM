@@ -11,6 +11,9 @@ The rules, for tasks on a Tapis-backed node:
 * A cancel is confirmed only when the node answers success, or when there is no node
   task to cancel. Until then ``Task.cancel_requested_at`` is set, and the request is sent
   again at most once per ``CANCEL_RESEND_SECONDS``, for at most ``GIVE_UP_SECONDS``.
+  With ``WO_TASK_LIFECYCLE_V2`` on, ``advance_cancel`` also reads the node's cancel answer
+  and the cached Tapis status (Fork UX-34, spec task-lifecycle section C); ``cancel_view``
+  says what the cancel looks like. With the flag off nothing of that runs.
 * A remove deletes the WebODM record only when the node confirms it, or says it has no
   such task. It is tried at most once per ``CANCEL_RESEND_SECONDS``, for at most
   ``GIVE_UP_SECONDS``.
@@ -19,10 +22,13 @@ The rules, for tasks on a Tapis-backed node:
 """
 import logging
 import time
+from datetime import timedelta
 
+from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext
 from pyodx.exceptions import GenericError
 
 from app import pending_actions
@@ -42,9 +48,23 @@ NOTICE_REMOVE_NOT_CONFIRMED = 'remove_not_confirmed'
 
 _TERMINAL = (status_codes.FAILED, status_codes.COMPLETED, status_codes.CANCELED)
 
+# Fork (UX-34): states of a pending cancel (cancel_view)
+CANCEL_REQUESTED = 'requested'
+CANCEL_DECLINED = 'declined'
+CANCEL_FAILED = 'failed'
+CANCEL_NOT_CONFIRMED = 'not_confirmed'
+CANCEL_OUTCOME_SECONDS = 3600
+JOB_ID_LOOKUP_SECONDS = 30
+STOPPED_WITH_ERROR = 'Canceled (the job had already stopped with an error)'
+
 
 def is_tapis_task(task):
     return task.processing_node is not None and is_tapis_backed_node(task.processing_node)
+
+
+def lifecycle_v2():
+    """Fork (UX-34): the task lifecycle flag (WO_TASK_LIFECYCLE_V2)."""
+    return bool(getattr(settings, 'WO_TASK_LIFECYCLE_V2', False))
 
 
 # -- notices ---------------------------------------------------------------------------
@@ -171,22 +191,33 @@ def cancel_confirmed(result):
     return isinstance(result, dict) and result.get('success') is True
 
 
-def send_cancel(task):
-    """Send one cancel to the node. Returns True only when the node confirms it."""
+def _send_cancel_raw(task):
+    """
+    Send one cancel to the node and return what came back: the node's answer (a dict), or
+    ``{'success': False, 'declined': True}`` when the node refused the session, or
+    ``{'success': False, 'unreachable': True}`` when the request failed.
+    """
     _mark_cancel_sent(task)
     try:
-        result = task.processing_node.cancel_task(task.uuid, jwt_token=task._get_tapis_jwt_token())
+        return task.processing_node.cancel_task(task.uuid, jwt_token=task._get_tapis_jwt_token())
     except NodeAuthRefused as e:
         note_declined(task, e)
-        return False
+        return {'success': False, 'declined': True}
     except GenericError as e:
         logger.warning("Could not cancel {} on the processing node: {}".format(task, e))
-        return False
-    return cancel_confirmed(result)
+        return {'success': False, 'unreachable': True}
+
+
+def send_cancel(task):
+    """Send one cancel to the node. Returns True only when the node confirms it."""
+    return cancel_confirmed(_send_cancel_raw(task))
 
 
 def process_cancel(task):
     """The CANCEL pending action for a task that has a node task: send once, never fail."""
+    if lifecycle_v2():  # Fork (UX-34)
+        _cancel_step(task)
+        return
     if send_cancel(task):
         save_fields(task, clear_pending=pending_actions.CANCEL, status=status_codes.CANCELED, needs_tapis_login=False)
     else:
@@ -203,13 +234,191 @@ def resend_cancel_if_due(task):
     if (task.cancel_requested_at is None or task.status in _TERMINAL or not task.uuid
             or task.pending_action is not None or not is_tapis_task(task)):
         return
+    v2 = lifecycle_v2()  # Fork (UX-34)
+    if v2 and _job_state(task) is not None:
+        advance_cancel(task)  # the job has ended: settle the cancel from its status, send nothing
+        return
     if (timezone.now() - task.cancel_requested_at).total_seconds() > GIVE_UP_SECONDS:
         _log_give_up_once(task, 'cancel')  # the editor notice stays
         return
     if not _cancel_resend_allowed(task):
         return
-    if send_cancel(task):
+    if v2:
+        advance_cancel(task, _send_cancel_raw(task))  # Fork (UX-34)
+    elif send_cancel(task):
         save_fields(task, status=status_codes.CANCELED)
+
+
+# -- cancel reconciliation (task lifecycle, flag on) ------------------------------------
+
+def _outcome_key(task):
+    return 'node-cancel-outcome:{}'.format(task.id)
+
+
+def _set_outcome(task, kind, reason=None):
+    cache.set(_outcome_key(task), {'kind': kind, 'reason': reason}, CANCEL_OUTCOME_SECONDS)
+
+
+def _get_outcome(task):
+    outcome = cache.get(_outcome_key(task))
+    return outcome if isinstance(outcome, dict) else {}
+
+
+def _job_state(task):
+    """
+    'finished', 'failed' or 'cancelled' when the node's last successful status read (not a
+    stale one) says the Tapis job has ended, else None (unknown, not read, or still active).
+    """
+    from app.services import tapis_jobs
+    entry = tapis_jobs.get_status(task.id)
+    if not entry or entry.get('stale'):
+        return None
+    state = entry.get('tapis_state')
+    return state if state in (tapis_jobs.STATE_FINISHED, tapis_jobs.STATE_FAILED, tapis_jobs.STATE_CANCELLED) else None
+
+
+def classify_cancel_answer(answer):
+    """
+    What a node's cancel answer says, as ``(kind, reason)``. kind is 'confirmed', 'declined'
+    (401, 403, 404, or no usable token on the node), 'failed' (``cancel: failed`` with its
+    reason), 'requested', or None for no answer at all (the request failed on the network):
+    that says nothing and keeps the last outcome.
+    """
+    if not isinstance(answer, dict) or answer.get('unreachable'):
+        return None, None
+    if cancel_confirmed(answer) or answer.get('cancel') == 'confirmed':
+        return 'confirmed', None
+    if answer.get('declined') or answer.get('error') == 'cancel_not_confirmed' or answer.get('status') in (401, 403, 404):
+        return CANCEL_DECLINED, None
+    if answer.get('cancel') == 'failed':
+        reason = answer.get('reason')
+        return CANCEL_FAILED, reason[:200] if isinstance(reason, str) and reason else None
+    return CANCEL_REQUESTED, None
+
+
+def advance_cancel(task, answer=None):
+    """
+    One step of the cancel table for a Tapis-backed task (flag on). ``answer`` is the node's
+    answer to a cancel sent now (see ``_send_cancel_raw``), or the cancel fields read from
+    /info; None when nothing came in. Returns True when this step ended the task as CANCELED.
+
+    * node confirmed (``success`` or ``cancel: confirmed``), or Tapis CANCELLED: CANCELED.
+    * Tapis FAILED during the cancel: CANCELED, ``last_error`` says the job had stopped
+      with an error.
+    * Tapis FINISHED: not canceled; the cancel is dropped and the poll completes the task
+      with its results (D10).
+    * declined, failed, requested, unknown or stale status, bound passed: the task stays as
+      it is with ``cancel_requested_at`` set; the answer is remembered for ``cancel_view``.
+    A cancel is never marked CANCELED without one of the first three.
+    """
+    if task.status in _TERMINAL:
+        return False
+    pending = task.pending_action == pending_actions.CANCEL
+    if task.cancel_requested_at is None and not pending:
+        return False
+
+    job = _job_state(task)
+    kind, reason = classify_cancel_answer(answer)
+
+    if job == 'finished':
+        _cancel_over(task, pending)
+        return False
+    if job == 'failed' and kind != 'confirmed':
+        _cancel_over(task, pending, status=status_codes.CANCELED, last_error=gettext(STOPPED_WITH_ERROR))
+        return True
+    if kind == 'confirmed' or job == 'cancelled':
+        _cancel_over(task, pending, status=status_codes.CANCELED)
+        return True
+
+    fields = {}
+    if task.cancel_requested_at is None:
+        logger.warning("Cancel of {} is not confirmed; it will be sent again".format(task))
+        fields['cancel_requested_at'] = timezone.now()
+    if fields or pending:
+        save_fields(task, clear_pending=pending_actions.CANCEL if pending else None, **fields)
+    if kind is not None:
+        _set_outcome(task, kind, reason)
+    return False
+
+
+def _cancel_over(task, pending, **fields):
+    """The cancel is settled: write the outcome (if any) and forget what was remembered."""
+    cache.delete(_outcome_key(task))
+    if fields.get('status') == status_codes.CANCELED:
+        fields.setdefault('needs_tapis_login', False)
+    if fields or pending:
+        save_fields(task, clear_pending=pending_actions.CANCEL if pending else None, **fields)
+
+
+def _cancel_step(task):
+    """Send one cancel (unless the Tapis job has ended) and settle what comes back."""
+    advance_cancel(task, None if _job_state(task) is not None else _send_cancel_raw(task))
+
+
+def cancel_view(task):
+    """
+    Read-only. None when no cancel is pending; else ``{'state', 'reason', 'requested_at'}``
+    with state 'requested', 'declined' (sign in to Tapis to finish it), 'failed' (``reason``
+    is the node's), or 'not_confirmed' (the bound ``WO_TASK_CANCEL_BOUND_MINUTES`` from
+    ``cancel_requested_at`` has passed; ``reason`` is the last failure, if any). Reads the
+    database timestamp, so the bound holds across a worker restart (G5).
+    """
+    requested_at = task.cancel_requested_at
+    if requested_at is None or task.status in _TERMINAL:
+        return None
+    outcome = _get_outcome(task)
+    state = outcome.get('kind') if outcome.get('kind') in (CANCEL_DECLINED, CANCEL_FAILED) else CANCEL_REQUESTED
+    reason = outcome.get('reason') if state == CANCEL_FAILED else None
+    bound = timedelta(minutes=max(1, int(getattr(settings, 'WO_TASK_CANCEL_BOUND_MINUTES', 15))))
+    if timezone.now() - requested_at > bound:
+        state, reason = CANCEL_NOT_CONFIRMED, outcome.get('reason')
+    return {'state': state, 'reason': reason, 'requested_at': requested_at}
+
+
+# -- polling (task lifecycle, flag on) --------------------------------------------------
+
+def forget_job_status(task):
+    """A restart or resume starts a new job: the cached status of the old one must not be read."""
+    if lifecycle_v2():
+        from app.services import tapis_jobs
+        tapis_jobs.clear_status(task.id)
+        cache.delete(_outcome_key(task))
+
+
+def poll_task_info(task, lines, jwt_token):
+    """
+    The poll of a task's node info, as ``(info, canceled)``.
+
+    Flag off, or not a Tapis-backed task: exactly ``get_task_info`` and ``canceled`` False.
+    Flag on: reads the raw /info answer too, records the Tapis status it carries for display
+    (a node that sends none records nothing), stores the job ID (looked up on /tapis while
+    unknown), and lets a pending cancel settle from the cancel fields and the status. A failed
+    read keeps the last known status, marked stale, and raises as before (G4).
+    ``canceled`` is True when the cancel ended the task (the caller skips the poll result).
+    """
+    node = task.processing_node
+    if not (lifecycle_v2() and is_tapis_task(task)):
+        return node.get_task_info(task.uuid, lines, jwt_token), False
+
+    from app.services import tapis_jobs
+    try:
+        info, raw = node.get_task_info_with_raw(task.uuid, lines, jwt_token)
+    except Exception:
+        tapis_jobs.record_poll_failure(task.id)
+        raise
+    # /tapis gives the job ID, queue and submit time; asked while any of them is unknown
+    if ((not task.tapis_job_id or not tapis_jobs.job_details_known(task.id))
+            and cache.add('node-job-id-lookup:{}'.format(task.id), 1, JOB_ID_LOOKUP_SECONDS)):
+        reply = task.lookup_tapis_job(jwt_token)
+        tapis_jobs.store_job_id(task, reply)
+        tapis_jobs.record_job_details(task.id, reply)
+    tapis_jobs.record_status(task.id, raw)
+    if task.cancel_requested_at is None or task.pending_action is not None:
+        return info, False
+    answer = None
+    if isinstance(raw, dict) and raw.get('cancel') is not None:
+        answer = {'success': False, 'cancel': raw.get('cancel'), 'reason': raw.get('cancelReason')}
+    return info, advance_cancel(task, answer)
 
 
 # -- remove ----------------------------------------------------------------------------

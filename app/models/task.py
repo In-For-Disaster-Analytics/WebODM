@@ -998,6 +998,7 @@ class Task(models.Model):
                         self.cancel_requested_at = None
                         # Fork (UX-34): clear only the RESTART action; a cancel or remove set meanwhile is kept
                         self.save_worker_fields(*restart_fields, clear_pending=pending_actions.RESTART)
+                        node_requests.forget_job_status(self)  # Fork (UX-34): the new run has its own job
                     else:
                         raise NodeServerError(gettext("Cannot restart a task that has no processing node"))
 
@@ -1051,6 +1052,7 @@ class Task(models.Model):
                     self.save_worker_fields('uuid', 'resume_info', 'processing_time', 'status', 'last_error',
                                             'running_progress', 'needs_tapis_login', 'cancel_requested_at',
                                             clear_pending=pending_actions.RESUME)
+                    node_requests.forget_job_status(self)  # Fork (UX-34): the new run has its own job
 
                 elif self.pending_action == pending_actions.REMOVE:
                     logger.info("Removing {}".format(self))
@@ -1096,8 +1098,15 @@ class Task(models.Model):
                         current_lines_count = len(self.console.output().split("\n"))
 
                     jwt_token = self._get_tapis_jwt_token()
-                    info = self.processing_node.get_task_info(self.uuid, current_lines_count, jwt_token)
+                    # Fork (UX-34): with WO_TASK_LIFECYCLE_V2 also records the node's Tapis status and settles a cancel
+                    info, canceled = node_requests.poll_task_info(self, current_lines_count, jwt_token)
                     node_requests.clear_notice(self)  # Fork (UX-32)
+                    if canceled:
+                        # Fork (UX-34): the pending cancel ended the task (the job had stopped): record the run
+                        tapis_job = self.lookup_tapis_job(jwt_token)
+                        TaskRun.record_from(self, tapis_job=tapis_job)
+                        self.log_terminal_state(tapis_job)
+                        return
 
                     self.processing_time = info.processing_time
                     self.status = info.status.value

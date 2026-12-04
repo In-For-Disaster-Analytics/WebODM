@@ -187,17 +187,16 @@ def record_status(task_id, payload, now=None):
     if parsed is None:
         return None
     now = now or timezone.now()
-    queue = payload.get('queue')
-    submitted = payload.get('submittedAt')
-    if isinstance(submitted, (int, float)) and not isinstance(submitted, bool):
-        submitted = _iso(_from_epoch_ms(submitted))
+    queue, submitted = _queue_and_submitted(payload)
+    # /info carries neither; they come from the job details kept from /tapis (record_job_details)
+    details = cache.get(_details_key(task_id)) or {}
     entry = {
         'tapis_status': parsed.raw,
         'tapis_state': parsed.state,
         'tapis_terminal': parsed.terminal,
         'tapis_status_at': _iso(parsed.status_at),
-        'tapis_queue': queue if isinstance(queue, str) and queue else None,
-        'tapis_submitted_at': submitted if isinstance(submitted, str) and submitted else None,
+        'tapis_queue': queue or details.get('tapis_queue'),
+        'tapis_submitted_at': submitted or details.get('tapis_submitted_at'),
         'tapis_last_checked_at': _iso(now),
         'stale': False,
         'expires_at': time.time() + status_ttl(),
@@ -230,7 +229,47 @@ def record_poll_failure(task_id):
 
 
 def clear_status(task_id):
+    """Forgets the cached status and job details (a restart or resume starts a new job)."""
     cache.delete(_cache_key(task_id))
+    cache.delete(_details_key(task_id))
+
+
+# The queue and submit time of a job do not change while it exists, so they are kept longer
+# than the status, and /tapis is asked again only while they are unknown.
+JOB_DETAILS_TTL = 7 * 24 * 3600
+
+
+def _details_key(task_id):
+    return 'app:task-tapis-job-details:{}'.format(task_id)
+
+
+def _queue_and_submitted(payload):
+    if not isinstance(payload, dict):
+        return None, None
+    queue = payload.get('queue')
+    submitted = payload.get('submittedAt')
+    if isinstance(submitted, (int, float)) and not isinstance(submitted, bool):
+        submitted = _iso(_from_epoch_ms(submitted))
+    return (queue if isinstance(queue, str) and queue else None,
+            submitted if isinstance(submitted, str) and submitted else None)
+
+
+def record_job_details(task_id, reply):
+    """
+    Keeps the queue and submit time from a /tapis answer. Returns the details, or None when
+    there was no answer (nothing is kept, so the next lookup asks again). An answer without
+    them is kept as known-empty, so a node that never reports them is not asked every poll.
+    """
+    if not isinstance(reply, dict):
+        return None
+    queue, submitted = _queue_and_submitted(reply)
+    details = {'tapis_queue': queue, 'tapis_submitted_at': submitted}
+    cache.set(_details_key(task_id), details, JOB_DETAILS_TTL)
+    return details
+
+
+def job_details_known(task_id):
+    return cache.get(_details_key(task_id)) is not None
 
 
 # --- Create attempts (E) ----------------------------------------------------------------

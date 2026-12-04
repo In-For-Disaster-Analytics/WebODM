@@ -591,12 +591,15 @@ class JWTNodeWrapper:
                     self.base_url = wrapper.base_url
                     self.auth_token = auth_token
                     self.timeout = timeout
+                    # Fork (UX-32): the raw /info answer; pyodx TaskInfo drops fields it does not know
+                    self.raw_info = task_info_data
 
                 def info(self, with_output=True):
                     if self._wrapper:
                         try:
                             fetched = self._wrapper._fetch_task_info(self.uuid, with_output)
                             self._info_data = fetched
+                            self.raw_info = fetched  # Fork (UX-32)
                         except Exception as e:
                             logger.warning(f"[JWTNodeWrapper] Failed to fetch task info with output: {str(e)}")
                     if 'output' not in self._info_data or self._info_data['output'] is None:

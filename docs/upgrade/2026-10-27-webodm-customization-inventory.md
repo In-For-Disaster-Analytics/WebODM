@@ -1408,7 +1408,9 @@ the workstream's issue on the fork.
   (`create_task` and `create_task_from_path`) raise `CreateFailure`, a plain `Exception`, so
   the task loop handles a failed create as before until it reads the class. Cancel and
   remove answers still pass through as they are; a cancel counts as confirmed only for
-  `success: true`.
+  `success: true`. `ProcessingNode.get_task_info_with_raw` (upstream `nodeodm/models.py`)
+  and the wrapper task handle's `raw_info` give the raw `/info` answer, because pyodx
+  `TaskInfo` drops the node's `tapisStatus`, `tapisStatusAt`, `cancel` and `cancelReason`.
 - **Source:** [app/models/task.py](../../app/models/task.py), [app/services/node_requests.py](../../app/services/node_requests.py), [nodeodm/node_requests.py](../../nodeodm/node_requests.py), [nodeodm/jwt_node_wrapper.py](../../nodeodm/jwt_node_wrapper.py), [nodeodm/models.py](../../nodeodm/models.py), [app/migrations/0065_task_node_request_states.py](../../app/migrations/0065_task_node_request_states.py), [app/static/app/js/classes/TaskNodeRequests.js](../../app/static/app/js/classes/TaskNodeRequests.js), [app/tests/test_node_requests.py](../../app/tests/test_node_requests.py), [nodeodm/test_node_requests.py](../../nodeodm/test_node_requests.py).
 - **Upgrade checks:** Run `app.tests.test_node_requests`, `app.tests.test_task_versions`,
   `python -m unittest nodeodm.test_node_requests` and the Jest suites `TaskNodeRequests`
@@ -1463,8 +1465,17 @@ the workstream's issue on the fork.
   during a tick is kept and a task removed during a tick is not written back.
   `extract_assets_and_complete` saves every column except `Task.REQUEST_FIELDS`; `compact()`
   no longer saves (the caller does). A cancel found on a task that already completed is
-  dropped and the results are kept.
-- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py)
+  dropped and the results are kept. With `WO_TASK_LIFECYCLE_V2` on (WP8): the poll
+  (`node_requests.poll_task_info`) records the Tapis status from the raw `/info` answer,
+  keeps the job ID, queue and submit time from `/tapis` (asked at most every 30 s while
+  any is unknown), and marks the status stale on a failed read; a pending cancel is settled
+  by `node_requests.advance_cancel` from the node's cancel answer and the status (confirmed
+  or Tapis CANCELLED → canceled; Tapis FAILED → canceled with a note; Tapis FINISHED →
+  normal completion; failed, declined, unknown → stays requested and is sent again);
+  `cancel_view` gives the cancel state for display (requested, declined, failed, or not
+  confirmed after `WO_TASK_CANCEL_BOUND_MINUTES`). Restart and resume forget the cached
+  status of the old job. With the flag off nothing changes.
+- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py), [app/services/node_requests.py](../../app/services/node_requests.py), [app/tests/test_task_cancel_lifecycle.py](../../app/tests/test_task_cancel_lifecycle.py)
 - **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema`, `app.tests.test_tapis_jobs` and
   `app.tests.test_task_process_writes`. When merging upstream's `process()`, every `self.save()`
   there must become a `save_worker_fields(...)` call again; a plain `save()` brings back lost cancels. The migration number may
@@ -1560,3 +1571,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-34 (task lifecycle fields, migration 0066) and UX-35 (task lifecycle settings); UX-32 classes failed creates (WP1 to WP3).
 - 2026-12-04: UX-34 adds the write discipline in `process()` (WP7); added UX-36 for the Lonestar6 run state in the task row and the completion notice (WP15, WP16).
 - 2026-12-04: UX-36 adds the read-only Lonestar6 job and status fields to the task API (WP12); the node ID hidden set (UX-31) also strips the job ID from error text for users without access.
+- 2026-12-04: UX-34 adds cancel reconciliation and status polling behind the lifecycle flag (WP8); UX-32 exposes the raw `/info` answer.

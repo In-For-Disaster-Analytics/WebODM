@@ -263,6 +263,15 @@ class ProcessingNode(models.Model):
         processing time, status, command line options and number of 
         images being processed.
         """
+        return self.get_task_info_with_raw(uuid, with_output, jwt_token)[0]
+
+    def get_task_info_with_raw(self, uuid, with_output=None, jwt_token=None):
+        """
+        Fork (UX-32): like get_task_info, and also the node's raw /info answer (a dict, or
+        None for a client that does not keep it). pyodx's TaskInfo drops the fields it does
+        not know (tapisStatus, tapisStatusAt, cancel, cancelReason). Raises when the first
+        read of a Tapis-backed node fails, like get_task_info.
+        """
         api_client = self.api_client(jwt_token=jwt_token)
         task = api_client.get_task(uuid)
         task_info = task.info(with_output)
@@ -271,7 +280,8 @@ class ProcessingNode(models.Model):
         if not api_client.version_greater_or_equal_than("1.5.1") and with_output:
             task_info.output = self.get_task_console_output(uuid, with_output, jwt_token)
 
-        return task_info
+        raw = getattr(task, 'raw_info', None)
+        return task_info, raw if isinstance(raw, dict) else None
 
     def get_task_tapis_job(self, uuid, jwt_token=None):
         """
