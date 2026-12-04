@@ -106,3 +106,11 @@ page to discard it.
 
 Screenshots and scans go to `out/prod/`. Keep them private, and share them only
 with the agreement of the person who signed in.
+
+### Counting public items
+
+`prod_public_count.py` counts public and public-edit projects and tasks by
+owner, inside a read-only transaction that it checks by attempting an update.
+Run it on the WebODM host only with approval; the comment at its top has the
+command. Its output names users, so keep it out of GitHub, the repo and shared
+notes.
