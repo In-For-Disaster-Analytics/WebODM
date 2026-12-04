@@ -109,24 +109,91 @@ class GuidedGCPApiTests(BootTestCase):
         denied = self.call(api_views.DraftView, 'put', self.draft(), self.other)
         self.assertEqual(denied.status_code, 404)
 
-    def test_height_samples_dsm_but_reports_unknown_vertical_reference(self):
+    def write_raster(self, path, values, crs='EPSG:4326', origin=(-97.01, 30.01), cell=0.005):
         import numpy as np
         import rasterio
         from rasterio.transform import from_origin
-
-        path = self.task.assets_path('odm_dem', 'dsm.tif')
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with rasterio.open(path, 'w', driver='GTiff', width=4, height=4,
-                           count=1, dtype='float32', crs='EPSG:4326',
-                           transform=from_origin(-97.01, 30.01, 0.005, 0.005)) as dataset:
-            dataset.write(np.full((4, 4), 123.5, dtype='float32'), 1)
-        response = self.call(api_views.HeightView, 'post', {
-            'point': {'x': -97.0025, 'y': 30.0025, 'crs': 'EPSG:4326'},
-        }, self.owner)
+        values = np.asarray(values, dtype='float32')
+        with rasterio.open(path, 'w', driver='GTiff', width=values.shape[1], height=values.shape[0],
+                           count=1, dtype='float32', crs=crs, nodata=-9999,
+                           transform=from_origin(origin[0], origin[1], cell, cell)) as dataset:
+            dataset.write(values, 1)
+
+    def height(self, x=-97.0025, y=30.0025, source=None):
+        body = {'point': {'x': x, 'y': y, 'crs': 'EPSG:4326'}}
+        if source:
+            body['source'] = source
+        return self.call(api_views.HeightView, 'post', body, self.owner)
+
+    @override_settings(STAC_API_URL='')
+    def test_height_falls_back_to_task_dsm_without_terrain(self):
+        self.write_raster(self.task.assets_path('odm_dem', 'dsm.tif'), [[123.5] * 4] * 4)
+        response = self.height()
         self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
         self.assertEqual(response.data['z'], 123.5)
-        self.assertEqual(response.data['datum'], 'unknown')
-        self.assertEqual(response.data['units'], 'unknown')
+        self.assertEqual(response.data['source'], 'dsm')
+        self.assertEqual((response.data['datum'], response.data['units']), ('ellipsoidal', 'm'))
+        self.assertFalse(response.data['edge'])
+        self.assertIn('not configured', response.data['fallback_reason'])
+
+    @override_settings(STAC_API_URL='')
+    def test_height_without_any_source_explains_why(self):
+        response = self.height()
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('no DSM', str(response.data))
+
+    @override_settings(STAC_API_URL='http://stac.test')
+    def test_height_prefers_terrain_and_converts_navd88_to_ellipsoidal(self):
+        import numpy as np
+        self.write_raster(self.task.assets_path('odm_dem', 'dsm.tif'), [[123.5] * 4] * 4)
+        # 1 m cells in UTM 14N around (-97.0025, 30.0025); a 6 m roof step east of the point.
+        from pyproj import Transformer
+        ex, ny = Transformer.from_crs('EPSG:4326', 'EPSG:32614', always_xy=True).transform(-97.0025, 30.0025)
+        grid = np.full((20, 20), 200.0)
+        grid[:, 11:] = 206.0
+        dtm = os.path.join(self.root.name, 'travis_dtm_1m.tif')
+        self.write_raster(dtm, grid, crs='EPSG:32614', origin=(ex - 10, ny + 10), cell=1.0)
+        item = {'id': 'travis', 'collection': 'texas-terrain-1m', 'href': dtm,
+                'vertical_datum': 'NAVD88', 'surface': 'buildings-in', 'title': 'Travis County'}
+        with mock.patch('app.terrain.discover_items', return_value=(['texas-terrain-1m'], [item])), \
+                mock.patch('app.terrain.geoid_separation', return_value=(np.array([-25.5]), {'applied': True})):
+            response = self.height()
+        self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
+        data = response.data
+        self.assertEqual(data['source'], 'terrain')
+        self.assertAlmostEqual(data['z'], 200.0 - 25.5, places=3)
+        self.assertTrue(data['edge'])
+        self.assertAlmostEqual(data['low'], 174.5, places=3)
+        self.assertAlmostEqual(data['high'], 180.5, places=3)
+        self.assertIn('Travis County', data['source_detail'])
+        self.assertIn('-25.50', data['source_detail'])
+
+    @override_settings(STAC_API_URL='http://stac.test')
+    def test_height_falls_back_when_terrain_search_fails(self):
+        self.write_raster(self.task.assets_path('odm_dem', 'dsm.tif'), [[123.5] * 4] * 4)
+        with mock.patch('app.terrain.discover_items', side_effect=OSError('catalogue down')):
+            response = self.height()
+        self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
+        self.assertEqual(response.data['source'], 'dsm')
+        self.assertIn('could not be searched', response.data['fallback_reason'])
+
+    @override_settings(STAC_API_URL='')
+    def test_height_rejects_unknown_source(self):
+        self.assertEqual(self.height(source='orthophoto').status_code, 400)
+
+    def test_height_source_is_kept_only_with_a_height(self):
+        draft = self.draft()
+        draft['vertical_datum'], draft['z_units'] = 'ellipsoidal', 'm'
+        draft['points'][0].update({'z': 174.5, 'height_source': 'Texas Terrain 1 m lidar: Travis'})
+        self.assertEqual(self.call(api_views.DraftView, 'put', draft, self.owner).status_code, 200)
+        saved = api_views._read_record(self.task)['draft']['points'][0]
+        self.assertEqual(saved['height_source'], 'Texas Terrain 1 m lidar: Travis')
+        draft = self.draft()
+        draft['revision'] = api_views._read_record(self.task)['revision']
+        draft['points'][0]['height_source'] = 'stale'
+        self.assertEqual(self.call(api_views.DraftView, 'put', draft, self.owner).status_code, 200)
+        self.assertNotIn('height_source', api_views._read_record(self.task)['draft']['points'][0])
 
     def test_stale_draft_revision_conflicts_without_overwriting(self):
         revision = self.save()

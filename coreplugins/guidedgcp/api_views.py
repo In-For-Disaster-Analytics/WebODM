@@ -252,6 +252,7 @@ class StateView(GuidedGCPView):
             'projection_enabled': bool(getattr(settings, 'WO_GUIDED_GCP_PROJECTION_VALIDATED', False)),
             'has_orthophoto': os.path.isfile(orthophoto),
             'has_dsm': os.path.isfile(dsm),
+            'has_terrain': gcp_service.terrain_enabled(),
             'images': gcp_service.image_inventory(task),
             'draft': record['draft'],
             'revision': record.get('revision'),
@@ -306,37 +307,18 @@ class HeightView(GuidedGCPView):
 
     def post(self, request, pk=None):
         task = self.task(request, pk)
-        path = task.assets_path('odm_dem', 'dsm.tif')
-        if not os.path.isfile(path):
-            raise exceptions.NotFound('Task DSM is unavailable')
         point = request.data.get('point')
         if not isinstance(point, dict):
             raise exceptions.ValidationError('Point is required')
         try:
-            x, y = float(point.get('x')), float(point.get('y'))
-            crs = gcp_service._crs(point.get('crs'))
-            if not math.isfinite(x) or not math.isfinite(y):
-                raise ValueError('Coordinates must be finite')
-            import rasterio
-            from rasterio.warp import transform
-            with rasterio.open(path) as dataset:
-                if not dataset.crs or dataset.count < 1:
-                    raise ValueError('DSM has no usable CRS or band')
-                px, py = transform(crs, dataset.crs, [x], [y])
-                if not (dataset.bounds.left <= px[0] <= dataset.bounds.right and
-                        dataset.bounds.bottom <= py[0] <= dataset.bounds.top):
-                    raise ValueError('Coordinate is outside the DSM')
-                sample = next(dataset.sample([(px[0], py[0])], indexes=1, masked=True))
-                value = sample[0]
-                if getattr(value, 'mask', False) or not math.isfinite(float(value)):
-                    raise ValueError('No DSM height at this coordinate')
-        except (OSError, ValueError, TypeError, StopIteration) as error:
+            result, reasons = gcp_service.point_height(
+                task, float(point.get('x')), float(point.get('y')), point.get('crs'),
+                request.data.get('source', 'auto'))
+        except (TypeError, ValueError) as error:
             raise exceptions.ValidationError(str(error))
-        return Response({
-            'z': float(value), 'datum': 'unknown', 'units': 'unknown',
-            'source': 'Task DSM',
-            'warning': 'Derived from this task; confirm vertical datum and units before using it.',
-        })
+        if result is None:
+            raise exceptions.ValidationError('No height available. ' + '. '.join(reasons))
+        return Response(result)
 
 
 class CropView(GuidedGCPView):

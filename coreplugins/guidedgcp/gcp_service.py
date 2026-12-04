@@ -356,11 +356,20 @@ def validate_draft(task, payload):
                 raise ValueError('Unknown removed image')
             if filename not in seen_images and filename not in clean_rejected:
                 clean_rejected.append(filename)
-        normalized.append({
+        height_source = point.get('height_source')
+        if z is None or height_source in (None, ''):
+            height_source = None
+        elif (not isinstance(height_source, str) or len(height_source) > 256
+              or any(c in height_source for c in '\r\n\0')):
+            raise ValueError('Invalid height source')
+        clean = {
             'id': identifier, 'x': x, 'y': y, 'z': z,
             'source': source, 'source_detail': source_detail.strip(),
             'role': role, 'observations': clean_observations, 'rejected': clean_rejected,
-        })
+        }
+        if height_source:
+            clean['height_source'] = height_source.strip()
+        normalized.append(clean)
     return {'crs': crs, 'vertical_datum': vertical_datum, 'z_units': z_units,
             'points': normalized}
 
@@ -1069,3 +1078,152 @@ def crop_jpeg(task, filename, x=None, y=None, size=512, region_w=None, region_h=
             return out.getvalue(), left, top, rw, rh
     except (OSError, UnidentifiedImageError):
         raise ValueError('Cannot read image')
+
+
+# --- point heights ---------------------------------------------------------------
+
+#: Half-width (metres) of the neighbourhood sampled around a point.
+HEIGHT_WINDOW_M = 2.0
+#: Highest minus lowest height in that neighbourhood above which the point is on an edge.
+HEIGHT_EDGE_SPREAD_M = 1.0
+
+
+def _height_stats(path, crs, x, y, gdal_env=None):
+    """Height at (x, y) and the lowest/highest valid value within HEIGHT_WINDOW_M.
+
+    Returns ``(centre, low, high)`` in the raster's height units; raises ValueError when
+    the point is outside the raster or has no data.
+    """
+    import numpy as np
+    import rasterio
+    from rasterio.warp import transform
+    from rasterio.windows import from_bounds
+
+    with rasterio.Env(**(gdal_env or {})):
+        with rasterio.open(path) as dataset:
+            if not dataset.crs or dataset.count < 1:
+                raise ValueError('Raster has no usable CRS or band')
+            px, py = transform(crs, dataset.crs, [x], [y])
+            px, py = px[0], py[0]
+            bounds = dataset.bounds
+            if not (bounds.left <= px <= bounds.right and bounds.bottom <= py <= bounds.top):
+                raise ValueError('Coordinate is outside the raster')
+            if dataset.crs.is_geographic:
+                hy = HEIGHT_WINDOW_M / 110540.0
+                hx = HEIGHT_WINDOW_M / (111320.0 * max(0.1, math.cos(math.radians(py))))
+            else:
+                hx = hy = HEIGHT_WINDOW_M / (dataset.crs.linear_units_factor[1] or 1.0)
+            centre = next(dataset.sample([(px, py)], indexes=1, masked=True))[0]
+            if np.ma.is_masked(centre) or not math.isfinite(float(centre)):
+                raise ValueError('No height at this coordinate')
+            window = from_bounds(px - hx, py - hy, px + hx, py + hy, dataset.transform)
+            window = window.round_offsets().round_lengths()
+            data = dataset.read(1, window=window, masked=True, boundless=True)
+            values = data.compressed()
+            values = values[np.isfinite(values)] if values.size else values
+            low = float(values.min()) if values.size else float(centre)
+            high = float(values.max()) if values.size else float(centre)
+            return float(centre), min(low, float(centre)), max(high, float(centre))
+
+
+def _height_result(centre, low, high, source, detail, warning):
+    spread = high - low
+    return {
+        'z': round(centre, 3), 'low': round(low, 3), 'high': round(high, 3),
+        'spread': round(spread, 3), 'edge': spread > HEIGHT_EDGE_SPREAD_M,
+        'datum': 'ellipsoidal', 'units': 'm',
+        'source': source, 'source_detail': detail, 'warning': warning,
+    }
+
+
+def terrain_enabled():
+    from app import terrain
+    return terrain.is_enabled()
+
+
+def terrain_height(x, y, crs):
+    """Ellipsoidal height from the DSO STAC terrain catalogue (Texas Terrain 1 m).
+
+    Returns ``(result, None)`` or ``(None, reason)``.
+    """
+    from app import terrain
+    if not terrain.is_enabled():
+        return None, 'the terrain catalogue is not configured'
+    from rasterio.warp import transform
+    lons, lats = transform(_crs(crs), 'EPSG:4326', [x], [y])
+    lon, lat = lons[0], lats[0]
+    pad = 0.0001
+    try:
+        _, items = terrain.discover_items([lon - pad, lat - pad, lon + pad, lat + pad])
+    except Exception as error:  # network or catalogue failure: fall back to the DSM
+        return None, 'the terrain catalogue could not be searched (%s: %s)' % (error.__class__.__name__, str(error)[:160])
+    if not items:
+        return None, 'no terrain data covers this point'
+    reasons = []
+    for item in items:
+        datum = (item.get('vertical_datum') or '').lower()
+        href = item['href']
+        path = '/vsicurl/' + href if href.startswith(('http://', 'https://')) else href
+        try:
+            centre, low, high = _height_stats(path, 'EPSG:4326', lon, lat, terrain.GDAL_ENV)
+        except Exception as error:
+            reasons.append('%s: %s' % (item['id'], error))
+            continue
+        name = item.get('title') or item['id']
+        if 'ellipsoid' in datum:
+            detail = '%s (ellipsoidal)' % name
+        elif 'navd' in datum or 'orthometric' in datum:
+            separation, info = terrain.geoid_separation([lon], [lat])
+            if separation is None:
+                return None, 'terrain found, but %s' % info['reason']
+            n = float(separation[0])
+            centre, low, high = centre + n, low + n, high + n
+            detail = '%s, NAVD88 + geoid N %.2f m = ellipsoidal' % (name, n)
+        else:
+            reasons.append('%s: unknown vertical datum %r' % (item['id'], datum))
+            continue
+        surface = item.get('surface')
+        if surface and surface not in name:
+            detail += ', ' + surface
+        return _height_result(centre, low, high, 'terrain', 'Texas Terrain 1 m lidar: ' + detail,
+                              'Airborne lidar heights; NAD83 and WGS84 ellipsoids differ by about a metre.'), None
+    return None, 'terrain could not be read (%s)' % '; '.join(reasons[:3])
+
+
+def dsm_height(task, x, y, crs):
+    """Height from this task's own DSM. Returns ``(result, None)`` or ``(None, reason)``."""
+    path = task.assets_path('odm_dem', 'dsm.tif')
+    if not os.path.isfile(path):
+        return None, 'this task has no DSM'
+    try:
+        centre, low, high = _height_stats(path, _crs(crs), x, y)
+    except (OSError, ValueError) as error:
+        return None, 'the task DSM has no height here (%s)' % error
+    return _height_result(centre, low, high, 'dsm', 'Heights from this task\'s first-run surface model',
+                          'Follows the camera GPS heights of the first run, often a few metres off, '
+                          'so this point fixes position but not height.'), None
+
+
+def point_height(task, x, y, crs, source='auto'):
+    """Best available height: terrain catalogue first, then the task DSM.
+
+    Returns ``(result, reasons)``; ``result`` is None when no source has a value.
+    """
+    if source not in ('auto', 'terrain', 'dsm'):
+        raise ValueError('Unknown height source')
+    if not math.isfinite(x) or not math.isfinite(y):
+        raise ValueError('Coordinates must be finite')
+    _crs(crs)
+    reasons = []
+    if source in ('auto', 'terrain'):
+        result, reason = terrain_height(x, y, crs)
+        if result:
+            return result, reasons
+        reasons.append('Terrain: ' + reason)
+    if source in ('auto', 'dsm'):
+        result, reason = dsm_height(task, x, y, crs)
+        if result:
+            result['fallback_reason'] = '; '.join(reasons) or None
+            return result, reasons
+        reasons.append('Task DSM: ' + reason)
+    return None, reasons

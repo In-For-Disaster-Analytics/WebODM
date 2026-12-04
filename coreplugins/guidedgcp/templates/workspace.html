@@ -36,7 +36,7 @@
           <div><label for="gcp-vertical-datum">Elevation datum</label><select id="gcp-vertical-datum"><option value="unknown">Unknown / no elevation</option><option value="ellipsoidal">Ellipsoidal</option><option value="orthometric">Orthometric</option></select></div>
           <div><label for="gcp-z-units">Elevation units</label><select id="gcp-z-units"><option value="unknown">Unknown / no elevation</option><option value="m">Meters</option><option value="ft">Feet</option></select></div>
         </div>
-        <p class="gcp-help">These are the point's real-world coordinates. Clicking the map fills in longitude and latitude (EPSG:4326). Leave elevation empty if you don't know it: the point will then correct horizontal position only, not height.</p>
+        <p class="gcp-help">These are the point's real-world coordinates. Clicking the map fills in longitude and latitude (EPSG:4326). Leave elevation empty if you don't know it, or press <strong>Fill height</strong>. A point without a height corrects horizontal position only.</p>
         <div class="gcp-grid-two">
           <div><label for="gcp-point-id">Point name</label><input id="gcp-point-id" type="text" maxlength="64" placeholder="GCP-1"></div>
           <div><label for="gcp-role">Role</label><select id="gcp-role"><option value="gcp">Control</option><option value="checkpoint">Checkpoint</option></select></div>
@@ -49,7 +49,7 @@
           <div><label for="gcp-z">Elevation (optional)</label><input id="gcp-z" type="number" step="any" placeholder="Unknown"></div>
           <div><label for="gcp-source">Source</label><select id="gcp-source"><option value="manual">Entered coordinates</option><option value="survey">Surveyed</option><option value="map">External basemap</option></select></div>
         </div>
-        <div id="gcp-height-row" hidden><button id="gcp-sample-height" type="button" class="btn btn-default btn-sm">Sample task DSM height</button><p id="gcp-height-hint" class="gcp-help">A DSM height inherits errors from this task. Confirm its datum and units before updating the point.</p></div>
+        <div id="gcp-height-row" hidden><button id="gcp-sample-height" type="button" class="btn btn-default btn-sm">Fill height</button><p id="gcp-height-hint" class="gcp-help">Looks up the ground height at this point: Texas Terrain lidar when it covers the point, otherwise this task's own surface model.</p><div id="gcp-height-choice" class="gcp-action-row" hidden></div></div>
         <label for="gcp-source-detail">External source / vertical datum</label>
         <input id="gcp-source-detail" type="text" maxlength="160" placeholder="Survey sheet, GNSS, map, height datum…">
         <div class="gcp-action-row"><button id="gcp-add-point" type="button" class="btn btn-primary">Add point</button><button id="gcp-new-point" type="button" class="btn btn-default">New point</button></div>
@@ -77,6 +77,7 @@
 
       <section class="gcp-panel">
         <h2>Points <span id="gcp-point-count" class="gcp-count">0</span></h2>
+        <button id="gcp-fill-heights" type="button" class="btn btn-default btn-sm" hidden title="Look up a height for every control point that doesn't have one">Fill missing heights</button>
         <div id="gcp-point-list" class="gcp-point-list" role="listbox" aria-label="Ground control points"></div>
       </section>
     </aside>

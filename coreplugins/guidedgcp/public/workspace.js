@@ -13,6 +13,7 @@
         id: $('gcp-point-id'), x: $('gcp-x'), y: $('gcp-y'),
         z: $('gcp-z'), role: $('gcp-role'), source: $('gcp-source'),
         heightRow: $('gcp-height-row'), sampleHeight: $('gcp-sample-height'), heightHint: $('gcp-height-hint'),
+        heightChoice: $('gcp-height-choice'), fillHeights: $('gcp-fill-heights'),
         sourceDetail: $('gcp-source-detail'), addPoint: $('gcp-add-point'),
         points: $('gcp-point-list'), pointCount: $('gcp-point-count'),
         observationCount: $('gcp-observation-count'), candidates: $('gcp-candidates'),
@@ -36,7 +37,7 @@
         task: null, images: [], draft: { crs: 'EPSG:4326', vertical_datum: 'unknown', z_units: 'unknown', points: [] }, revision: null,
         selected: -1, candidates: [], manualMatches: [], dirty: false,
         surveyRows: [], surveyErrors: [], surveyFilename: '', surveyPage: 0,
-        appliedTaskId: null, mapReady: false, hasDsm: false, hasOrthophoto: false, showOrthophoto: false,
+        appliedTaskId: null, mapReady: false, hasDsm: false, hasTerrain: false, hasOrthophoto: false, showOrthophoto: false,
         mapCenter: { lon: -97.74, lat: 30.28 }, mapZoom: 17,
         drag: null,
         footprints: [], footprintSource: 'gps', filterToView: false, inView: [], hoverImage: null,
@@ -147,7 +148,8 @@
         ui.sourceDetail.value = '';
         ui.addPoint.textContent = 'Add point';
         ui.sampleHeight.disabled = true;
-        ui.heightHint.textContent = 'Select a control point to sample this task’s DSM. The value is only a suggestion.';
+        ui.heightChoice.hidden = true;
+        ui.heightHint.textContent = 'Select a control point to look up its height.';
         renderPoints();
         renderCandidates();
     }
@@ -165,9 +167,11 @@
         ui.sourceDetail.value = point.source_detail || '';
         ui.addPoint.textContent = 'Update point';
         ui.sampleHeight.disabled = point.role === 'checkpoint';
+        ui.heightChoice.hidden = true;
         ui.heightHint.textContent = point.role === 'checkpoint'
-            ? 'Checkpoints need independently measured heights; task DSM sampling is unavailable.'
-            : 'A DSM height inherits this task’s errors. Confirm its datum and units, then click Update point.';
+            ? 'Checkpoints need independently measured heights, so they can’t be filled from terrain or this task.'
+            : point.height_source ? 'Height from ' + point.height_source + '.'
+            : 'Looks up the ground height at this point: Texas Terrain lidar when it covers the point, otherwise this task’s own surface model.';
         renderPoints();
         if (state.draft.crs.toUpperCase() === 'EPSG:4326' && finite(Number(point.x)) && finite(Number(point.y))) {
             state.mapCenter = { lon: Number(point.x), lat: Number(point.y) };
@@ -193,6 +197,7 @@
                 role: role, observations: existing ? existing.observations || [] : [],
                 rejected: existing ? existing.rejected || [] : []
             };
+            if (existing && existing.height_source && point.z !== null && Number(existing.z) === point.z) point.height_source = existing.height_source;
             if (point.z !== null && (ui.verticalDatum.value === 'unknown' || ui.zUnits.value === 'unknown')) throw new Error('Choose an elevation datum and units for points with Z.');
             if (state.selected >= 0) state.draft.points[state.selected] = point;
             else { state.draft.points.push(point); state.selected = state.draft.points.length - 1; }
@@ -694,16 +699,88 @@
         }).catch(function (error) { ui.preview.textContent = ''; fail(error); });
     }
 
+    function heightDatumConflict() {
+        var others = state.draft.points.some(function (point) { return point.z !== null && point.z !== undefined && point.z !== ''; });
+        return others && (state.draft.vertical_datum !== 'ellipsoidal' || state.draft.z_units !== 'm');
+    }
+
+    function setPointHeight(point, z, result) {
+        point.z = Number(z);
+        point.height_source = result.source_detail;
+        state.draft.vertical_datum = ui.verticalDatum.value = result.datum;
+        state.draft.z_units = ui.zUnits.value = result.units;
+        setDirty();
+    }
+
+    function lookupHeight(point) {
+        return api('height', { method: 'POST', body: JSON.stringify({ point: { x: point.x, y: point.y, crs: state.draft.crs } }) });
+    }
+
+    function edgeText(result) {
+        return 'The ground around this point varies by ' + result.spread.toFixed(1) + ' m (' + result.low.toFixed(2) + ' to ' + result.high.toFixed(2) + ' m), so it is probably on a roof edge or wall. Choose the height of the surface you clicked, or move the point onto a flat area.';
+    }
+
     function sampleHeight() {
         var point = currentPoint();
-        if (!state.hasDsm || !point) { showNotice('Select a point on a task with a DSM first.', 'warning'); return; }
+        if (!point) { showNotice('Select a point first.', 'warning'); return; }
         if (point.role === 'checkpoint') { showNotice('A checkpoint height must be measured independently of this task.', 'warning'); return; }
-        api('height', { method: 'POST', body: JSON.stringify({ point: { x: point.x, y: point.y, crs: state.draft.crs } }) }).then(function (result) {
+        if (heightDatumConflict()) { showNotice('Other points have heights in a different datum or units. Filled heights are ellipsoidal metres; clear the other heights or enter this one by hand.', 'warning'); return; }
+        ui.sampleHeight.disabled = true;
+        ui.heightChoice.hidden = true;
+        ui.heightHint.textContent = 'Looking up the height…';
+        lookupHeight(point).then(function (result) {
+            ui.sampleHeight.disabled = false;
             if (point !== currentPoint()) return;
-            ui.z.value = result.z;
-            ui.heightHint.textContent = 'Suggested ' + result.z + ' from Task DSM. This repeats first-run height error. Confirm the vertical datum and units, then click Update point to use it.';
-            showNotice('Task DSM height filled into the form only. Confirm its datum and units before updating the point; it is not saved yet.', 'warning');
-        }).catch(fail);
+            setPointHeight(point, result.z, result);
+            ui.z.value = point.z;
+            var text = point.id + ': ' + result.z.toFixed(2) + ' m (ellipsoidal) from ' + result.source_detail + '. ' + result.warning;
+            if (result.fallback_reason) text += ' Terrain was not used: ' + result.fallback_reason + '.';
+            ui.heightHint.textContent = text;
+            ui.heightChoice.replaceChildren();
+            if (result.edge) {
+                ui.heightHint.textContent = text + ' ' + edgeText(result);
+                [['Use roof / top', result.high], ['Use ground / bottom', result.low], ['Keep centre', result.z]].forEach(function (choice) {
+                    var button = element('button', 'btn btn-default btn-xs', choice[0] + ' (' + choice[1].toFixed(2) + ' m)');
+                    button.type = 'button';
+                    button.addEventListener('click', function () {
+                        setPointHeight(point, choice[1], result);
+                        ui.z.value = point.z;
+                        ui.heightChoice.hidden = true;
+                        renderPoints();
+                        showNotice(point.id + ' height set to ' + choice[1].toFixed(2) + ' m. Save the draft when ready.');
+                    });
+                    ui.heightChoice.appendChild(button);
+                });
+                ui.heightChoice.hidden = false;
+            }
+            renderPoints();
+            showNotice(result.edge ? point.id + ' is on an edge: choose which height to use.' : 'Height filled for ' + point.id + '. Save the draft when ready.', result.edge ? 'warning' : undefined);
+        }).catch(function (error) { ui.sampleHeight.disabled = false; ui.heightHint.textContent = ''; fail(error); });
+    }
+
+    function fillMissingHeights() {
+        var missing = state.draft.points.filter(function (point) { return point.role !== 'checkpoint' && (point.z === null || point.z === undefined || point.z === ''); });
+        if (!missing.length) { showNotice('Every control point already has a height.'); return; }
+        if (heightDatumConflict()) { showNotice('Some points have heights in a different datum or units. Filled heights are ellipsoidal metres; clear those heights first.', 'warning'); return; }
+        ui.fillHeights.disabled = true;
+        var filled = [], edges = [], failed = [];
+        missing.reduce(function (chain, point) {
+            return chain.then(function () {
+                return lookupHeight(point).then(function (result) {
+                    setPointHeight(point, result.z, result);
+                    filled.push(point.id);
+                    if (result.edge) edges.push(point.id + ' (' + result.low.toFixed(1) + ' to ' + result.high.toFixed(1) + ' m)');
+                }).catch(function (error) { failed.push(point.id + ': ' + (error.message || error)); });
+            });
+        }, Promise.resolve()).then(function () {
+            ui.fillHeights.disabled = false;
+            renderPoints();
+            if (currentPoint()) selectPoint(state.selected);
+            var text = 'Filled ' + filled.length + ' of ' + missing.length + ' heights.';
+            if (edges.length) text += ' On an edge, so check them one by one with Fill height: ' + edges.join(', ') + '.';
+            if (failed.length) text += ' No height for ' + failed.join('; ') + '.';
+            showNotice(text + ' Save the draft when ready.', edges.length || failed.length ? 'warning' : undefined);
+        });
     }
 
     function renderSurveyPreview() {
@@ -1339,8 +1416,10 @@
             state.draft.z_units = state.draft.z_units || 'unknown';
             state.revision = result.revision === undefined ? null : result.revision;
             state.hasDsm = !!result.has_dsm;
+            state.hasTerrain = !!result.has_terrain;
             state.hasOrthophoto = !!result.has_orthophoto;
-            ui.heightRow.hidden = !state.hasDsm;
+            ui.heightRow.hidden = !(state.hasDsm || state.hasTerrain);
+            ui.fillHeights.hidden = ui.heightRow.hidden;
             ui.orthoRow.hidden = !state.hasOrthophoto;
             if (!state.hasOrthophoto) { ui.orthoToggle.checked = false; state.showOrthophoto = false; }
             ui.crs.value = state.draft.crs;
@@ -1370,6 +1449,7 @@
     $('gcp-new-point').addEventListener('click', resetForm);
     $('gcp-preview').addEventListener('click', previewSurvey);
     ui.sampleHeight.addEventListener('click', sampleHeight);
+    ui.fillHeights.addEventListener('click', fillMissingHeights);
     ui.imageQuery.addEventListener('input', manualMatches);
     $('gcp-add-image').addEventListener('click', manualMatches);
     $('gcp-save').addEventListener('click', saveDraft);
