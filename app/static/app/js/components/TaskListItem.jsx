@@ -22,6 +22,7 @@ import Utils from '../classes/Utils';
 import PdfPopup from './PdfPopup';
 import HpcAccess from '../classes/HpcAccess';
 import HpcAccessBanner from './HpcAccessBanner';
+import TaskCancel from '../classes/TaskCancel'; // fork (UX-03)
 import { unitSystem } from '../classes/Units';
 import { _, interpolate } from '../classes/gettext';
 
@@ -633,7 +634,7 @@ class TaskListItem extends React.Component {
 
       if ([statusCodes.QUEUED, statusCodes.RUNNING, null].indexOf(task.status) !== -1 &&
          (task.processing_node || imported) && this.props.hasPermission("change")){
-        addActionButton(_("Cancel"), "btn-primary", "glyphicon glyphicon-remove-circle", this.genActionApiCall("cancel", {defaultError: _("Cannot cancel task.")}),
+        addActionButton(_("Cancel"), "btn-default", "glyphicon glyphicon-remove-circle", this.genActionApiCall("cancel", {defaultError: _("Cannot cancel task."), confirm: TaskCancel.confirmText(task)}),
           {
             className: "pull-right"
           });
@@ -906,10 +907,9 @@ class TaskListItem extends React.Component {
         );
     };
 
-    if ([statusCodes.QUEUED, statusCodes.RUNNING, null].indexOf(task.status) !== -1 &&
-        (task.processing_node || imported) && this.props.hasPermission("change")){
-        addTaskAction(_("Cancel"), "glyphicon glyphicon-remove-circle", this.genActionApiCall("cancel", {defaultError: _("Cannot cancel task.")}));
-    }
+    // Fork (UX-03, recover-10): Cancel moved to the bottom group, after the divider
+    const cancelable = [statusCodes.QUEUED, statusCodes.RUNNING, null].indexOf(task.status) !== -1 &&
+        (task.processing_node || imported) && this.props.hasPermission("change");
 
     // Ability to change options
     if (editable || (!task.processing_node && this.props.hasPermission("change"))){
@@ -932,10 +932,20 @@ class TaskListItem extends React.Component {
     }
 
 
-    if (this.props.hasPermission("delete")){
+    if (cancelable || this.props.hasPermission("delete")){
         taskActions.push(
             <li key="sep" role="separator" className="divider"></li>
         );
+    }
+
+    if (cancelable){
+        addTaskAction(_("Cancel"), "glyphicon glyphicon-remove-circle", this.genActionApiCall("cancel", {
+            confirm: TaskCancel.confirmText(task),
+            defaultError: _("Cannot cancel task.")
+        }));
+    }
+
+    if (this.props.hasPermission("delete")){
 
         if (task.status === statusCodes.COMPLETED && !task.compacted){
           addTaskAction(_("Compact"), "fa fa-database", this.genActionApiCall("compact", {

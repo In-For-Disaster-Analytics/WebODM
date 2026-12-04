@@ -9,6 +9,7 @@ import update from 'immutability-helper';
 import PluginsAPI from '../classes/plugins/API';
 import statusCodes from '../classes/StatusCodes';
 import Gcp from '../classes/Gcp';
+import Utils from '../classes/Utils';
 import HpcAccessBanner from './HpcAccessBanner';
 import TaskWizard from './TaskWizard';
 import { _, interpolate } from '../classes/gettext';
@@ -284,7 +285,7 @@ class NewTaskPanel extends React.Component {
         <button type="button" className="close" title={_("Close")} onClick={() => this.setState({showMalformedGcpErrors: false})}><span aria-hidden="true">&times;</span></button>
         <div dangerouslySetInnerHTML={{__html: interpolate(_("Whoops! It looks like your GCP file is not formatted properly: %(errors)s See %(link)s for information on the GCP file format"), {
           link: `<a href="${window.__gcpDocsLink}" target="_blank">${_("GCP File")}</a>`,
-          errors: "<ul>" + gcp._gcp.errors.map(err => `<li>${err}</li>`) + "</ul>"
+          errors: "<ul>" + gcp._gcp.errors.map(err => Utils.html`<li>${err}</li>`).join("") + "</ul>"
         })}}></div>
       </div> : "",
 

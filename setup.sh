@@ -628,6 +628,18 @@ setup_nginx() {
     
     # Create nginx configuration for WebODM
     sudo tee /etc/nginx/sites-available/webodm << 'EOF'
+# Who may show WebODM pages in a frame: WebODM itself (PDF report, plugin pages),
+# and, for the public map and 3D pages only, the DSO CKAN portal's resource previews.
+# An empty value sends no X-Frame-Options; frame-ancestors then decides.
+map $uri $webodm_frame_ancestors {
+    ~^/public/task/[0-9a-f-]+/(map|3d)/$  "'self' https://ckan.tacc.utexas.edu";
+    default                          "'self'";
+}
+map $uri $webodm_x_frame_options {
+    ~^/public/task/[0-9a-f-]+/(map|3d)/$  "";
+    default                          "SAMEORIGIN";
+}
+
 server {
     listen 80;
     server_name webodm.tacc.utexas.edu;
@@ -651,8 +663,10 @@ server {
     
     # Security headers
     add_header Strict-Transport-Security "max-age=63072000" always;
-    add_header X-Frame-Options DENY;
-    add_header X-Content-Type-Options nosniff;
+    # Framing: see the maps above this server block.
+    add_header X-Frame-Options $webodm_x_frame_options always;
+    add_header Content-Security-Policy "frame-ancestors $webodm_frame_ancestors" always;
+    add_header X-Content-Type-Options nosniff always;
     
     # Increase client max body size for large uploads
     client_max_body_size 10G;

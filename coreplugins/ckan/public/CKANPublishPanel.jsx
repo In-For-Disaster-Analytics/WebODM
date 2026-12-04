@@ -62,6 +62,13 @@ function renderMarkdown(text) {
 
 const POLL_INTERVAL = 3000;
 
+// The chat and publish routes need edit rights; for anyone else the API
+// answers 404, as it does for tasks they cannot see.
+function requestError(xhr) {
+    if (xhr.status === 404) return 'You need edit access to this project to publish its tasks.';
+    return (xhr.responseJSON && xhr.responseJSON.error) || xhr.statusText;
+}
+
 export default class CKANPublishPanel extends React.Component {
     static defaultProps = {
         task: null,
@@ -85,6 +92,7 @@ export default class CKANPublishPanel extends React.Component {
             error: '',
             loading: false,
             inputLocked: false,
+            agreePublic: false,
         };
         this._pollTimer = null;
     }
@@ -142,7 +150,7 @@ export default class CKANPublishPanel extends React.Component {
 
     handleOpenPanel = () => {
         const { task } = this.props;
-        this.setState({ panelOpen: true, loading: true, error: '', messages: [] });
+        this.setState({ panelOpen: true, loading: true, error: '', messages: [], agreePublic: false });
 
         $.ajax({
             type: 'POST',
@@ -157,8 +165,7 @@ export default class CKANPublishPanel extends React.Component {
             });
             this._appendMessage('agent', data.message || '(no response)');
         }).fail(xhr => {
-            const msg = (xhr.responseJSON && xhr.responseJSON.error) || xhr.statusText;
-            this.setState({ error: msg, loading: false });
+            this.setState({ error: requestError(xhr), loading: false });
         });
     }
 
@@ -180,14 +187,13 @@ export default class CKANPublishPanel extends React.Component {
             this.setState({ agentStatus: data.status, loading: false });
             this._appendMessage('agent', data.message || '(no response)');
         }).fail(xhr => {
-            const msg = (xhr.responseJSON && xhr.responseJSON.error) || xhr.statusText;
-            this.setState({ error: msg, loading: false });
+            this.setState({ error: requestError(xhr), loading: false });
         });
     }
 
     handleConfirm = () => {
         const { task } = this.props;
-        const { threadId } = this.state;
+        const { threadId, agreePublic } = this.state;
         if (!threadId) return;
 
         this.setState({ inputLocked: true, publishStatus: 'publishing', error: '' });
@@ -196,13 +202,12 @@ export default class CKANPublishPanel extends React.Component {
             type: 'POST',
             url: `/api/plugins/ckan/task/${task.id}/chat/confirm`,
             contentType: 'application/json',
-            data: JSON.stringify({ thread_id: threadId }),
+            data: JSON.stringify({ thread_id: threadId, make_public: agreePublic }),
         }).done(() => {
             this._appendMessage('agent', 'Publishing to CKAN… this may take a minute.');
             this._startPolling();
         }).fail(xhr => {
-            const msg = (xhr.responseJSON && xhr.responseJSON.error) || xhr.statusText;
-            this.setState({ error: msg, publishStatus: 'error', inputLocked: false });
+            this.setState({ error: requestError(xhr), publishStatus: 'error', inputLocked: false });
         });
     }
 
@@ -246,7 +251,8 @@ export default class CKANPublishPanel extends React.Component {
     }
 
     renderPanel() {
-        const { messages, inputText, publishStatus, publishMessage, ckanUrl, error, loading, inputLocked } = this.state;
+        const { messages, inputText, publishStatus, publishMessage, ckanUrl, error, loading, inputLocked, agreePublic } = this.state;
+        const needsConsent = !this.props.task.public;
 
         const modal = (
             <div style={styles.backdrop} onClick={() => this.setState({ panelOpen: false })}>
@@ -317,10 +323,22 @@ export default class CKANPublishPanel extends React.Component {
                 </div>
 
                 <div style={styles.confirmRow}>
+                    {needsConsent && (
+                        <label style={styles.consent}>
+                            <input
+                                type="checkbox"
+                                checked={agreePublic}
+                                onChange={e => this.setState({ agreePublic: e.target.checked })}
+                                disabled={inputLocked || publishStatus === 'publishing'}
+                            />
+                            {' '}Publishing makes this task public: anyone with the CKAN links can open
+                            its map and 3D view and download its outputs, without signing in.
+                        </label>
+                    )}
                     <button
                         className="btn btn-sm btn-success"
                         onClick={this.handleConfirm}
-                        disabled={inputLocked || loading || publishStatus === 'publishing'}
+                        disabled={inputLocked || loading || publishStatus === 'publishing' || (needsConsent && !agreePublic)}
                     >
                         {publishStatus === 'publishing'
                             ? <span><i className="fa fa-circle-notch fa-spin" /> Publishing…</span>
@@ -468,5 +486,12 @@ const styles = {
     confirmRow: {
         padding: '6px 12px 10px',
         borderTop: '1px solid #eee',
+    },
+    consent: {
+        display: 'block',
+        fontWeight: 'normal',
+        fontSize: 12,
+        lineHeight: 1.4,
+        marginBottom: 6,
     },
 };

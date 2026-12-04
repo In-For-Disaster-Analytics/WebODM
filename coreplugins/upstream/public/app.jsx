@@ -496,10 +496,16 @@ export default class App {
                 const sensorLabel = station.sensor_types && station.sensor_types.length
                     ? station.sensor_types.join(', ')
                     : `${station.sensor_count || '?'} sensors`;
-                marker.bindTooltip(
-                    `<strong>${station.name}</strong><br><span style="font-size:11px;color:#666">${sensorLabel}</span>`,
-                    { direction: 'top', offset: [0, -8] }
-                );
+                // Station names and sensor types come from a remote API: insert them as text, never as HTML.
+                const tooltip = document.createElement('div');
+                const nameEl = document.createElement('strong');
+                nameEl.textContent = station.name || '';
+                const sensorEl = document.createElement('span');
+                sensorEl.style.fontSize = '11px';
+                sensorEl.style.color = '#666';
+                sensorEl.textContent = sensorLabel;
+                tooltip.append(nameEl, document.createElement('br'), sensorEl);
+                marker.bindTooltip(tooltip, { direction: 'top', offset: [0, -8] });
 
                 // Click popup
                 const container = L.DomUtil.create('div');

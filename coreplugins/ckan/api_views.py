@@ -1,8 +1,9 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -15,6 +16,28 @@ from . import publisher
 
 logger = logging.getLogger('app.logger')
 ds = GlobalDataStore('ckan')
+
+# Request errors name the agent's internal address, so callers get this; the log has the detail.
+AGENT_UNAVAILABLE = 'The publishing agent is unavailable. Try again later.'
+# Fields of the status record that anyone who can view the task may read.
+STATUS_FIELDS = ('status', 'phase', 'message', 'ckan_url', 'error', 'timestamp')
+# Editors also see how the last publish changed the task.
+EDITOR_STATUS_FIELDS = STATUS_FIELDS + ('owner_org', 'was_public', 'made_public')
+# A publish whose lock is gone and whose record has not moved for this long has stopped
+# (its worker died); the apply job's agent request times out after 120 s.
+STALE_PUBLISH = timedelta(minutes=5)
+# Publishing goes through Confirm & Publish only, where the editor agrees to make the
+# task public and the publish lock is taken. So the chat forwards no message the agent
+# would take as approval: the word REGISTER, or any reply while the agent waits for
+# approval (its `requires_action` type below).
+AGENT_APPROVAL = 'REGISTER'
+APPROVAL_PAUSE = 'ckan_apply_approval_required'
+USE_CONFIRM = 'To publish, use Confirm & Publish. To change the record, start a new conversation.'
+READY_TO_CONFIRM = 'The record is ready. Review it, then use Confirm & Publish.'
+# One chat message per task at a time: the approval pause is known only once the agent
+# replies, so a second message must not pass the check meanwhile. Longer than the
+# agent request's 180 s timeout; released when the reply is handled.
+CHAT_LOCK_SECONDS = 200
 
 
 def _status_key(task_id):
@@ -33,8 +56,61 @@ def _now():
     return datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+def _publishing(task):
+    """True while a confirmed publish of this task is running."""
+    return cache.get(publisher.publish_lock_key(task.id)) is not None
+
+
+def _chat_lock_key(task_id):
+    return f'ckan_chat_{task_id}'
+
+
+def _approval_pause(requires_action):
+    return isinstance(requires_action, dict) and requires_action.get('type') == APPROVAL_PAUSE
+
+
+def _stale(record):
+    """True for a 'publishing' record left behind by a job that stopped."""
+    if record.get('status') != 'publishing':
+        return False
+    try:
+        changed = datetime.strptime(record.get('timestamp', ''), '%Y-%m-%dT%H:%M:%SZ')
+    except ValueError:
+        return True
+    return datetime.utcnow() - changed > STALE_PUBLISH
+
+
+def _busy():
+    return Response(
+        {'error': 'This task is being published. Wait for that to finish, then try again.'},
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+def _conversation_error(task, thread_id, user):
+    """Return an error Response unless `thread_id` is this task's current
+    conversation and `user` started it; None when it is."""
+    if not thread_id:
+        return Response(
+            {'error': 'thread_id is required.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    record = ds.get_json(_status_key(task.id), {})
+    if record.get('thread_id') != thread_id or record.get('started_by') != user.id:
+        return Response(
+            {'error': 'This publishing conversation has ended or belongs to someone else. '
+                      'Close the panel and open it again to start a new one.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return None
+
+
 class ChatStartView(TaskView):
-    """Start a new agent analysis run and return the proposed metadata."""
+    """Start a new agent analysis run and return the proposed metadata.
+
+    Like every POST on a task route, the chat views need edit rights on the
+    project (app/api/task_write_access.py).
+    """
 
     def post(self, request, pk=None):
         if not _agent_available():
@@ -50,6 +126,10 @@ class ChatStartView(TaskView):
                 {'error': 'Only completed tasks can be published to CKAN.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        # A new conversation would replace the one whose publish is running.
+        if _publishing(task):
+            return _busy()
 
         try:
             jwt = publisher.get_user_tapis_jwt(request.user)
@@ -127,7 +207,7 @@ class ChatStartView(TaskView):
                     pass
             logger.exception('CKAN: agent start request failed (body: %s)', _body)
             return Response(
-                {'error': f'Agent unavailable: {e}'},
+                {'error': AGENT_UNAVAILABLE},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -136,7 +216,9 @@ class ChatStartView(TaskView):
 
         # Surface requires_action message if agent paused for input
         requires_action = data.get('requires_action')
-        if requires_action and requires_action.get('message'):
+        if _approval_pause(requires_action):
+            text = READY_TO_CONFIRM
+        elif requires_action and requires_action.get('message'):
             text = requires_action['message']
         else:
             text = (data.get('result') or {}).get('review_markdown') or str(data)
@@ -144,13 +226,18 @@ class ChatStartView(TaskView):
         # Initialise publish status so /publish-status is queryable immediately.
         # Track has_pending_interrupt so ChatMessageView can route to /resume vs /runs.
         # Preserve known_owner_org so subsequent re-publishes also skip the org prompt.
+        # A publish confirmed during the agent call above keeps its record.
+        if _publishing(task):
+            return _busy()
         ds.set_json(_status_key(task.id), {
             'status': 'idle',
             'ckan_url': task.ckan_url or '',
             'owner_org': known_owner_org,
             'thread_id': thread_id,
+            'started_by': request.user.id,
             'error': '',
             'has_pending_interrupt': bool(requires_action),
+            'approval_pause': _approval_pause(requires_action),
             'timestamp': _now(),
         })
 
@@ -174,12 +261,29 @@ class ChatMessageView(TaskView):
         thread_id = request.data.get('thread_id', '')
         message = request.data.get('message', '')
 
-        if not thread_id:
-            return Response(
-                {'error': 'thread_id is required.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        error = _conversation_error(task, thread_id, request.user)
+        if error:
+            return error
+        if _publishing(task):
+            return _busy()
+        if not isinstance(message, str):
+            return Response({'error': 'The message must be text.'}, status=status.HTTP_400_BAD_REQUEST)
+        if message.strip().upper() == AGENT_APPROVAL:
+            return Response({'error': USE_CONFIRM}, status=status.HTTP_409_CONFLICT)
 
+        lock_key = _chat_lock_key(task.id)
+        if not cache.add(lock_key, request.user.id, timeout=CHAT_LOCK_SECONDS):
+            return Response({'error': 'Wait for the reply to your last message.'},
+                            status=status.HTTP_409_CONFLICT)
+        try:
+            # Read under the lock, so the previous message's reply is already recorded.
+            if ds.get_json(_status_key(task.id), {}).get('approval_pause'):
+                return Response({'error': USE_CONFIRM}, status=status.HTTP_409_CONFLICT)
+            return self._forward(request, task, thread_id, message)
+        finally:
+            cache.delete(lock_key)
+
+    def _forward(self, request, task, thread_id, message):
         try:
             jwt = publisher.get_user_tapis_jwt(request.user)
         except Exception as e:
@@ -225,13 +329,18 @@ class ChatMessageView(TaskView):
             # Clear the interrupt flag so the next message routes to /runs instead of
             # calling /resume on an already-finished graph (which returns instantly and
             # appears "hung" to the user).
+            current_record = ds.get_json(_status_key(task.id), {})
             if has_pending_interrupt and isinstance(e, requests.exceptions.Timeout):
-                current_record = ds.get_json(_status_key(task.id), {})
                 current_record['has_pending_interrupt'] = False
-                current_record['timestamp'] = _now()
-                ds.set_json(_status_key(task.id), current_record)
+            # If the request reached the agent, it may have stopped at the approval pause
+            # without WebODM seeing the reply; assume it did. Confirm still works, and a
+            # new conversation clears it.
+            if not isinstance(e, requests.exceptions.ConnectionError):
+                current_record['approval_pause'] = True
+            current_record['timestamp'] = _now()
+            ds.set_json(_status_key(task.id), current_record)
             return Response(
-                {'error': f'Agent unavailable: {e}'},
+                {'error': AGENT_UNAVAILABLE},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -239,12 +348,17 @@ class ChatMessageView(TaskView):
 
         # Keep the interrupt flag current so subsequent messages route correctly.
         requires_action = data.get('requires_action')
+        if _publishing(task):
+            return _busy()
         current_record = ds.get_json(_status_key(task.id), {})
         current_record['has_pending_interrupt'] = bool(requires_action)
+        current_record['approval_pause'] = _approval_pause(requires_action)
         current_record['timestamp'] = _now()
         ds.set_json(_status_key(task.id), current_record)
 
-        if requires_action and requires_action.get('message'):
+        if _approval_pause(requires_action):
+            text = READY_TO_CONFIRM
+        elif requires_action and requires_action.get('message'):
             text = requires_action['message']
         else:
             text = (data.get('result') or {}).get('review_markdown') or str(data)
@@ -269,23 +383,50 @@ class ChatConfirmView(TaskView):
         task = self.get_and_check_task(request, pk)
         thread_id = request.data.get('thread_id', '')
 
-        if not thread_id:
+        error = _conversation_error(task, thread_id, request.user)
+        if error:
+            return error
+
+        # The CKAN resources link to the task's public pages and downloads, so
+        # publishing makes a private task public. The caller must say so.
+        if not task.public and request.data.get('make_public') is not True:
             return Response(
-                {'error': 'thread_id is required.'},
+                {'error': 'Publishing makes this task public. Confirm that first.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Taken atomically, so a double click or a second editor cannot publish twice.
+        lock_key = publisher.publish_lock_key(task.id)
+        if not cache.add(lock_key, request.user.id, timeout=publisher.PUBLISH_LOCK_SECONDS):
+            return _busy()
+
+        record = ds.get_json(_status_key(task.id), {})
         ds.set_json(_status_key(task.id), {
             'status': 'publishing',
             'phase': 'queued',
             'message': 'Preparing to publish…',
             'ckan_url': '',
+            'owner_org': record.get('owner_org', ''),
             'thread_id': thread_id,
+            'started_by': request.user.id,
+            # The conversation's state carries over, so the chat stays blocked after a
+            # publish if the agent was waiting for approval.
+            'has_pending_interrupt': record.get('has_pending_interrupt', False),
+            'approval_pause': record.get('approval_pause', False),
             'error': '',
             'timestamp': _now(),
         })
 
-        run_function_async(publisher.apply_ckan_publish, str(task.id), thread_id, request.user.id)
+        try:
+            run_function_async(publisher.apply_ckan_publish, str(task.id), thread_id, request.user.id, lock_key)
+        except Exception:
+            logger.exception('CKAN: could not queue the publish job for task %s', task.id)
+            cache.delete(lock_key)
+            error = 'Publishing could not be started. Try again later.'
+            ds.set_json(_status_key(task.id), dict(ds.get_json(_status_key(task.id), {}),
+                                                   status='error', phase='failed', message='',
+                                                   error=error, timestamp=_now()))
+            return Response({'error': error}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         return Response(
             {'status': 'publishing', 'message': 'Publishing to CKAN…'},
@@ -294,7 +435,11 @@ class ChatConfirmView(TaskView):
 
 
 class PublishStatusView(TaskView):
-    """Return the current publish state for this task."""
+    """Return the current publish state for this task.
+
+    Anyone who can view the task may read it, so the conversation's identifiers
+    are never returned, and the error text only to editors.
+    """
 
     def get(self, request, pk=None):
         task = self.get_and_check_task(request, pk)
@@ -302,7 +447,6 @@ class PublishStatusView(TaskView):
         record = ds.get_json(_status_key(task.id), {
             'status': 'idle',
             'ckan_url': task.ckan_url or '',
-            'thread_id': '',
             'error': '',
         })
 
@@ -310,4 +454,15 @@ class PublishStatusView(TaskView):
         if task.ckan_url and not record.get('ckan_url'):
             record['ckan_url'] = task.ckan_url
 
-        return Response(record)
+        if not _publishing(task) and _stale(record):
+            record = dict(record, status='error', phase='failed', message='',
+                          error='Publishing stopped before it finished. Try again.')
+
+        editor = request.user.has_perm('change_project', task.project)
+        fields = EDITOR_STATUS_FIELDS if editor else STATUS_FIELDS
+        result = {k: record[k] for k in fields if k in record}
+        if editor and record.get('resource_failures'):
+            result['message'] = '{} Failures: {}'.format(result.get('message', ''), '; '.join(record['resource_failures'])).strip()
+        if not editor and result.get('error'):
+            result['error'] = 'Publishing failed.'
+        return Response(result)

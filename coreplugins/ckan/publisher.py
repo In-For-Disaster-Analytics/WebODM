@@ -478,15 +478,33 @@ def build_remote_resources(task, request=None):
     return resources
 
 
+# One publish per task at a time: Confirm takes this lock in the cache and the
+# apply job releases it. The timeout outlasts the job's agent request (120 s),
+# so a lost worker frees the task by itself.
+PUBLISH_LOCK_SECONDS = 15 * 60
+
+
+def publish_lock_key(task_id):
+    return f'ckan_publish_lock_{task_id}'
+
+
 # ── Celery task (must be fully self-contained) ────────────────────────────────
 
-def apply_ckan_publish(task_id, thread_id, user_id):
+def apply_ckan_publish(task_id, thread_id, user_id, lock_key=None):
     """
     Called by Celery via run_function_async. Must be fully self-contained —
     run_function_async serialises only this function's source via eval_async.
 
     Sends apply+REGISTER to the agent resume endpoint, reads dataset_url
     from the synchronous response, and stores the result in GlobalDataStore.
+
+    The CKAN resources are links to the task's downloads and public viewer
+    pages; the agent registers them without fetching them. So the task is made
+    public only once CKAN has the dataset, and a failed publish leaves the
+    task's visibility as it was.
+
+    `lock_key` is the cache lock Confirm took (publish_lock_key); it is
+    released when the job ends.
     """
     from app.plugins.data_store import GlobalDataStore
     from app.models import Task
@@ -503,6 +521,13 @@ def apply_ckan_publish(task_id, thread_id, user_id):
     _logger = logging.getLogger('app.logger')
     ds = GlobalDataStore('ckan')
     status_key = f'task_{task_id}_ckan_publish'
+
+    def _set_status(fields):
+        # Keep the conversation fields (thread owner, owner_org) set by the views.
+        record = ds.get_json(status_key, {})
+        record.update(fields)
+        record['timestamp'] = _ts()
+        ds.set_json(status_key, record)
 
     try:
         user = User.objects.get(id=user_id)
@@ -522,19 +547,16 @@ def apply_ckan_publish(task_id, thread_id, user_id):
                 f'Tapis token for {user.username} is expired or invalid. Please re-authenticate with Tapis.'
             )
 
-        # Make the task publicly accessible so the CKAN resource URLs work without auth.
-        Task.objects.filter(id=task_id).update(public=True)
-        _logger.info('CKAN publish: set task %s to public', task_id)
+        was_public = Task.objects.filter(id=task_id).values_list('public', flat=True).first()
 
         # Phase 1 — signal the frontend that the dataset record is being created.
-        ds.set_json(status_key, {
+        _set_status({
             'status': 'publishing',
             'phase': 'creating_dataset',
             'message': 'Creating CKAN dataset record…',
             'ckan_url': '',
             'thread_id': thread_id,
             'error': '',
-            'timestamp': _ts(),
         })
 
         # After propose → END there is no pending interrupt, so /resume would return
@@ -564,37 +586,49 @@ def apply_ckan_publish(task_id, thread_id, user_id):
             raise RuntimeError(error_msg)
 
         Task.objects.filter(id=task_id).update(ckan_url=dataset_url)
+        # The resources link to the task's public pages and downloads. Only flips
+        # a private task; the user agreed to this before confirming.
+        made_public = Task.objects.filter(id=task_id, public=False).update(public=True) > 0
+        if made_public:
+            _logger.info('CKAN publish: made task %s public', task_id)
 
-        resource_errors = result_data.get('resource_errors') or []
-        if resource_count and resource_created < resource_count:
-            resource_msg = (
-                f'Registered {resource_created} of {resource_count} resources.'
-                + (f' Failures: {"; ".join(str(e) for e in resource_errors[:3])}' if resource_errors else '')
-            )
-        elif resource_count:
+        # The message is public (publish-status); the agent's failure texts are for
+        # editors only, as they can name CKAN or internal addresses.
+        resource_failures = [str(e)[:300] for e in (result_data.get('resource_errors') or [])[:3]]
+        if resource_count:
             resource_msg = f'Registered {resource_created} of {resource_count} resources.'
         else:
             resource_msg = ''
-        ds.set_json(status_key, {
+        _set_status({
             'status': 'success',
             'phase': 'complete',
             'message': resource_msg,
+            'resource_failures': resource_failures if resource_created < resource_count else [],
             'ckan_url': dataset_url,
             'owner_org': owner_org,
             'thread_id': thread_id,
             'error': '',
-            'timestamp': _ts(),
+            'was_public': bool(was_public),
+            'made_public': made_public,
         })
         _logger.info('CKAN publish succeeded for task %s: %s (%s)', task_id, dataset_url, resource_msg)
 
     except Exception as e:
         _logger.exception('CKAN apply failed for task %s', task_id)
-        ds.set_json(status_key, {
+        if isinstance(e, requests.exceptions.RequestException):
+            # Its text names the agent's internal address; the log keeps it.
+            error = 'The publishing agent could not be reached or returned an error. Try again later.'
+        else:
+            error = str(e)
+        _set_status({
             'status': 'error',
             'phase': 'failed',
             'message': '',
             'ckan_url': '',
             'thread_id': thread_id,
-            'error': str(e),
-            'timestamp': _ts(),
+            'error': error,
         })
+    finally:
+        if lock_key:
+            from django.core.cache import cache
+            cache.delete(lock_key)

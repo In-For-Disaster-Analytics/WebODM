@@ -24,7 +24,7 @@
             <script>location.href='/dashboard/';</script>
         {% else %}
             <div class="login-options" style="margin-top: 30px;">
-                <a href="/api/oauth2/tapis/authorize/{{ default_tapis_client_id }}/?redirect_after={% firstof request.GET.next '/dashboard/' %}" 
+                <a href="/api/oauth2/tapis/authorize/{{ default_tapis_client_id }}/?redirect_after={{ request.GET.next|default:'/dashboard/'|urlencode:'' }}"
                    class="btn btn-primary btn-lg" style="padding: 15px 30px; font-size: 16px;">
                     <i class="fa fa-sign-in" style="margin-right: 10px;"></i>
                     {% trans "Login with Tapis" %}
@@ -44,19 +44,19 @@
 
     <script>
     $(function() {
-        // Show any OAuth2 errors from URL parameters
+        // Show any OAuth2 errors from URL parameters, as text only: the URL is
+        // attacker-controlled, so it must never be parsed as HTML.
         var urlParams = new URLSearchParams(window.location.search);
         var error = urlParams.get('oauth_error');
         var errorDesc = urlParams.get('oauth_error_description');
-        
+
         if (error) {
-            var errorHtml = '<div class="alert alert-danger" style="margin-top: 20px;">' + 
-                           '<strong>OAuth2 Error:</strong> ' + decodeURIComponent(error);
+            var alertBox = $('<div class="alert alert-danger" style="margin-top: 20px;"></div>');
+            alertBox.append($('<strong></strong>').text('OAuth2 Error: '), document.createTextNode(error));
             if (errorDesc) {
-                errorHtml += '<br><small>' + decodeURIComponent(errorDesc) + '</small>';
+                alertBox.append($('<br>'), $('<small></small>').text(errorDesc));
             }
-            errorHtml += '</div>';
-            $(errorHtml).insertAfter('h2');
+            alertBox.insertAfter('h2');
         }
     });
     </script>

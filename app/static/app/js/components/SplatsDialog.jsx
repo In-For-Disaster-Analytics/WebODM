@@ -641,7 +641,7 @@ class SplatsDialog extends React.Component {
 
   handleCancelLs6 = () => {
     const run = this.state.ls6.run;
-    this.setState({ls6Busy: true, error: ""});
+    this.setState({ls6Busy: true, error: "", confirmStopLs6: false});
     $.ajax({url: this.apiUrl(`runs/${run.id}/cancel`), type: 'POST', dataType: 'json'})
       .done(resp => { if (this._mounted) this.applyLs6Run(resp.run); })
       .fail(e => {
@@ -803,13 +803,21 @@ class SplatsDialog extends React.Component {
           <button type="button" className="btn btn-primary" onClick={this.handleTrainLs6} disabled={ls6Busy || active}>
             <i className={ls6Busy ? "fa fa-circle-notch fa-spin fa-fw" : "fa fa-bolt fa-fw"}></i> {_("Train on LS6")}
           </button>
-          {cancelable ?
-            <button type="button" className="btn btn-default" onClick={this.handleCancelLs6} disabled={ls6Busy}>{_("Cancel")}</button>
+          {cancelable && !this.state.confirmStopLs6 ?
+            <button type="button" className="btn btn-default splat-stop" onClick={() => this.setState({confirmStopLs6: true})} disabled={ls6Busy}>{_("Stop training…")}</button>
           : ""}
           {!active ? <span className="time-hint" title={_("A rough estimate from previous runs on LS6. Time waiting in the queue is not included.")}>
             <i className="far fa-clock"></i> {interpolate(_("Estimated training time: %(time)s (plus queue wait)"), {time: this.formatDuration(this.estimateSeconds())})}
           </span> : null}
         </div> : ""}
+        {cancelable && this.state.confirmStopLs6 ?
+          <div className="alert alert-warning splat-stop-confirm">
+            <p>{interpolate(_("Stop this training run? It was submitted %(time)s ago. Stopping ends the Lonestar6 job, and this run will not produce a model."),
+                            {time: this.formatDuration((Date.now() - new Date(run.created_at).getTime()) / 1000)})}</p>
+            <button type="button" className="btn btn-danger btn-sm splat-stop-yes" onClick={this.handleCancelLs6} disabled={ls6Busy}>{_("Stop training")}</button>
+            {" "}
+            <button type="button" className="btn btn-default btn-sm splat-stop-no" onClick={() => this.setState({confirmStopLs6: false})}>{_("Keep training")}</button>
+          </div> : ""}
         {this.renderTrainingConsole()}
       </div>
     );

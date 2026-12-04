@@ -69,7 +69,10 @@ LOCAL_DEV_USER = os.environ.get('WO_LOCAL_DEV_USER', 'localdev')
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = os.environ.get('WO_SSL', 'NO') == 'YES'
 INTERNAL_IPS = ['127.0.0.1']
 
-ALLOWED_HOSTS = ['*']
+# Fork (UX-14, SEC-10): the host names WebODM answers to, comma-separated in
+# WO_ALLOWED_HOSTS (production: webodm.tacc.utexas.edu,localhost,127.0.0.1). Unset means
+# any host, as upstream, so local stacks keep working.
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('WO_ALLOWED_HOSTS', '').split(',') if h.strip()] or ['*']
 
 # Branding
 APP_NAME = "WebODM"
@@ -290,6 +293,15 @@ CORS_ORIGIN_ALLOW_ALL = True
 CORS_ALLOW_CREDENTIALS = True
 SESSION_COOKIE_SAMESITE = None
 
+# Fork (UX-09, SEC-6): no other site may read responses with a signed-in user's cookie.
+# Cross-origin callers are listed in WO_CORS_ALLOWED_ORIGINS (comma-separated
+# scheme://host[:port], empty by default) and authenticate with a token, never the
+# session cookie. local_settings.py and settings_override.py can still change these.
+CORS_ORIGIN_ALLOW_ALL = False
+CORS_ORIGIN_WHITELIST = [o.strip().rstrip('/') for o in os.environ.get('WO_CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+CORS_ALLOW_CREDENTIALS = False
+SESSION_COOKIE_SAMESITE = 'Lax'
+
 # File uploads
 MEDIA_ROOT = os.path.join(BASE_DIR, 'app', 'media')
 if TESTING:
@@ -366,6 +378,13 @@ REST_FRAMEWORK = {
   'PAGE_SIZE': 10,
   'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
 }
+
+# Fork (UX-09): rate limits identify signed-out callers by address. Unless DRF knows
+# how many proxies append to X-Forwarded-For, it uses the whole header, which the
+# caller can change on every request. WO_NUM_PROXIES is that number: 1 for WebODM's
+# own nginx (the default), 2 behind a host nginx as on webodm.tacc.utexas.edu. Too
+# low is safe (signed-out callers then share one limit); too high trusts the caller.
+REST_FRAMEWORK['NUM_PROXIES'] = int(os.environ.get('WO_NUM_PROXIES') or 1)
 
 # Project list: "failed" task counts and the "active work" filter only include
 # failed tasks created within this many days (Task has no failure timestamp)

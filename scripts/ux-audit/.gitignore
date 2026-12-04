@@ -1,0 +1,3 @@
+# Local-only state: source snapshot, session keys, downloaded axe-core, screenshots.
+.cache/
+out/

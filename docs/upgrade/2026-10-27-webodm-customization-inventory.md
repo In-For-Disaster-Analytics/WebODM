@@ -78,6 +78,13 @@ Navigation (stable IDs):
 - [OPS-05 — Restore missing application logo after media loss](#ops-05)
 - [UI-01 — Theme color normalization and invalid-value handling](#ui-01)
 - [UI-02 — Processing UUID visibility and console diagnostics](#ui-02)
+- [UX-01 — Share popup: explicit public link, no embed code](#ux-01)
+- [UX-02 — Edit rights for writes on nested task routes](#ux-02)
+- [UX-04 — Edit task form (umbrella)](#ux-04)
+- [UX-07 — Map component (umbrella)](#ux-07)
+- [UX-08 — New task panel: escaped GCP file errors](#ux-08)
+- [UX-09 — CORS allow-list and SameSite session cookie](#ux-09)
+- [UX-10 — Plugin API: wait for every listener's reply](#ux-10)
 
 <a id="auth-01"></a>
 
@@ -690,6 +697,266 @@ Navigation (stable IDs):
 - **Upgrade checks:** Verify WebODM ID versus remote UUID display and console correlation; retain useful diagnostics without exposing tokens or sensitive paths in logs.
 - **Upgrade disposition:** Unreviewed.
 
+## UI/UX remediation entries (December 2026)
+
+These entries record changes to upstream WebODM files made under the
+[UI/UX audit remediation plan](../design/2026-12-04-ui-ux-audit-remediation.md). IDs are
+assigned when the change is made; gaps in the numbering are IDs the plan reserved for a
+later release. Each entry names the fork regions inside the upstream file, so an upstream
+merge can keep them. Evidence is the plan's workstream commits on the release branch and
+the workstream's issue on the fork.
+
+<a id="ux-01"></a>
+
+### UX-01 — Share popup: explicit public link, no embed code
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** Opening Share no longer makes a task or project public. A private item
+  says who can see it and what a public link exposes, with a "Create public link" button.
+  The option labels explain "Public link" and "Allow edits". The HTML embed code is hidden.
+  Failed share requests now show an error.
+- **Why:** Audit finding share-1: opening the popup sent `public: true` without asking. The
+  embed code stays hidden until framed views render read-only (plan, Open question 1).
+- **How:** Upstream file. Fork regions: the `SHOW_EMBED_CODE` constant (marked with a fork
+  comment) and its use on the iframe field; the removed auto-enable block in
+  `componentDidMount`; the `.share-private` block and help text in `render`;
+  `.fail(this.handleApiFail)` in both toggles (upstream passed a function that never
+  called the handler).
+- **Source:** [app/static/app/js/components/SharePopup.jsx](../../app/static/app/js/components/SharePopup.jsx), [app/static/app/js/components/tests/SharePopup.test.jsx](../../app/static/app/js/components/tests/SharePopup.test.jsx).
+- **Upgrade checks:** Opening Share on a private item sends no request and leaves it
+  private; "Create public link" makes it public; the embed field stays hidden while
+  `SHOW_EMBED_CODE` is false. If upstream stops auto-enabling sharing, drop that region.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-02"></a>
+
+### UX-02 — Edit rights for writes on nested task routes
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** Every POST, PUT, PATCH or DELETE on a task's nested API routes (core and
+  plugin) needs edit rights (`change_project`), even on a public task. Two kinds of route
+  are exceptions. Routes that only produce a download or a preview stay open to anyone who
+  can view the task, with a limit of 30 requests a minute for callers without edit rights.
+  Routes that start server jobs (contours, object detection) are the same, but only for
+  signed-in users (SEC-8; the tools are hidden from signed-out visitors by UX-12).
+  Overlay and saved-3D-view edits follow the task's "Allow edits" setting.
+- **Why:** Audit finding SEC-2: `get_and_check_task` skips the permission check for public
+  tasks, so routes without their own check (CKAN publishing, plugin exports) were writable
+  by anyone, signed in or not.
+- **How:** Upstream file `app/api/tasks.py`. Fork region: one import and one call,
+  `check_task_write_access(self, request, task)`, at the end of
+  `TaskNestedView.get_and_check_task`. The rules and the route lists live in the fork
+  module `app/api/task_write_access.py`, keyed by dotted class name, so no other upstream
+  file changes. `app/tests/test_task_write_access.py` fails when a new write route is not
+  classified.
+- **Source:** [app/api/tasks.py](../../app/api/tasks.py), [app/api/task_write_access.py](../../app/api/task_write_access.py), [app/tests/test_task_write_access.py](../../app/tests/test_task_write_access.py).
+- **Upgrade checks:** Run `app.tests.test_task_write_access`; classify any new route it
+  reports. Check that a signed-out caller gets 404 from an edit route on a public task, and
+  that the download routes still work for public viewers.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-03"></a>
+
+### UX-03 — Task list item (umbrella)
+
+- **State:** Partly present. Release 1 region 1 is in place (WS0.2, issue #62). Later
+  regions are planned for Release 2 (WS0.5, WS0.6, WS1.2 and WS1.7).
+- **What it does:** (1) Cancel asks first and says what is lost. For a task that runs
+  through Tapis (it has `tapis-*` options), it names the Lonestar6 job and the place in the
+  queue. Cancel is styled as a default button, not a primary one. In the ⋯ menu it moved
+  from the top, directly above Edit, to the bottom group after the divider, next to Delete.
+- **Why:** (1) Audit finding recover-10: one click on the menu's first item cancelled a
+  queued or running Lonestar6 job without asking.
+- **How:** Upstream file. Fork regions: (1) the `TaskCancel` import; `confirm:
+  TaskCancel.confirmText(task)` and `btn-default` on the expanded row's Cancel button; in
+  the menu, the `cancelable` flag (marked with a fork comment), the divider condition
+  `cancelable || hasPermission("delete")`, and the Cancel entry after the divider. The
+  confirmation texts live in the fork module `classes/TaskCancel.js`.
+- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/TaskCancel.js](../../app/static/app/js/classes/TaskCancel.js), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
+- **Upgrade checks:** On a running Tapis task, Cancel in the menu sits after the divider
+  and asks before sending anything; dismissing the question sends no request.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-04"></a>
+
+### UX-04 — Edit task form (umbrella)
+
+- **State:** Present (Release 1: region 1 in WS0.1, issue #61; region 2 in WS0.4, issue #64).
+- **What it does:** (1) Shows the TAS allocation service's error text as plain text.
+  (2) Starts the form on a processing node chosen in a fixed order: when editing, the
+  task's own node; the registered ClusterODX (`default` in the node API, UX-11); the node
+  last used in the browser; a Tapis node; then the shortest queue with the node ID
+  breaking ties.
+- **Why:** (1) Audit finding SEC-3: the service's error text reached an HTML error area
+  unescaped. (2) Audit finding setup-3: upstream started a new task on the node last used
+  in the browser or, with none, on the first node listed ("auto" names no node), and
+  re-picked at random among the shortest queues when editing a task with automatic node
+  choice. So a task could land on node-odx-1, which has no `tapis-*` options, and the
+  wizard then dropped its Compute step.
+- **How:** Upstream file, already carrying the fork's allocation controls (HPC-01). Fork
+  regions: (1) `Utils.escapeHtml(response.error)` in the allocation lookup's failure path.
+  (2) The `ProcessingNodeChoice` import; `default` in the node list mapping; in
+  `loadProcessingNodes`, the "no enabled node" check and one call to
+  `ProcessingNodeChoice.choose`, replacing upstream's random pick and its edit-mode
+  branch. The order lives in the fork module `classes/ProcessingNodeChoice.js`. Unlike
+  upstream, a task with automatic node choice keeps its node while that node is online,
+  and a last-used node that is offline or no longer listed is skipped.
+- **Source:** [app/static/app/js/components/EditTaskForm.jsx](../../app/static/app/js/components/EditTaskForm.jsx), [app/static/app/js/classes/ProcessingNodeChoice.js](../../app/static/app/js/classes/ProcessingNodeChoice.js), [app/static/app/js/classes/tests/ProcessingNodeChoice.test.js](../../app/static/app/js/classes/tests/ProcessingNodeChoice.test.js).
+- **Upgrade checks:** An allocation error containing markup is shown as text. Run the
+  ProcessingNodeChoice and EditTaskForm Jest tests; if upstream changes how it picks a
+  node, keep the fixed order.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-07"></a>
+
+### UX-07 — Map component (umbrella)
+
+- **State:** Partly present. Release 1 region 1 is in place; region 2 (fullscreen, WS1.4)
+  is planned for Release 2.
+- **What it does:** (1) Sets the layer popup's title as text.
+- **Why:** (1) Audit finding SEC-5: the title comes from tile metadata, which can include a
+  task name, and was inserted as HTML.
+- **How:** Upstream file. Fork regions: (1) the popup template has an empty `.title`
+  element, filled with `textContent` after the popup is created.
+- **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx).
+- **Upgrade checks:** A task named with markup shows that markup as text in the layer popup.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-08"></a>
+
+### UX-08 — New task panel: escaped GCP file errors
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** Escapes the errors from parsing a GCP file before listing them, and
+  joins them without stray commas.
+- **Why:** Audit finding SEC-3: parse errors can repeat text from the uploaded file and were
+  inserted as HTML.
+- **How:** Upstream file. Fork region: the error list is built with the escaping
+  `Utils.html` template tag (one import added).
+- **Source:** [app/static/app/js/components/NewTaskPanel.jsx](../../app/static/app/js/components/NewTaskPanel.jsx).
+- **Upgrade checks:** A GCP file whose errors contain markup lists them as text.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-09"></a>
+
+### UX-09 — CORS allow-list and SameSite session cookie
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** Other sites can no longer make requests with a signed-in user's cookie
+  and read the answers. Cross-origin callers must be listed in `WO_CORS_ALLOWED_ORIGINS`
+  (comma-separated `scheme://host[:port]`, empty by default) and authenticate with a token.
+  The session cookie is `SameSite=Lax`. Rate limits identify signed-out callers by the
+  address the nearest trusted proxy saw (`WO_NUM_PROXIES`, default 1).
+- **Why:** Audit finding SEC-6: upstream allows every origin with credentials and leaves
+  the cookie's SameSite attribute unset.
+- **How:** Upstream file `webodm/settings.py`. Fork region: a block right after upstream's
+  CORS lines that sets `CORS_ORIGIN_ALLOW_ALL = False`, `CORS_ORIGIN_WHITELIST` from the
+  environment, `CORS_ALLOW_CREDENTIALS = False` and `SESSION_COOKIE_SAMESITE = 'Lax'`. It
+  sits before the `local_settings` and `settings_override` imports, so those still win.
+  `docker-compose.yml` passes the variable to the web and worker containers. A malformed
+  origin stops startup (`corsheaders.E013`). A second block, right after the
+  `REST_FRAMEWORK` dict, sets `REST_FRAMEWORK['NUM_PROXIES']` from `WO_NUM_PROXIES`
+  (also passed by `docker-compose.yml`). Without it DRF reads the whole
+  `X-Forwarded-For` header, which a caller can change on every request (security review
+  of UX-02). 1 fits WebODM's own nginx; production, behind a host nginx, needs 2.
+- **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [app/tests/test_cors_settings.py](../../app/tests/test_cors_settings.py), [app/tests/test_task_write_access.py](../../app/tests/test_task_write_access.py).
+- **Upgrade checks:** Run `app.tests.test_cors_settings` and `app.tests.test_task_write_access`. A request from an unlisted origin
+  gets no `Access-Control-Allow-Origin`; no response carries
+  `Access-Control-Allow-Credentials`. Check the cookie names if upstream moves to
+  `CORS_ALLOWED_ORIGINS` (django-cors-headers 3.5 and later).
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-10"></a>
+
+### UX-10 — Plugin API: wait for every listener's reply
+
+- **State:** Present (Release 1, found while checking WS0.1; issue #61).
+- **What it does:** A plugin trigger, such as the task action buttons, now delivers one
+  reply per listener. A listener whose dependencies fail to load, or that throws, still
+  replies (with nothing) and logs the error; the other listeners still run.
+- **Why:** Upstream removed the reply listener right after the first reply of any trigger.
+  A plugin that loads a bundle before replying (the CKAN "Publish to CKAN" button) lost to
+  one that replies at once (Guided GCPs), so the CKAN button was missing on the first task
+  opened after a page load. A reply for one row could also end another row's wait.
+- **How:** Upstream file `app/static/app/js/classes/plugins/ApiFactory.js`. Fork regions,
+  both marked: the trigger counts the listeners when it fires and removes its reply
+  listener after that many replies with its own placeholder; the dependency branch has a
+  `.catch` that replies `undefined`, and the plain-callback branch a `try`/`catch` that
+  does the same; the reply counter is decremented in a `finally`, so a trigger callback
+  that throws does not keep the reply listener.
+- **Source:** [app/static/app/js/classes/plugins/ApiFactory.js](../../app/static/app/js/classes/plugins/ApiFactory.js), [app/static/app/js/classes/plugins/tests/ApiFactory.test.js](../../app/static/app/js/classes/plugins/tests/ApiFactory.test.js).
+- **Upgrade checks:** Run the ApiFactory Jest test. With Guided GCPs and CKAN enabled,
+  open a completed task right after loading the dashboard: both buttons appear.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-11"></a>
+
+### UX-11 — Processing-node API: default node flag
+
+- **State:** Present (Release 1, WS0.4, issue #64).
+- **What it does:** Each node in `/api/processingnodes/` carries `default`, true for the
+  registered ClusterODX: the node `WO_CLUSTERODM_URL` names, by hostname and port. New
+  tasks start on it (UX-04 region 2).
+- **Why:** Audit finding setup-3; see UX-04. Will asked on 2026-12-04 that new tasks start
+  on the registered ClusterODX.
+- **How:** Upstream file `app/api/processingnodes.py`. Fork region: `is_primary_clusterodm_node`
+  added to the `nodeodm.models` import, and a `default` method field on
+  `ProcessingNodeSerializer`. The rule is the fork's existing `is_primary_clusterodm_node`
+  in `nodeodm/models.py`.
+- **Source:** [app/api/processingnodes.py](../../app/api/processingnodes.py), [nodeodm/models.py](../../nodeodm/models.py), [app/tests/test_default_node.py](../../app/tests/test_default_node.py).
+- **Upgrade checks:** Run `app.tests.test_default_node`. The node list still includes
+  `default` after an upstream change to the serializer.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-12 — Contours and object detection only for signed-in users
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** The contours and object-detection plugins serve their scripts only to
+  signed-in users, so signed-out visitors of a public task's map do not see either tool.
+  Their API routes refuse signed-out callers (UX-02, SIGNED_IN level).
+- **Why:** Audit finding SEC-8: both tools start server jobs, and a public task let anyone
+  start them. Will decided on 2026-12-04 that they need sign-in.
+- **How:** Upstream files `coreplugins/contours/plugin.py` and `coreplugins/objdetect/plugin.py`.
+  Fork region in each: a `serve_public_assets(self, request)` override, the upstream plugin
+  hook for this, returning `request.user.is_authenticated`. Plugin scripts are included on
+  every page, so signed-out pages get a 404 for those two script files.
+- **Source:** [coreplugins/contours/plugin.py](../../coreplugins/contours/plugin.py), [coreplugins/objdetect/plugin.py](../../coreplugins/objdetect/plugin.py), [app/api/task_write_access.py](../../app/api/task_write_access.py), [app/tests/test_task_write_access.py](../../app/tests/test_task_write_access.py).
+- **Upgrade checks:** Run `app.tests.test_task_write_access` and the `ws01` group of
+  `scripts/ux-audit/checks.py`. Keep the override if upstream reworks either plugin.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-13 — Public pages in a frame render as for a signed-out visitor
+
+- **State:** Present (Release 1, WS0.3, issue #63).
+- **What it does:** A public map requested inside a frame (`Sec-Fetch-Dest: iframe`) gets
+  the permissions a signed-out visitor would, so it offers no edit controls there, even to
+  the task's editors.
+- **Why:** Will allowed the DSO CKAN portal to frame the public map and 3D pages
+  (2026-12-04). CKAN is on the same site as WebODM, so an editor's session cookie reaches
+  the framed page. This is also the condition for showing the Share embed code again.
+- **How:** Upstream file `app/views/public.py`. Fork region: one import and two calls, in
+  `handle_map`, that pass `page_user(request)` instead of `request.user` to
+  `get_permissions`. The rule lives in the fork module `app/views/framed.py`.
+- **Source:** [app/views/public.py](../../app/views/public.py), [app/views/framed.py](../../app/views/framed.py), [app/tests/test_framed_public_pages.py](../../app/tests/test_framed_public_pages.py), [setup.sh](../../setup.sh).
+- **Upgrade checks:** Run `app.tests.test_framed_public_pages`. If upstream adds a public
+  view that passes the viewer's permissions, route it through `page_user` too.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-14 — Host names from a setting
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** `ALLOWED_HOSTS` comes from `WO_ALLOWED_HOSTS` (comma-separated). Unset
+  means `*`, as upstream. Production lists `webodm.tacc.utexas.edu`, `localhost` and
+  `127.0.0.1`; requests with any other `Host` get 400.
+- **Why:** Audit finding SEC-10; Will chose to fix it in Release 1 (2026-12-04).
+- **How:** Upstream file `webodm/settings.py`: the `ALLOWED_HOSTS` line, marked
+  `Fork (UX-14, SEC-10)`. `docker-compose.yml` passes the variable to the web and worker
+  containers.
+- **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [app/tests/test_cors_settings.py](../../app/tests/test_cors_settings.py).
+- **Upgrade checks:** Run `app.tests.test_cors_settings`. Keep the line if upstream changes
+  its `ALLOWED_HOSTS` default.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -711,3 +978,4 @@ Navigation (stable IDs):
 ## Review record
 
 - 2026-10-27: Created from local Git/source evidence at the recorded baseline. No upgrade dispositions approved yet.
+- 2026-12-04: Added the UI/UX remediation entries (UX-nn) for upstream files changed in Release 1.

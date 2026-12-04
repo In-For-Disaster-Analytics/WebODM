@@ -1,0 +1,512 @@
+"""Release checks on the local stack, one group per workstream.
+
+Each check prints PASS or FAIL; the script exits 1 if any fails. Screenshots
+go to out/checks/. Checks that change data (a task's name or visibility) put it
+back afterwards.
+
+    .cache/venv/bin/python checks.py            # all groups
+    .cache/venv/bin/python checks.py ws01       # one group
+
+Roles are the seeded ones (stack/seed.py): researcher owns Bastrop, editor
+can change it, viewer can only view it, other has no access, None is signed
+out.
+"""
+import json
+import os
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote, unquote, urlencode, urlparse
+
+from capture import PHOTOS, open_project, open_task
+from lib import HPC_MISSING, OUT, base, browser, seed, shot, task_path
+
+OUT_CHECKS = os.path.join(OUT, 'checks')
+CSRF = 'a' * 32 + 'B' * 32  # matches the csrftoken cookie lib.browser sets
+results = []
+
+
+def check(name, ok, detail=''):
+    results.append((name, bool(ok)))
+    print(('PASS ' if ok else 'FAIL ') + name + (' -- ' + str(detail) if detail and not ok else ''))
+
+
+def api(page, method, path, data=None):
+    """Call the API with the page's session; returns (status, parsed body or None)."""
+    r = page.request.fetch(base() + path, method=method, fail_on_status_code=False, max_redirects=0,
+                           headers={'X-CSRFToken': CSRF, 'Referer': base() + '/',
+                                    'Content-Type': 'application/json'},
+                           data=json.dumps(data) if data is not None else None)
+    try:
+        body = r.json()
+    except Exception:
+        body = None
+    return r.status, body
+
+
+def task_api(key):
+    t = seed()['tasks'][key]
+    return '/api/projects/{}/tasks/{}/'.format(t['project'], t['task']), t['task']
+
+
+# --- WS0.1: security, sharing and publishing -------------------------------
+
+def ws01_login():
+    payload = '<img src=x onerror="window.__xss=1">'
+    with browser(None) as page:
+        page.goto(base() + '/login/?' + urlencode({'oauth_error': payload,
+                                                   'oauth_error_description': payload}))
+        alert = page.locator('.alert-danger', has_text='OAuth2 Error')
+        alert.first.wait_for(timeout=10000)
+        text = alert.first.inner_text()
+        check('SEC-1 login error is shown as text', payload in text and page.evaluate('window.__xss') is None, text)
+
+        r = page.request.get(base() + '/auth/tapis/?next=' + quote('https://evil.example/x'), max_redirects=0)
+        location = unquote(r.headers.get('location', ''))
+        check('SEC-4 sign-in drops an off-site next', 'evil.example' not in location, location)
+
+
+def ws01_popup_name():
+    path, _ = task_api('ridge_v1')
+    payload = 'Ridge <img src=x onerror="window.__xss5=1">'
+    with browser('researcher') as page:
+        _, task = api(page, 'GET', path)
+        old_name = task['name']
+        api(page, 'PATCH', path, {'name': payload})
+        try:
+            page.goto(base() + task_path('ridge_v1'))
+            page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+            page.wait_for_timeout(1000)
+            box = page.locator('.leaflet-container').first.bounding_box()
+            page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+            page.wait_for_selector('.leaflet-popup .title', timeout=10000)
+            title = page.locator('.leaflet-popup .title').first.inner_text()
+            check('SEC-5 layer popup shows the task name as text',
+                  payload in title and page.evaluate('window.__xss5') is None, title)
+        finally:
+            api(page, 'PATCH', path, {'name': old_name})
+
+
+def _open_share(page):
+    patches = []
+    page.on('request', lambda r: patches.append(r.url) if r.method == 'PATCH' else None)
+    page.goto(base() + task_path('ridge_v1'))
+    page.locator('button.shareButton').first.click()
+    page.locator('.sharePopup').first.wait_for(timeout=10000)
+    page.wait_for_timeout(1000)
+    return patches
+
+
+def ws01_share():
+    path, _ = task_api('ridge_v1')
+    for role in ('researcher', 'editor', 'viewer'):
+        with browser(role) as page:
+            patches = _open_share(page)
+            popup = page.locator('.sharePopup').first
+            _, task = api(page, 'GET', path)
+            check('share-1 opening Share changes nothing ({})'.format(role),
+                  not patches and task['public'] is False, patches)
+            check('share-1 private task offers "Create public link" ({})'.format(role),
+                  popup.locator('.share-private button', has_text='Create public link').is_visible())
+            if role == 'researcher':
+                shot(page, 'ws01-share-private', selector='.sharePopupContainer', out=OUT_CHECKS)
+
+            if role == 'viewer':
+                popup.locator('.share-private button').click()
+                page.wait_for_timeout(1500)
+                _, task = api(page, 'GET', path)
+                check('share-1 a viewer cannot make the task public, and sees why',
+                      task['public'] is False and popup.locator('.alert-warning').first.is_visible())
+                shot(page, 'ws01-share-viewer-error', selector='.sharePopupContainer', out=OUT_CHECKS)
+
+            if role == 'researcher':
+                popup.locator('.share-private button').click()
+                page.wait_for_timeout(1500)
+                _, task = api(page, 'GET', path)
+                embed_visible = popup.locator('label', has_text='HTML iframe').is_visible()
+                check('share-1 "Create public link" makes the task public', task['public'] is True)
+                check('share-1 embed code is hidden', not embed_visible)
+                shot(page, 'ws01-share-public', selector='.sharePopupContainer', out=OUT_CHECKS)
+                popup.locator('.checkbox label', has_text='Public link').click()
+                page.wait_for_timeout(1500)
+                _, task = api(page, 'GET', path)
+                check('share-1 unticking "Public link" makes it private again', task['public'] is False)
+            if task['public']:  # never leave the seed changed
+                with browser('researcher') as owner:
+                    api(owner, 'PATCH', path, {'public': False})
+
+
+def ws01_write_access():
+    """Per role: who gets past the access check (anything but 404) on write routes."""
+    private_path, private_id = task_api('ridge_v1')
+    public_path, public_id = task_api('public')
+    # EDIT route: chat/confirm answers 403 (no conversation) once past the access check.
+    confirm = '/api/plugins/ckan/task/{}/chat/confirm'
+    # PUBLIC_EDIT route: the saved 3D view; 400 for the empty body once past the check.
+    scene = '{}3d/scene'
+    # VIEW route: volume measurement; 400 for the empty body once past the check.
+    volume = '/api/plugins/measure/task/{}/volume'
+    expected = {
+        # role: (private EDIT, private VIEW, public EDIT, public PUBLIC_EDIT, public VIEW)
+        'researcher': (True, True, True, True, True),
+        'editor': (True, True, False, False, True),
+        'viewer': (False, True, False, False, True),
+        'other': (False, False, False, False, True),
+        None: (False, False, False, False, True),
+    }
+    for role, want in expected.items():
+        with browser(role) as page:
+            if role is None:
+                # Plugin routes go through Django's CSRF check; anyone can get a token,
+                # so a signed-out caller is tested with one.
+                host = base().split('//', 1)[1].split(':')[0]
+                page.context.add_cookies([{'name': 'csrftoken', 'value': CSRF, 'domain': host, 'path': '/'}])
+            got = (
+                api(page, 'POST', confirm.format(private_id), {'thread_id': 'x'})[0],
+                api(page, 'POST', volume.format(private_id), {})[0],
+                api(page, 'POST', confirm.format(public_id), {'thread_id': 'x'})[0],
+                api(page, 'POST', scene.format(public_path), {})[0],
+                api(page, 'POST', volume.format(public_id), {})[0],
+            )
+            passed = tuple(code != 404 for code in got)
+            check('SEC-2 write access as {}'.format(role or 'signed out'), passed == want,
+                  'status codes {} expected past-check {}'.format(got, want))
+
+
+def ws01_signed_out_tools():
+    """Contours and object detection need sign-in (Will, 2026-12-04). On a public
+    task's map a signed-out visitor gets neither tool, and the API refuses; a signed-in
+    user without access to the project gets both. The API call uses an invalid layer,
+    so no job runs."""
+    _, public_id = task_api('public')
+    tools = '.leaflet-control-contours, .leaflet-control-objdetect'
+    generate = '/api/plugins/contours/task/{}/contours/generate'.format(public_id)
+    for role in (None, 'other'):
+        with browser(role) as page:
+            if role is None:
+                host = base().split('//', 1)[1].split(':')[0]
+                page.context.add_cookies([{'name': 'csrftoken', 'value': CSRF, 'domain': host, 'path': '/'}])
+            page.goto(base() + '/public/task/{}/map/'.format(public_id))
+            page.wait_for_selector('.leaflet-container', timeout=15000)
+            page.wait_for_timeout(4000)
+            shown = page.locator(tools).count()
+            code, body = api(page, 'POST', generate, {'layer': 'none'})
+            shot(page, 'ws01-tools-' + (role or 'signed-out'), out=OUT_CHECKS)
+        if role is None:
+            check('signed out: no contours or detection tool on a public map', shown == 0, shown)
+            check('signed out: the contours API asks to sign in', code in (401, 403) and
+                  (body or {}).get('detail') == 'Sign in to use this tool.', (code, body))
+        else:
+            check('signed in: both tools on a public map', shown == 2, shown)
+            check('signed in: the contours API gets past the check', code == 200, (code, body))
+
+
+def ws01_ckan_panel():
+    """The publish panel asks before making a private task public. The agent is
+    stubbed in the browser; the stack's agent address never resolves."""
+    path, task_id = task_api('ridge_v1')
+    confirm_bodies = []
+
+    def fulfill(route, body, code=200):
+        route.fulfill(status=code, content_type='application/json', body=json.dumps(body))
+
+    with browser('researcher') as page:
+        page.route('**/api/plugins/ckan/task/*/chat/start', lambda r: fulfill(
+            r, {'thread_id': 'thread-local', 'status': 'completed',
+                'message': '## Proposed metadata\n- **Title:** Bastrop ridge'}, 201))
+        page.route('**/api/plugins/ckan/task/*/chat/confirm', lambda r: (
+            confirm_bodies.append(r.request.post_data), fulfill(r, {'status': 'publishing'}, 202)))
+        page.route('**/api/plugins/ckan/task/*/publish-status', lambda r: fulfill(
+            r, {'status': 'publishing', 'message': 'Creating CKAN dataset record…'}))
+        row = open_task(page, api(page, 'GET', path)[1]['name'])
+        row.locator('button', has_text='Publish to CKAN').first.click()
+        page.locator('text=Confirm & Publish').wait_for(timeout=10000)
+        consent = page.locator('label', has_text='Publishing makes this task public')
+        confirm = page.locator('button', has_text='Confirm & Publish')
+        check('share-2 private task shows the make-public checkbox', consent.is_visible())
+        check('share-2 Confirm waits for the checkbox', confirm.is_disabled())
+        shot(page, 'ws01-ckan-consent', out=OUT_CHECKS)
+        consent.locator('input').check()
+        check('share-2 Confirm is enabled once ticked', confirm.is_enabled())
+        confirm.click()
+        page.wait_for_timeout(1000)
+        sent = json.loads(confirm_bodies[0]) if confirm_bodies else {}
+        check('share-2 confirm sends make_public', sent.get('make_public') is True, sent)
+
+
+# --- WS0.2: no accidental starts or cancels --------------------------------
+
+TASK_CREATE = re.compile(r'/api/projects/\d+/tasks/?$')
+
+
+def _wizard(page, project='Montreal church'):
+    """Opens the new-task wizard with the test images. Task-creating POSTs are
+    aborted and recorded in the returned list, so no task is made."""
+    posts = []
+
+    def block(route):
+        if route.request.method == 'POST':
+            posts.append(route.request.url)
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route(TASK_CREATE, block)
+    page.goto(base() + '/dashboard/', wait_until='networkidle')
+    item = page.locator('.project-list-item', has_text=project)
+    with page.expect_file_chooser() as fc:
+        item.locator('button', has_text='Select Images and GCP').click()
+    fc.value.set_files(PHOTOS)
+    page.wait_for_selector('.task-wizard .output-select-step', timeout=30000)
+    page.wait_for_timeout(1500)
+    return posts
+
+
+def _to_last_step(page):
+    steps = page.locator('.wizard-steps li').all_inner_texts()
+    for _ in range(len(steps) - 2):
+        page.locator('.wizard-next').click()
+        page.wait_for_timeout(1200)
+    return steps
+
+
+def _current_step(page):
+    return page.locator('.wizard-steps li[aria-current="step"]').inner_text().strip()
+
+
+def ws02_double_click():
+    with browser('researcher') as page:
+        posts = _wizard(page)
+        steps = _to_last_step(page)
+        page.locator('.wizard-next').dblclick()
+        page.wait_for_timeout(2500)
+        check('setup-1 a double-click on Next reaches Review without starting',
+              not posts and 'Review' in _current_step(page), (posts, _current_step(page)))
+        shot(page, 'ws02-wizard-review', full=True, out=OUT_CHECKS)
+        check('setup-1 the wizard has a Compute step (Lonestar6 node)', any('Compute' in s for s in steps), steps)
+
+        page.wait_for_timeout(600)
+        page.locator('.task-wizard button', has_text='Start').first.dblclick()
+        page.wait_for_timeout(2500)
+        check('setup-1 a double-click on Start submits once', len(posts) == 1, posts)
+
+
+def ws02_hpc_missing():
+    with browser('researcher', hpc=HPC_MISSING) as page:
+        posts = _wizard(page)
+        _to_last_step(page)
+        page.locator('.wizard-next').click()
+        page.wait_for_timeout(1500)
+        start = page.locator('.task-wizard button', has_text='Start').first
+        check('setup-4 Start is disabled while HPC access is missing', start.is_disabled())
+        check('setup-4 the wizard says why', page.locator('.wizard-hpc-missing').is_visible())
+        shot(page, 'ws02-wizard-hpc-missing', full=True, out=OUT_CHECKS)
+        start.click(force=True)
+        page.wait_for_timeout(1500)
+        check('setup-4 clicking the disabled Start sends nothing', not posts, posts)
+
+
+def ws02_cancel():
+    cancels = []
+
+    def block(route):
+        cancels.append(route.request.url)
+        route.abort()
+
+    for task, words in (('Creek bed elevation', 'the work done so far'), ('South slope', 'place in the queue')):
+        with browser('researcher') as page:
+            page.route('**/cancel/', block)
+            dialogs = []
+            page.on('dialog', lambda d: (dialogs.append(d.message), d.dismiss()))
+            open_project(page)
+            row = page.locator('.task-list-item', has=page.locator('.name-link', has_text=task)).first
+            row.locator('button.task-actions').click()
+            menu = row.locator('.dropdown-menu-right')
+            items = [t.strip() for t in menu.locator('li').all_inner_texts()]
+            divider = menu.locator('li.divider').count()
+            labels = [t for t in items if t]
+            check('recover-10 Cancel is in the bottom group of the menu ({})'.format(task),
+                  divider == 1 and 'Cancel' in labels and labels.index('Cancel') >= len(labels) - 2, labels)
+            if task == 'Creek bed elevation':
+                shot(page, 'ws02-task-menu', selector='.task-list-item:has-text("Creek bed elevation") .dropdown-menu-right', out=OUT_CHECKS)
+            menu.locator('a', has_text='Cancel').click()
+            page.wait_for_timeout(1000)
+            check('recover-10 Cancel asks first and names what is lost ({})'.format(task),
+                  len(dialogs) == 1 and 'Lonestar6' in dialogs[0] and words in dialogs[0], dialogs)
+            check('recover-10 dismissing the question cancels nothing ({})'.format(task), not cancels, cancels)
+
+
+def ws02_splat_stop():
+    submitted = (datetime.now(timezone.utc) - timedelta(minutes=95)).isoformat()
+    run = {'id': 'r1', 'state': 'running', 'active': True, 'is_owner': True, 'error': '', 'phase': 'training',
+           'progress': None, 'created_at': submitted, 'owner_signed_in': True, 'settings': {}, 'pinned': False}
+    stops = []
+
+    def fulfill(route, body):
+        route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
+
+    def runs(route):
+        if route.request.method == 'GET':
+            fulfill(route, {'enabled': True, 'run': run, 'runs': [run], 'active_run_id': None})
+        else:
+            route.continue_()
+
+    def stop(route):
+        stops.append(route.request.url)
+        fulfill(route, {'run': dict(run, state='canceled', active=False)})
+
+    with browser('researcher') as page:
+        page.route(re.compile(r'/splats/runs(\?.*)?$'), runs)
+        page.route('**/splats/runs/r1/cancel', stop)
+        row = open_task(page, 'Ridge north')
+        row.locator('.action-buttons button', has_text='Splats').first.click()
+        page.wait_for_timeout(3000)
+        page.locator('.splat-tabs a', has_text='Train').first.click()
+        button = page.locator('button.splat-stop')
+        check('view-4 the button reads "Stop training…"', button.is_visible() and button.inner_text().strip() == 'Stop training…',
+              button.all_inner_texts())
+        button.click()
+        text = page.locator('.splat-stop-confirm').inner_text()
+        check('view-4 Stop asks first and names the elapsed time', 'submitted about 1 h 35 min ago' in text and not stops, text)
+        shot(page, 'ws02-splat-stop', selector='.splats-dialog .modal-dialog', out=OUT_CHECKS)
+        page.locator('button.splat-stop-no').click()
+        check('view-4 "Keep training" changes nothing', not stops and page.locator('button.splat-stop').is_visible())
+        page.locator('button.splat-stop').click()
+        page.locator('button.splat-stop-yes').click()
+        page.wait_for_timeout(1500)
+        check('view-4 "Stop training" sends one cancel', len(stops) == 1, stops)
+
+
+# --- WS0.3: frame header ---------------------------------------------------
+
+def _report_frame(frame_options):
+    """Opens a task's in-app PDF report with the given X-Frame-Options on every
+    page and download, as the host nginx adds it in production (the local stack
+    has no host nginx). Returns (frame URL, refusal messages)."""
+    def add_header(route):
+        response = route.fetch()
+        route.fulfill(response=response, headers=dict(response.headers, **{'x-frame-options': frame_options}))
+
+    with browser('researcher') as page:
+        refused = []
+        page.on('console', lambda m: refused.append(m.text[:200]) if 'X-Frame-Options' in m.text else None)
+        page.route(re.compile(r'^' + re.escape(base()) + r'/(?!static/)'), add_header)
+        row = open_task(page, 'Ridge north')
+        row.locator('.action-buttons button', has_text='Report').first.click()
+        page.wait_for_selector('.pdf-popup iframe', timeout=10000)
+        page.wait_for_timeout(3000)
+        frame = page.locator('.pdf-popup iframe').element_handle().content_frame()
+        shot(page, 'ws03-report-' + frame_options.lower(), out=OUT_CHECKS)
+        return frame.url, refused
+
+
+def ws03_report_frame():
+    """Needs a browser with a PDF viewer (full Chromium; see the README)."""
+    url, refused = _report_frame('DENY')
+    check('nav-1 reproduced: with DENY (production today) the report frame is refused',
+          refused and 'report.pdf' not in url, (url, refused))
+    url, refused = _report_frame('SAMEORIGIN')
+    check('nav-1 with SAMEORIGIN the report loads in its frame',
+          not refused and 'report.pdf' in url, (url, refused))
+
+
+CKAN_ORIGIN = 'https://ckan.tacc.utexas.edu'
+
+
+def _framed_public_map(parent_origin):
+    """Shows the public task's map in an iframe on a page at parent_origin, with the
+    frame headers the host nginx sends (setup.sh: the public map and 3D pages name the
+    CKAN portal and send no X-Frame-Options; everything else is SAMEORIGIN). Returns
+    (whether the map loaded in the frame, refusal messages)."""
+    _, public_id = task_api('public')
+    url = base() + '/public/task/{}/map/'.format(public_id)
+    public_page = re.compile(r'^/public/task/[0-9a-f-]+/(map|3d)/$')
+
+    def nginx_headers(route):
+        response = route.fetch()
+        headers = {k: v for k, v in response.headers.items()
+                   if k.lower() not in ('x-frame-options', 'content-security-policy')}
+        if public_page.match(urlparse(route.request.url).path):
+            headers['content-security-policy'] = "frame-ancestors 'self' " + CKAN_ORIGIN
+        else:
+            headers['x-frame-options'] = 'SAMEORIGIN'
+            headers['content-security-policy'] = "frame-ancestors 'self'"
+        route.fulfill(response=response, headers=headers)
+
+    # The local stack is plain http inside this https page, so the browser logs mixed-content
+    # warnings for the map's images; production is https throughout. Only refusals count.
+    preview = '<html><body><iframe id="preview" src="{}" width="1200" height="760"></iframe></body></html>'
+    with browser(None) as page:
+        refused = []
+        page.on('console', lambda m: refused.append(m.text[:200])
+                if 'frame-ancestors' in m.text or 'X-Frame-Options' in m.text else None)
+        page.route(re.compile(r'^' + re.escape(base()) + r'/(?!static/)'), nginx_headers)
+        page.route(parent_origin + '/preview', lambda route: route.fulfill(
+            status=200, content_type='text/html', body=preview.format(url)))
+        page.goto(parent_origin + '/preview')
+        page.wait_for_timeout(8000)
+        loaded = page.frame_locator('#preview').locator('.leaflet-container').count() > 0
+        shot(page, 'ws03-preview-' + urlparse(parent_origin).hostname.split('.')[0], out=OUT_CHECKS)
+        return loaded, refused
+
+
+def ws03_ckan_preview():
+    """CKAN resource previews may show the public map and 3D pages (Will, 2026-12-04)."""
+    loaded, refused = _framed_public_map(CKAN_ORIGIN)
+    check('CKAN preview shows the public map in its frame', loaded and not refused, refused)
+    loaded, refused = _framed_public_map('https://other.example.org')
+    check('another site cannot frame the public map', not loaded and refused, refused)
+
+
+# --- WS0.4: default processing node ----------------------------------------
+
+def _wizard_steps_with_plain_node(plain_is_default=False):
+    """The wizard's steps when the node list starts with a plain node (no tapis-*
+    options) on a shorter queue, as node-odx-1 can in production. Upstream started a
+    new task on the first listed node. The node is added in the browser only;
+    nothing is submitted."""
+    def add_node(route):
+        nodes = route.fetch().json()
+        plain = dict(nodes[0], id=999, hostname='node-odx-1', label='node-odx-1', queue_count=0,
+                     available_options=[o for o in nodes[0]['available_options'] if not o['name'].startswith('tapis-')],
+                     default=plain_is_default)
+        for n in nodes:
+            n['queue_count'] = max(n['queue_count'], 2)
+        route.fulfill(status=200, content_type='application/json', body=json.dumps([plain] + nodes))
+
+    with browser('researcher') as page:
+        page.route(re.compile(r'/api/processingnodes/\?'), add_node)
+        _wizard(page)
+        return page.locator('.wizard-steps li').all_inner_texts()
+
+
+def ws04_default_node():
+    runs = [_wizard_steps_with_plain_node() for _ in range(5)]
+    check('setup-3 with a plain node on a shorter queue, the wizard starts on the Tapis node (5 of 5)',
+          all(any('Compute' in s for s in steps) for steps in runs), runs)
+    steps = _wizard_steps_with_plain_node(plain_is_default=True)
+    check('setup-3 the registered ClusterODX (default) wins over the Tapis order', not any('Compute' in s for s in steps), steps)
+
+
+GROUPS = {
+    'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
+    'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
+    'ws03': [ws03_report_frame, ws03_ckan_preview],
+    'ws04': [ws04_default_node],
+}
+
+
+def main(names):
+    for name in names or list(GROUPS):
+        for fn in GROUPS[name]:
+            try:
+                fn()
+            except Exception as e:  # a broken check is a failed check
+                check(fn.__name__ + ' ran', False, repr(e)[:300])
+    failed = [n for n, ok in results if not ok]
+    print('{} passed, {} failed'.format(len(results) - len(failed), len(failed)))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
