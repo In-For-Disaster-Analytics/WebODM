@@ -23,6 +23,7 @@ import PdfPopup from './PdfPopup';
 import TaskCancel from '../classes/TaskCancel'; // fork (UX-03)
 import TaskFailureAdvice from './TaskFailureAdvice'; // fork (UX-03)
 import TaskStatus from './TaskStatus'; // fork (UX-29)
+import TaskNodeRequests from '../classes/TaskNodeRequests'; // fork (UX-32)
 import { unitSystem } from '../classes/Units';
 import { _, interpolate } from '../classes/gettext';
 
@@ -584,6 +585,7 @@ class TaskListItem extends React.Component {
 
   render() {
     const task = this.state.task;
+    const nodeNotices = TaskNodeRequests.forTask(task); // Fork (UX-32)
     const name = task.name !== null ? task.name : interpolate(_("Task #%(number)s"), { number: task.id });
     const imported = task.import_url !== "";
 
@@ -826,6 +828,8 @@ class TaskListItem extends React.Component {
                     maximumLines={500}
                     /> : ""}
 
+              {nodeNotices.map(n => <div key={n.key} className="task-warning node-request-notice"><i className="fa fa-exclamation-triangle"></i> {n.text}</div>) /* Fork (UX-32) */}
+
               {/* Fork (UX-03, WS1.2): failure advice and error details, replacing the console-only hints */}
               {task.status === statusCodes.FAILED ?
               <TaskFailureAdvice task={task} optionsDocsLink={window.__taskOptionsDocsLink || ""} /> : ""}
@@ -883,7 +887,10 @@ class TaskListItem extends React.Component {
     let statusLabel = "";
     let showEditLink = false;
 
-    if (task.last_error){
+    if (nodeNotices.length > 0){
+      statusIcon = "fa fa-exclamation-triangle fa-fw";
+      statusLabel = getStatusLabel(nodeNotices[0].short, 'neutral');
+    }else if (task.last_error){
       statusLabel = getStatusLabel(task.last_error, 'error', undefined, _("Failed"));
     }else if (!task.processing_node && !imported && this.props.hasPermission("change") && task.status !== statusCodes.COMPLETED){
       statusLabel = getStatusLabel(_("Set a processing node"), 'neutral', undefined, _("Set node"));

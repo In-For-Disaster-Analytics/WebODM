@@ -12,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from urllib.parse import urlparse, urlencode
 
 from webodm import settings
+from nodeodm.node_requests import is_tapis_backed_node, service_headers, NodeAuthRefused  # Fork (UX-32, UX-33)
 
 import json
 import re
@@ -142,10 +143,12 @@ class ProcessingNode(models.Model):
             return False
 
     def api_client(self, timeout=30, jwt_token=None):
-        if jwt_token:
+        tapis_backed = is_tapis_backed_node(self)  # Fork (UX-32)
+        if jwt_token or tapis_backed:
             # Create a custom Node wrapper that includes JWT token support
             from nodeodm.jwt_node_wrapper import JWTNodeWrapper
-            return JWTNodeWrapper(self.hostname, self.port, self.token, timeout, jwt_token)
+            return JWTNodeWrapper(self.hostname, self.port, self.token, timeout, jwt_token, tapis_backed=tapis_backed,
+                                  primary_node=is_primary_clusterodm_node(self))
         else:
             # Handle HTTPS for port 443 (ClusterODM)
             if self.port == 443:
@@ -155,6 +158,22 @@ class ProcessingNode(models.Model):
                 return JWTNodeWrapper(self.hostname, self.port, self.token, timeout, None)
             else:
                 return Node(self.hostname, self.port, self.token, timeout)
+
+    def _service_request_options(self):
+        """requests keyword arguments for a server-side call made outside the node wrapper (UX-33)."""
+        headers = service_headers(primary=is_primary_clusterodm_node(self),
+                                  scheme='https' if self.port == 443 else 'http')
+        return {'headers': headers, 'allow_redirects': False} if headers else {'headers': headers}
+
+    @staticmethod
+    def _task_handle(api_client, uuid):
+        """
+        The node's handle for a task. Tapis-backed nodes get a handle that makes no info
+        request, for the calls (cancel, remove, restart, output, download) that do not need one.
+        """
+        if getattr(api_client, 'tapis_backed', False):  # Fork (UX-32)
+            return api_client.get_task(uuid, fetch_info=False)
+        return api_client.get_task(uuid)
 
     def get_available_options_json(self, pretty=False):
         """
@@ -262,7 +281,7 @@ class ProcessingNode(models.Model):
         """
         try:
             api_client = self.api_client(jwt_token=jwt_token)
-            result = api_client.get('/task/{}/tapis'.format(uuid))
+            result = api_client.get('/task/{}/tapis'.format(uuid), **self._service_request_options())
             return result if isinstance(result, dict) else None
         except Exception as e:
             logger.info("No Tapis job information for task {}: {}".format(uuid, str(e)))
@@ -298,6 +317,7 @@ class ProcessingNode(models.Model):
         """
         try:
             url, params = self._node_request_target('/task/{}/resume'.format(uuid), jwt_token)
+            # No service header here: this read is reachable by users who can only view the task
             res = requests.get(url, params=params, timeout=10)
             result = res.json() if res.status_code == 200 else None
             return result if isinstance(result, dict) else None
@@ -325,6 +345,9 @@ class ProcessingNode(models.Model):
         except requests.exceptions.RequestException as e:
             raise exceptions.NodeConnectionError(self._redact(e, jwt_token, self.token))
 
+        if res.status_code in (401, 403) and is_tapis_backed_node(self):  # Fork (UX-32)
+            raise NodeAuthRefused(res.status_code)
+
         try:
             result = res.json()
         except ValueError:
@@ -344,7 +367,7 @@ class ProcessingNode(models.Model):
         Useful for monitoring execution and to provide updates to the user.
         """
         api_client = self.api_client(jwt_token=jwt_token)
-        task = api_client.get_task(uuid)
+        task = self._task_handle(api_client, uuid)
         return task.output(line)
 
     def cancel_task(self, uuid, jwt_token=None):
@@ -352,7 +375,7 @@ class ProcessingNode(models.Model):
         Cancels a task (stops its execution, or prevents it from being executed)
         """
         api_client = self.api_client(jwt_token=jwt_token)
-        task = api_client.get_task(uuid)
+        task = self._task_handle(api_client, uuid)
         cancel_callable = getattr(task, 'cancel', None)
         if callable(cancel_callable):
             return cancel_callable()
@@ -368,7 +391,7 @@ class ProcessingNode(models.Model):
         Removes a task and deletes all of its assets
         """
         api_client = self.api_client(jwt_token=jwt_token)
-        task = api_client.get_task(uuid)
+        task = self._task_handle(api_client, uuid)
         return task.remove()
 
     def download_task_assets(self, uuid, destination, progress_callback, parallel_downloads=16, jwt_token=None):
@@ -376,7 +399,7 @@ class ProcessingNode(models.Model):
         Downloads a task asset
         """
         api_client = self.api_client(jwt_token=jwt_token)
-        task = api_client.get_task(uuid)
+        task = self._task_handle(api_client, uuid)
         return task.download_zip(destination, progress_callback, parallel_downloads=parallel_downloads)
 
     def restart_task(self, uuid, options=None, jwt_token=None):
@@ -385,7 +408,7 @@ class ProcessingNode(models.Model):
         """
 
         api_client = self.api_client(jwt_token=jwt_token)
-        task = api_client.get_task(uuid)
+        task = self._task_handle(api_client, uuid)
         return task.restart(self.options_list_to_dict(options))
 
     def delete(self, using=None, keep_parents=False):

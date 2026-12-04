@@ -24,6 +24,7 @@ OPTIONS = [
 ]
 NODE_UUID = "9ef37fe9-807c-45da-9276-63dc6ee96ab1"
 NEW_UUID = "11111111-2222-3333-4444-555555555555"
+USER_JWT = "user.jwt.token"
 TAPIS_OPTIONS = [{"name": "tapis-allocation"}, {"name": "rerun-from"}]
 
 
@@ -274,7 +275,9 @@ class TestResumeProcessing(VersionTestCase):
         self.version.save()
 
     def process(self, **resume_kwargs):
+        # A resume on a Tapis node needs the user's Tapis session (UX-32); these tests have one
         with patch.object(ProcessingNode, "is_online", return_value=True), \
+                patch.object(Task, "_get_tapis_jwt_token", return_value=USER_JWT), \
                 patch.object(ProcessingNode, "resume_task", **resume_kwargs) as resume:
             self.version.process()
         return resume
@@ -282,7 +285,7 @@ class TestResumeProcessing(VersionTestCase):
     def test_resume_stores_the_minted_uuid_and_resume_info(self):
         resume = self.process(return_value={"uuid": NEW_UUID, "resumedFromStage": "odm_dem",
                                             "resumeMode": "resume", "checkpointEngineVersion": "3.5.6"})
-        resume.assert_called_once_with(NODE_UUID, self.version.options, new_version=True, jwt_token=None)
+        resume.assert_called_once_with(NODE_UUID, self.version.options, new_version=True, jwt_token=USER_JWT)
         self.version.refresh_from_db()
         self.assertEqual(self.version.uuid, NEW_UUID)
         self.assertEqual(self.version.status, status_codes.QUEUED)
@@ -314,11 +317,13 @@ class TestResumeProcessing(VersionTestCase):
         self.assertNotEqual(self.version.status, status_codes.FAILED)
         self.assertEqual(self.version.uuid, "")
 
-    def test_expired_tapis_session_gets_the_restart_message(self):
+    def test_expired_tapis_session_asks_for_a_login_and_does_not_fail(self):
         self.process(side_effect=NodeResponseError("Your session has expired"))
         self.version.refresh_from_db()
-        self.assertEqual(self.version.status, status_codes.FAILED)
-        self.assertIn("Please refresh the page", self.version.last_error)
+        self.assertTrue(self.version.needs_tapis_login)
+        self.assertNotEqual(self.version.status, status_codes.FAILED)
+        self.assertIsNone(self.version.last_error)
+        self.assertIsNone(self.version.pending_action)
 
     def test_missing_uuid_in_answer_fails(self):
         self.process(return_value={})

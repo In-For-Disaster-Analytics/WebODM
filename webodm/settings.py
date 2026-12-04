@@ -512,6 +512,10 @@ CLUSTER_URL = ''
 # Optional link to a ClusterODM instance (used by UI for superusers)
 CLUSTERODM_URL = os.environ.get('WO_CLUSTERODM_URL', '')
 
+# Fork (UX-33): value sent in the X-ODX-Service header on server-side calls to the
+# Tapis-backed processing node (ClusterODX). Empty means the header is not sent.
+CLUSTERODX_SERVICE_SECRET = os.environ.get('WO_CLUSTERODX_SERVICE_SECRET', '').strip()
+
 # TAS service account used to resolve TACC allocations for Tapis-backed processing.
 TAS_URL = os.environ.get('WO_TAS_URL', os.environ.get('TAS_URL', ''))
 TAS_SERVICE_USERNAME = os.environ.get('WO_TAS_SERVICE_USERNAME', os.environ.get('TAS_SERVICE_USERNAME', ''))

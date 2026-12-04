@@ -1319,6 +1319,88 @@ the workstream's issue on the fork.
   test in `TaskListItem.test.jsx`.
 - **Upgrade disposition:** Unreviewed.
 
+### UX-31 — Node task id shown only to users who can change the task
+
+- **State:** Present (Maintenance: node request handling).
+- **What it does:** `TaskSerializer` returns the processing node's task id (`uuid`), the
+  one of the parent version (`parent_task_uuid`) and `resume_info.checkpoint_uuid` only to
+  users who can change the task's project. Everyone else, anonymous visitors of a public
+  task included, gets `""` (the value of a task with no node task yet). The task panel
+  already hides the "Processing UUID" row when the value is empty.
+- **Why:** Maintenance, 2026-12-04: the node task id is a working detail for the people who
+  run the task.
+- **How:** Upstream file `app/api/tasks.py`: `to_representation` on `TaskSerializer`
+  (marked `fork (UX-31)`) and a `context={'request': request}` argument on every
+  `TaskSerializer(...)` call. `app/views/public.py` passes the request the same way. The
+  rule lives in the fork module `app/api/task_node_ids.py`. A serializer built without a
+  request returns empty ids. The same ids are removed from `last_error` and the console
+  output for those users. A request may set `uuid` only to `""` or to its current value
+  (`validate_uuid`), and tasks cannot be sorted by the id fields.
+- **Source:** [app/api/tasks.py](../../app/api/tasks.py), [app/api/task_node_ids.py](../../app/api/task_node_ids.py), [app/views/public.py](../../app/views/public.py), [app/tests/test_task_node_ids.py](../../app/tests/test_task_node_ids.py).
+- **Upgrade checks:** Run `app.tests.test_task_node_ids`. A new place that serializes a
+  task must pass the request in the serializer context.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-32 — Requests to a Tapis-backed node: hold, not fail
+
+- **State:** Present (Maintenance: node request handling).
+- **What it does:** For tasks on a Tapis-backed node (the primary ClusterODM URL, or a node
+  that advertises `tapis-allocation`):
+  - A poll, output, download, cancel, remove or restart that the node declines (401, 403,
+    or a 404 that is not an unknown-task answer), or that fails with a 5xx or a network
+    error, never sets FAILED. A declined request leaves a notice for the task's editors
+    and the status as it is. 5xx and network errors are retried at the next tick.
+  - A submit, restart or resume with no usable Tapis session sets
+    `Task.needs_tapis_login` and keeps the status. A submit goes ahead by itself after the
+    user signs in; a restart or resume is tried again by the user.
+  - A cancel sets CANCELED only when the node answers success, or when there is no node
+    task. Otherwise `Task.cancel_requested_at` is set, the task row shows "Cancel not
+    confirmed", and the cancel is sent again at most once a minute. The cancel is not
+    carried on `pending_action`.
+  - A remove deletes the WebODM record only when the node confirms it or says it has no
+    such task.
+  - The download has no token-less retry after the real tokens.
+  - Nodes that are not Tapis-backed behave as before.
+- **Why:** Maintenance, 2026-12-04: a request that was not accepted should not change what
+  the task says it is.
+- **How:** New fields `Task.cancel_requested_at` and `Task.needs_tapis_login`
+  (migration `0065_task_node_request_states`). Upstream file `app/models/task.py`: small
+  call sites in `process()` marked `Fork (UX-32)` (submit, cancel, restart, resume,
+  remove, the resend step, the poll, one `except`). The rules live in the fork module
+  `app/services/node_requests.py`. The wrapper changes are in `nodeodm/jwt_node_wrapper.py`
+  (a fork file) and `nodeodm/node_requests.py`. `nodeodm/models.py` (upstream) changes in
+  `api_client`, `_task_handle` and the resume answer. The serializer adds the read-only
+  `node_notice`. The UI is `app/static/app/js/classes/TaskNodeRequests.js`, with a call
+  site in `TaskListItem.jsx`.
+- **Source:** [app/models/task.py](../../app/models/task.py), [app/services/node_requests.py](../../app/services/node_requests.py), [nodeodm/node_requests.py](../../nodeodm/node_requests.py), [nodeodm/jwt_node_wrapper.py](../../nodeodm/jwt_node_wrapper.py), [nodeodm/models.py](../../nodeodm/models.py), [app/migrations/0065_task_node_request_states.py](../../app/migrations/0065_task_node_request_states.py), [app/static/app/js/classes/TaskNodeRequests.js](../../app/static/app/js/classes/TaskNodeRequests.js), [app/tests/test_node_requests.py](../../app/tests/test_node_requests.py), [nodeodm/test_node_requests.py](../../nodeodm/test_node_requests.py).
+- **Upgrade checks:** Run `app.tests.test_node_requests`, `app.tests.test_task_versions`,
+  `python -m unittest nodeodm.test_node_requests` and the Jest suites `TaskNodeRequests`
+  and `TaskListItem`. Check that a new `pending_action` branch in `Task.process` keeps the
+  status when the node does not answer.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-33 — Service header on server-side node calls
+
+- **State:** Present (Maintenance: node request handling).
+- **What it does:** Worker calls to the node that `CLUSTERODM_URL` names (poll, output,
+  download, cancel, remove, restart and the task-job read) send the header
+  `X-ODX-Service: <value>`. The value is the setting `CLUSTERODX_SERVICE_SECRET`, read from
+  `WO_CLUSTERODX_SERVICE_SECRET`. Empty means the header is not sent. The value is only
+  placed in a header, never in a URL, a body or a log line. Sent to the configured
+  ClusterODX only, over https only, and those requests do not follow redirects. The
+  resume check, which web requests trigger, does not send it.
+- **Why:** Maintenance, 2026-12-04: WebODM identifies its own worker calls to the
+  configured node.
+- **How:** Upstream files `webodm/settings.py` (one setting, marked `Fork (UX-33)`) and
+  `docker-compose.yml` (the variable passed to the worker container only). The header
+  logic is `service_headers(primary=..., scheme=...)` in `nodeodm/node_requests.py` (both
+  arguments required), used by `nodeodm/jwt_node_wrapper.py` and one call site in
+  `nodeodm/models.py`.
+- **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [nodeodm/node_requests.py](../../nodeodm/node_requests.py), [nodeodm/models.py](../../nodeodm/models.py), [app/tests/test_node_requests.py](../../app/tests/test_node_requests.py).
+- **Upgrade checks:** Run `app.tests.test_node_requests` (`ServiceHeaderTests`). A new
+  worker call to the node should send `service_headers(...)` and not follow redirects.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -1350,3 +1432,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-24 to UX-28 for navigation and system pages: staff-only nodes, hidden Embeddings, Help and HPC access, error pages, "Hide", the About page and the Guided GCP 404 (WS1.5).
 - 2026-12-04: Added UX-29 and UX-30 for the task status display, the single Task ID and the advice layout (WS1.8); closed two unclosed rules in `fork.css`.
 - 2026-12-04: Added UX-22 for the HPC access status page, and pointed the sidebar's HPC access entry at it (WS1.5).
+- 2026-12-04: Added UX-31, UX-32 and UX-33 for the node request handling maintenance change.

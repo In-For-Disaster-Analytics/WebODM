@@ -1,0 +1,71 @@
+"""Who is shown a task's processing-node identifiers (fork, UX-31).
+
+A task carries the identifier its processing node gave it (`uuid`), the one of its
+parent version (`parent_task_uuid`) and the one of the checkpoint it resumed from
+(`resume_info.checkpoint_uuid`). `TaskSerializer` returns these only to users who
+can change the task's project. Everyone else, anonymous visitors of a public task
+included, gets `""` (the same value as a task that has no node task yet), and the
+same identifiers are removed from the task's error text and console output.
+
+The identifier can only come from the processing node's own answer, or from a copy
+of an editable task: a request may set `uuid` only to `""` or to its current value.
+"""
+
+NODE_ID_FIELDS = ('uuid', 'parent_task_uuid')
+HIDDEN_ORDERING_FIELDS = NODE_ID_FIELDS
+REMOVED = '[hidden]'
+
+
+def can_see_node_ids(request, project):
+    """True when the requesting user may change the project. No request: False."""
+    user = getattr(request, 'user', None)
+    if user is None or not user.is_authenticated:
+        return False
+
+    # A task list asks once per task; the answer is the same for the whole project.
+    memo = getattr(request, '_node_id_access', None)
+    if memo is None:
+        memo = {}
+        try:
+            request._node_id_access = memo
+        except AttributeError:
+            pass
+    key = project.pk
+    if key not in memo:
+        memo[key] = bool(user.has_perm('change_project', project))
+    return memo[key]
+
+
+def uuid_input_allowed(value, current=''):
+    """A request may set the node task id only to '' or to the value it already has."""
+    return value in ('', current)
+
+
+def node_ids_of(task):
+    """The node identifiers a task carries."""
+    resume_info = task.resume_info if isinstance(task.resume_info, dict) else {}
+    ids = [task.uuid, task.parent_task_uuid, resume_info.get('checkpoint_uuid')]
+    return [i for i in ids if isinstance(i, str) and i]
+
+
+def strip_node_ids(text, ids):
+    """Remove the identifiers from free text."""
+    if not isinstance(text, str):
+        return text
+    for node_id in ids:
+        text = text.replace(node_id, REMOVED)
+    return text
+
+
+def hide_node_ids(data, task):
+    """Blank the node identifiers in a serialized task, and remove them from its error text."""
+    ids = node_ids_of(task)
+    for name in NODE_ID_FIELDS:
+        if name in data:
+            data[name] = ''
+    resume_info = data.get('resume_info')
+    if isinstance(resume_info, dict) and 'checkpoint_uuid' in resume_info:
+        data['resume_info'] = {k: v for k, v in resume_info.items() if k != 'checkpoint_uuid'}
+    if 'last_error' in data:
+        data['last_error'] = strip_node_ids(data['last_error'], ids)
+    return data
