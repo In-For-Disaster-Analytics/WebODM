@@ -1,161 +1,168 @@
 {% extends "app/plugins/templates/base.html" %}
-{% load static %}
+{% load static i18n %}
 
 {% block content %}
 <link rel="stylesheet" href="/plugins/guidedgcp/workspace.css">
+{{ gcp_config|json_script:"gcp-config" }}
 <div id="guided-gcp" class="guided-gcp" data-task-id="{{ task_id|escape }}">
   <header class="gcp-heading">
     <div>
-      <a href="/dashboard/" class="gcp-back">&larr; Dashboard</a>
-      <h1>Guided GCPs</h1>
-      <p id="gcp-subtitle" class="text-muted">Loading task…</p>
+      <a href="/dashboard/" class="gcp-back">&larr; {% trans "Dashboard" %}</a>
+      <h1>{% trans "Guided GCPs" %}</h1>
+      <p id="gcp-subtitle" class="text-muted">{% trans "Loading task…" %}</p>
     </div>
     <span id="gcp-mode" class="gcp-mode"></span>
   </header>
 
   <div id="gcp-notice" class="gcp-notice" role="status" aria-live="polite" hidden></div>
+  <div id="gcp-link-panel" class="gcp-notice gcp-link-panel" role="status" hidden></div>
 
   <details id="gcp-howto" class="gcp-panel gcp-howto" open>
-    <summary>How this works</summary>
+    <summary>{% trans "How this works" %}</summary>
     <ol>
-      <li><strong>Add a point.</strong> Pick a spot you can recognise in the photos (a road marking, a corner) on the map, type in its coordinates, or import a survey CSV.</li>
-      <li><strong>Mark it in a photo.</strong> Open a photo below and click exactly where the point is. Mark it in a second photo taken from a clearly different angle, and the plugin can then predict where it appears in every other photo.</li>
-      <li><strong>Review the proposed marks.</strong> Accept proposals that sit on the right spot, drag any that are slightly off, and remove any that are wrong. Photos taken from almost the same position are grouped, so you only need to check one from each group.</li>
-      <li><strong>Save, apply, submit.</strong> Save keeps your work. Apply writes the GCP file to a task without processing it. Submit starts processing.</li>
+      <li>{% blocktrans %}<strong>Add a point.</strong> Pick a spot you can recognise in the photos (a road marking, a corner) on the map, type in its coordinates, or import a survey CSV.{% endblocktrans %}</li>
+      <li>{% blocktrans %}<strong>Mark it in a photo.</strong> Open a photo below and click exactly where the point is. Mark it in a second photo taken from a clearly different angle, and the plugin can then predict where it appears in every other photo.{% endblocktrans %}</li>
+      <li>{% blocktrans %}<strong>Review the proposed marks.</strong> Accept proposals that sit on the right spot, drag any that are slightly off, and remove any that are wrong. Photos taken from almost the same position are grouped, so you only need to check one from each group.{% endblocktrans %}</li>
+      <li>{% blocktrans %}<strong>Save, apply, submit.</strong> Save keeps your work. If any point has no height, press <strong>Fill missing heights</strong> first. Apply writes the GCP file to a task without processing it. Submit starts processing.{% endblocktrans %}</li>
     </ol>
-    <p class="gcp-help"><strong>Mark types:</strong> <em>Your mark</em> is a spot you clicked or dragged yourself. A <em>proposed</em> mark is the plugin's guess, and it is not saved until you accept it. An <em>accepted proposal</em> is a guess you approved. Your marks and accepted proposals go into the GCP file in exactly the same way. Only your own marks are used to make new guesses, so a slightly wrong proposal can't throw off the others. Dragging an accepted proposal makes it one of your marks.</p>
+    <p class="gcp-help">{% blocktrans %}<strong>Mark types:</strong> <em>Your mark</em> is a spot you clicked or dragged yourself. A <em>proposed</em> mark is the plugin's guess, and it is not saved until you accept it. An <em>accepted proposal</em> is a guess you approved. Your marks and accepted proposals go into the GCP file in exactly the same way. Only your own marks are used to make new guesses, so a slightly wrong proposal can't throw off the others. Dragging an accepted proposal makes it one of your marks. Marks on photos the 3D model did not use cannot be used for guesses.{% endblocktrans %}</p>
   </details>
 
   <div class="gcp-workspace">
     <aside class="gcp-sidebar">
       <section class="gcp-panel">
-        <h2>Coordinates</h2>
-        <label for="gcp-crs">Horizontal CRS</label>
+        <h2>{% trans "Coordinates" %}</h2>
+        <label for="gcp-crs">{% trans "Horizontal CRS" %}</label>
         <input id="gcp-crs" type="text" value="EPSG:4326" placeholder="EPSG:4326" autocomplete="off">
         <div class="gcp-grid-two">
-          <div><label for="gcp-vertical-datum">Elevation datum</label><select id="gcp-vertical-datum"><option value="unknown">Unknown / no elevation</option><option value="ellipsoidal">Ellipsoidal</option><option value="orthometric">Orthometric</option></select></div>
-          <div><label for="gcp-z-units">Elevation units</label><select id="gcp-z-units"><option value="unknown">Unknown / no elevation</option><option value="m">Meters</option><option value="ft">Feet</option></select></div>
+          <div><label for="gcp-vertical-datum">{% trans "Elevation datum" %}</label><select id="gcp-vertical-datum"><option value="unknown">{% trans "Not set" %}</option><option value="ellipsoidal">{% trans "Ellipsoidal" %}</option><option value="orthometric">{% trans "Orthometric" %}</option></select></div>
+          <div><label for="gcp-z-units">{% trans "Elevation units" %}</label><select id="gcp-z-units"><option value="unknown">{% trans "Not set" %}</option><option value="m">{% trans "Meters" %}</option><option value="ft">{% trans "Feet" %}</option></select></div>
         </div>
-        <p class="gcp-help">These are the point's real-world coordinates. Clicking the map fills in longitude and latitude (EPSG:4326). Leave elevation empty if you don't know it, or press <strong>Fill height</strong>. A point without a height corrects horizontal position only.</p>
+        <p class="gcp-help">{% blocktrans %}These are the point's real-world coordinates. Clicking the map fills in longitude and latitude (EPSG:4326). Leave elevation empty if you don't know it, or press <strong>Fill height</strong>. A point with no height goes into the GCP file with the height marked as unknown, so fill it in before you apply.{% endblocktrans %}</p>
         <div class="gcp-grid-two">
-          <div><label for="gcp-point-id">Point name</label><input id="gcp-point-id" type="text" maxlength="64" placeholder="GCP-1"></div>
-          <div><label for="gcp-role">Role</label><select id="gcp-role"><option value="gcp">Control</option><option value="checkpoint">Checkpoint</option></select></div>
-        </div>
-        <div class="gcp-grid-two">
-          <div><label for="gcp-x">X / longitude</label><input id="gcp-x" type="number" step="any" placeholder="-97.7"></div>
-          <div><label for="gcp-y">Y / latitude</label><input id="gcp-y" type="number" step="any" placeholder="30.3"></div>
+          <div><label for="gcp-point-id">{% trans "Point name" %}</label><input id="gcp-point-id" type="text" maxlength="64" placeholder="GCP-1"></div>
+          <div><label for="gcp-role">{% trans "Role" %}</label><select id="gcp-role"><option value="gcp">{% trans "Control" %}</option><option value="checkpoint">{% trans "Checkpoint" %}</option></select></div>
         </div>
         <div class="gcp-grid-two">
-          <div><label for="gcp-z">Elevation (optional)</label><input id="gcp-z" type="number" step="any" placeholder="Unknown"></div>
-          <div><label for="gcp-source">Source</label><select id="gcp-source"><option value="manual">Entered coordinates</option><option value="survey">Surveyed</option><option value="map">External basemap</option></select></div>
+          <div><label for="gcp-x">{% trans "X / longitude" %}</label><input id="gcp-x" type="number" step="any" placeholder="-97.7"></div>
+          <div><label for="gcp-y">{% trans "Y / latitude" %}</label><input id="gcp-y" type="number" step="any" placeholder="30.3"></div>
         </div>
-        <div id="gcp-height-row" hidden><button id="gcp-sample-height" type="button" class="btn btn-default btn-sm">Fill height</button><p id="gcp-height-hint" class="gcp-help">Looks up the ground height at this point: Texas Terrain lidar when it covers the point, otherwise this task's own surface model.</p><div id="gcp-height-choice" class="gcp-action-row" hidden></div></div>
-        <label for="gcp-source-detail">External source / vertical datum</label>
-        <input id="gcp-source-detail" type="text" maxlength="160" placeholder="Survey sheet, GNSS, map, height datum…">
-        <div class="gcp-action-row"><button id="gcp-add-point" type="button" class="btn btn-primary">Add point</button><button id="gcp-new-point" type="button" class="btn btn-default">New point</button></div>
+        <div class="gcp-grid-two">
+          <div><label for="gcp-z">{% trans "Elevation (optional)" %}</label><input id="gcp-z" type="number" step="any" placeholder="{% trans 'Unknown' %}"></div>
+          <div><label for="gcp-source">{% trans "Source" %}</label><select id="gcp-source"><option value="manual">{% trans "Typed in" %}</option><option value="survey">{% trans "Surveyed" %}</option><option value="map">{% trans "Basemap" %}</option></select></div>
+        </div>
+        <div id="gcp-height-row" hidden><button id="gcp-sample-height" type="button" class="btn btn-default btn-sm">{% trans "Fill height" %}</button><p id="gcp-height-hint" class="gcp-help">{% trans "Looks up the ground height at this point: Texas Terrain lidar when it covers the point, otherwise this task's own surface model." %}</p><div id="gcp-height-choice" class="gcp-action-row" hidden></div></div>
+        <label for="gcp-source-detail">{% trans "External source / vertical datum" %}</label>
+        <input id="gcp-source-detail" type="text" maxlength="160" placeholder="{% trans 'Survey sheet, GNSS, map, height datum…' %}">
+        <div class="gcp-action-row"><button id="gcp-add-point" type="button" class="btn btn-primary">{% trans "Add point" %}</button><button id="gcp-new-point" type="button" class="btn btn-default">{% trans "New point" %}</button></div>
       </section>
 
       <section class="gcp-panel">
-        <h2>Import survey CSV</h2>
-        <p class="gcp-help">Choose a UTF-8 CSV with point name, X/Y (or lon/lat), and optional Z and role columns. Preview the rows before adding them.</p>
-        <label for="gcp-csv-crs">CSV horizontal CRS</label>
+        <h2>{% trans "Import survey CSV" %}</h2>
+        <p class="gcp-help">{% trans "Choose a UTF-8 CSV with point name, X/Y (or lon/lat), and optional Z and role columns. Preview the rows before adding them." %}</p>
+        <label for="gcp-csv-crs">{% trans "CSV horizontal CRS" %}</label>
         <input id="gcp-csv-crs" type="text" value="EPSG:4326" placeholder="EPSG:4326">
-        <details class="gcp-csv-mapping"><summary>Map unusual CSV headers</summary>
-          <p class="gcp-help">Leave blank to detect common headers automatically. Enter the header names from your sheet for any columns that differ.</p>
+        <details class="gcp-csv-mapping"><summary>{% trans "Map unusual CSV headers" %}</summary>
+          <p class="gcp-help">{% trans "Leave blank to detect common headers automatically. Enter the header names from your sheet for any columns that differ." %}</p>
           <div class="gcp-grid-two">
-            <div><label for="gcp-csv-map-id">Point name column</label><input id="gcp-csv-map-id" type="text" placeholder="auto"></div>
-            <div><label for="gcp-csv-map-x">X / longitude column</label><input id="gcp-csv-map-x" type="text" placeholder="auto"></div>
-            <div><label for="gcp-csv-map-y">Y / latitude column</label><input id="gcp-csv-map-y" type="text" placeholder="auto"></div>
-            <div><label for="gcp-csv-map-z">Z / elevation column</label><input id="gcp-csv-map-z" type="text" placeholder="auto"></div>
-            <div><label for="gcp-csv-map-role">Role column</label><input id="gcp-csv-map-role" type="text" placeholder="auto"></div>
+            <div><label for="gcp-csv-map-id">{% trans "Point name column" %}</label><input id="gcp-csv-map-id" type="text" placeholder="{% trans 'auto' %}"></div>
+            <div><label for="gcp-csv-map-x">{% trans "X / longitude column" %}</label><input id="gcp-csv-map-x" type="text" placeholder="{% trans 'auto' %}"></div>
+            <div><label for="gcp-csv-map-y">{% trans "Y / latitude column" %}</label><input id="gcp-csv-map-y" type="text" placeholder="{% trans 'auto' %}"></div>
+            <div><label for="gcp-csv-map-z">{% trans "Z / elevation column" %}</label><input id="gcp-csv-map-z" type="text" placeholder="{% trans 'auto' %}"></div>
+            <div><label for="gcp-csv-map-role">{% trans "Role column" %}</label><input id="gcp-csv-map-role" type="text" placeholder="{% trans 'auto' %}"></div>
           </div>
         </details>
+        <label for="gcp-csv">{% trans "Survey CSV file" %}</label>
         <input id="gcp-csv" type="file" accept=".csv,text/csv">
-        <button id="gcp-preview" type="button" class="btn btn-default">Preview CSV</button>
+        <button id="gcp-preview" type="button" class="btn btn-default">{% trans "Preview CSV" %}</button>
         <div id="gcp-survey-preview" class="gcp-survey-preview" hidden></div>
       </section>
 
       <section class="gcp-panel">
-        <h2>Points <span id="gcp-point-count" class="gcp-count">0</span></h2>
-        <button id="gcp-fill-heights" type="button" class="btn btn-default btn-sm" hidden title="Look up a height for every control point that doesn't have one">Fill missing heights</button>
-        <div id="gcp-point-list" class="gcp-point-list" role="listbox" aria-label="Ground control points"></div>
+        <h2>{% trans "Points" %} <span id="gcp-point-count" class="gcp-count">0</span></h2>
+        <button id="gcp-fill-heights" type="button" class="btn btn-default btn-sm" hidden title="{% trans "Look up a height for every control point that doesn't have one" %}">{% trans "Fill missing heights" %}</button>
+        <ul id="gcp-point-list" class="gcp-point-list" aria-label="{% trans 'Ground control points' %}"></ul>
       </section>
     </aside>
 
     <main class="gcp-main">
       <section class="gcp-panel">
-        <div class="gcp-section-heading"><h2>External reference map</h2><span class="gcp-help">Map-picked coordinates are approximate</span></div>
+        <div class="gcp-section-heading"><h2>{% trans "External reference map" %}</h2><span class="gcp-help">{% trans "Map-picked coordinates are approximate" %}</span></div>
         <div class="gcp-map-toolbar">
-          <label for="gcp-basemap">Basemap</label>
-          <select id="gcp-basemap"><option value="esri">Esri Satellite</option><option value="osm">OpenStreetMap</option></select>
-          <label id="gcp-ortho-row" class="gcp-ortho-toggle" hidden><input id="gcp-ortho-toggle" type="checkbox"> Show task orthophoto context</label>
-          <button id="gcp-zoom-in" type="button" class="btn btn-default btn-sm" aria-label="Zoom in">+</button>
-          <button id="gcp-zoom-out" type="button" class="btn btn-default btn-sm" aria-label="Zoom out">−</button>
-          <label class="gcp-ortho-toggle"><input id="gcp-view-filter" type="checkbox"> Filter images to map view</label>
+          <label for="gcp-basemap">{% trans "Basemap" %}</label>
+          <select id="gcp-basemap">{% for basemap in gcp_config.basemaps %}<option value="{{ basemap.id }}">{{ basemap.name }}</option>{% endfor %}</select>
+          <label id="gcp-ortho-row" class="gcp-ortho-toggle" hidden><input id="gcp-ortho-toggle" type="checkbox"> {% trans "Show task orthophoto context" %}</label>
+          <button id="gcp-zoom-in" type="button" class="btn btn-default btn-sm" aria-label="{% trans 'Zoom in' %}">+</button>
+          <button id="gcp-zoom-out" type="button" class="btn btn-default btn-sm" aria-label="{% trans 'Zoom out' %}">&minus;</button>
+          <label class="gcp-ortho-toggle"><input id="gcp-view-filter" type="checkbox"> {% trans "Filter images to map view" %}</label>
           <span id="gcp-map-status" class="gcp-help"></span>
         </div>
-        <div id="gcp-map" class="gcp-map" role="img" aria-label="External reference map. Drag to pan; click to add an approximate point when the task orthophoto is hidden."><div id="gcp-map-tiles" class="gcp-map-tiles"></div><div id="gcp-map-orthophoto" class="gcp-map-orthophoto" hidden></div><svg id="gcp-map-footprints" class="gcp-map-footprints" aria-hidden="true"></svg><div id="gcp-map-markers" class="gcp-map-markers"></div></div>
+        <div id="gcp-map" class="gcp-map" role="img" aria-label="{% trans 'External reference map. Drag to pan; click to add an approximate point when the task orthophoto is hidden.' %}"><div id="gcp-map-tiles" class="gcp-map-tiles"></div><div id="gcp-map-orthophoto" class="gcp-map-orthophoto" hidden></div><svg id="gcp-map-footprints" class="gcp-map-footprints" aria-hidden="true"></svg><div id="gcp-map-markers" class="gcp-map-markers"></div></div>
         <p id="gcp-map-attribution" class="gcp-help"></p>
         <div id="gcp-view-panel" class="gcp-view-panel" hidden>
-          <div class="gcp-section-heading"><h3>Images that may cover this map view</h3><span id="gcp-view-count" class="gcp-count"></span></div>
+          <div class="gcp-section-heading"><h3>{% trans "Images that may cover this map view" %}</h3><span id="gcp-view-count" class="gcp-count"></span></div>
           <p id="gcp-view-reason" class="gcp-help"></p>
           <div id="gcp-view-images" class="gcp-view-images"></div>
         </div>
-        <p class="gcp-help">Click the satellite map to add a point at that spot. A map-picked point is only as accurate as the basemap, often a metre or more off, so it can line the model up with the map but can't prove the model is accurate. You can show the task orthophoto to compare, but hide it before clicking: coordinates have to come from the external map, not from this task. If the tiles don't load, type coordinates from another source instead.</p>
+        <p class="gcp-help">{% trans "Click the satellite map to add a point at that spot. A map-picked point is only as accurate as the basemap, often a metre or more off, so it can line the model up with the map but can't prove the model is accurate. You can show the task orthophoto to compare, but hide it before clicking: coordinates have to come from the external map, not from this task. If the tiles don't load, type coordinates from another source instead. Turn on “Filter images to map view” to see where the cameras were." %}</p>
       </section>
 
       <section class="gcp-panel">
-        <div class="gcp-section-heading"><h2>Image observations</h2><span id="gcp-observation-count" class="gcp-count">Choose a point</span></div>
-        <p class="gcp-help">These are the photos that probably contain the selected point. Click a crop to place your mark, or zoom in for detail. Card labels: <em>Your mark</em>, <em>Proposed</em> (not saved yet), <em>Accepted proposal</em>, or <em>No mark yet</em>.</p>
-        <p id="gcp-candidate-reason" class="gcp-help">Select a point to find likely overlapping images.</p>
-        <div class="gcp-image-search"><label for="gcp-image-query">Find any image</label><input id="gcp-image-query" type="search" placeholder="Search image filename"><button id="gcp-add-image" type="button" class="btn btn-default">Show image</button></div>
-        <div id="gcp-candidates" class="gcp-candidates"></div>
+        <div class="gcp-section-heading"><h2>{% trans "Image observations" %}</h2><span id="gcp-observation-count" class="gcp-count">{% trans "Choose a point" %}</span></div>
+        <p class="gcp-help">{% blocktrans %}These are the photos that probably contain the selected point. Click a crop to place your mark, or zoom in for detail. Card labels: <em>Your mark</em>, <em>Proposed</em> (not saved yet), <em>Accepted proposal</em>, or <em>No mark yet</em>.{% endblocktrans %}</p>
+        <p id="gcp-candidate-reason" class="gcp-help">{% trans "Select a point to find likely overlapping images." %}</p>
+        <div class="gcp-image-search"><label for="gcp-image-query">{% trans "Find any image" %}</label><input id="gcp-image-query" type="search" placeholder="{% trans 'Search image filename' %}"><button id="gcp-add-image" type="button" class="btn btn-default">{% trans "Show image" %}</button></div>
+        <div id="gcp-candidates" class="gcp-candidates" tabindex="-1"></div>
       </section>
 
       <section class="gcp-panel gcp-actions">
-        <h2>Save and process</h2>
-        <p class="gcp-help"><strong>Save draft</strong> keeps your points and marks so you can come back later. <strong>Export GCP file</strong> downloads gcp_list.txt and changes nothing. <strong>Apply to task</strong> writes the file into a task. On a completed task, Apply creates a new copy of it, with the same photos and the GCP file added, and leaves the original results untouched. Nothing is processed until you press <strong>Submit</strong>, which starts a processing run that uses compute time.</p>
+        <h2>{% trans "Save and process" %}</h2>
+        <p class="gcp-help">{% blocktrans %}<strong>Save draft</strong> keeps your points and marks so you can come back later. <strong>Export GCP file</strong> downloads gcp_list.txt and changes nothing. <strong>Apply to task</strong> writes the file into a task. On a completed task, Apply creates a new copy of it, with the same photos and the GCP file added, and leaves the original results untouched. Nothing is processed until you press <strong>Submit</strong>, which starts a processing run that uses compute time.{% endblocktrans %}</p>
         <p id="gcp-file-summary" class="gcp-help"></p>
-        <div class="gcp-action-row">
-          <button id="gcp-save" type="button" class="btn btn-primary">Save draft</button>
-          <button id="gcp-export" type="button" class="btn btn-default">Export GCP file</button>
-          <button id="gcp-apply" type="button" class="btn btn-warning">Apply to task</button>
+        <div id="gcp-heights-step" class="gcp-heights-step" hidden>
+          <p id="gcp-heights-text"></p>
+          <div class="gcp-action-row"><button id="gcp-fill-heights-step" type="button" class="btn btn-default">{% trans "Fill missing heights" %}</button></div>
         </div>
-        <label id="gcp-approx-confirm-row" hidden><input id="gcp-approx-confirm" type="checkbox"> I understand that map-picked or otherwise approximate coordinates may repeat or worsen positioning errors and cannot validate accuracy.</label>
+        <div class="gcp-action-row">
+          <button id="gcp-save" type="button" class="btn btn-primary">{% trans "Save draft" %}</button>
+          <button id="gcp-export" type="button" class="btn btn-default">{% trans "Export GCP file" %}</button>
+          <button id="gcp-apply" type="button" class="btn btn-warning">{% trans "Apply to task" %}</button>
+        </div>
+        <label id="gcp-approx-confirm-row" hidden><input id="gcp-approx-confirm" type="checkbox"> {% trans "I understand that map-picked or otherwise approximate coordinates may repeat or worsen positioning errors and cannot validate accuracy." %}</label>
         <div id="gcp-submit-panel" class="gcp-submit-panel" hidden>
           <p id="gcp-apply-result"></p>
-          <label><input id="gcp-compute-confirm" type="checkbox"> I understand that submission starts a processing run and may incur compute cost.</label>
-          <button id="gcp-submit" type="button" class="btn btn-danger">Submit processing task</button>
+          <label><input id="gcp-compute-confirm" type="checkbox"> {% trans "I understand that submission starts a processing run and may incur compute cost." %}</label>
+          <button id="gcp-submit" type="button" class="btn btn-danger">{% trans "Submit processing task" %}</button>
         </div>
       </section>
     </main>
   </div>
 </div>
-<div id="gcp-viewer" class="gcp-viewer" role="dialog" aria-modal="true" aria-labelledby="gcp-viewer-title" hidden>
+<div id="gcp-viewer" class="gcp-viewer" role="dialog" aria-modal="true" aria-labelledby="gcp-viewer-title" tabindex="-1" hidden>
   <div class="gcp-viewer-bar">
     <div class="gcp-viewer-title"><strong id="gcp-viewer-title"></strong><span id="gcp-viewer-status" class="gcp-viewer-status"></span></div>
     <div class="gcp-viewer-tools">
-      <button id="gcp-viewer-prev" type="button" class="btn btn-default btn-sm" title="Previous image (←)">&larr;</button>
+      <button id="gcp-viewer-prev" type="button" class="btn btn-default btn-sm" title="{% trans 'Previous image (←)' %}" aria-label="{% trans 'Previous image' %}">&larr;</button>
       <span id="gcp-viewer-index" class="gcp-viewer-index"></span>
-      <button id="gcp-viewer-next" type="button" class="btn btn-default btn-sm" title="Next image (→)">&rarr;</button>
-      <button id="gcp-viewer-todo" type="button" class="btn btn-default btn-sm" title="Jump to the next photo you haven't decided on yet, meaning it has no mark and you haven't removed its proposal (N)">Next to decide</button>
-      <button id="gcp-viewer-out" type="button" class="btn btn-default btn-sm" title="Zoom out (−)">−</button>
+      <button id="gcp-viewer-next" type="button" class="btn btn-default btn-sm" title="{% trans 'Next image (→)' %}" aria-label="{% trans 'Next image' %}">&rarr;</button>
+      <button id="gcp-viewer-todo" type="button" class="btn btn-default btn-sm" title="{% trans "Jump to the next photo you haven't decided on yet, meaning it has no mark and you haven't removed its proposal (N)" %}">{% trans "Next to decide" %}</button>
+      <button id="gcp-viewer-out" type="button" class="btn btn-default btn-sm" title="{% trans 'Zoom out (−)' %}" aria-label="{% trans 'Zoom out' %}">&minus;</button>
       <span id="gcp-viewer-zoom" class="gcp-viewer-index"></span>
-      <button id="gcp-viewer-in" type="button" class="btn btn-default btn-sm" title="Zoom in (+)">+</button>
-      <button id="gcp-viewer-fit" type="button" class="btn btn-default btn-sm" title="Fit image (0)">Fit</button>
-      <button id="gcp-viewer-native" type="button" class="btn btn-default btn-sm" title="Full resolution (1)">1:1</button>
-      <button id="gcp-viewer-goto" type="button" class="btn btn-default btn-sm" title="Center on the mark or suggestion">Go to mark</button>
-      <button id="gcp-viewer-accept" type="button" class="btn btn-success btn-sm" style="display: none" title="Keep the proposed mark as it is and go to the next undecided photo (A). Drag it first if it is slightly off.">Accept proposal</button>
-      <button id="gcp-viewer-reject" type="button" class="btn btn-default btn-sm" style="display: none" title="The point isn't at this spot, or isn't visible here. Leave this photo out of the GCP file (Delete)">Remove proposal</button>
-      <button id="gcp-viewer-remove" type="button" class="btn btn-default btn-sm" style="display: none" title="Delete the mark from this photo">Remove mark</button>
-      <button id="gcp-viewer-close" type="button" class="btn btn-primary btn-sm" title="Close (Esc)">Done</button>
+      <button id="gcp-viewer-in" type="button" class="btn btn-default btn-sm" title="{% trans 'Zoom in (+)' %}" aria-label="{% trans 'Zoom in' %}">+</button>
+      <button id="gcp-viewer-fit" type="button" class="btn btn-default btn-sm" title="{% trans 'Fit image (0)' %}">{% trans "Fit" %}</button>
+      <button id="gcp-viewer-native" type="button" class="btn btn-default btn-sm" title="{% trans 'Full resolution (1)' %}">1:1</button>
+      <button id="gcp-viewer-goto" type="button" class="btn btn-default btn-sm" title="{% trans 'Center on the mark or suggestion' %}">{% trans "Go to mark" %}</button>
+      <button id="gcp-viewer-accept" type="button" class="btn btn-success btn-sm" style="display: none" title="{% trans 'Keep the proposed mark as it is and go to the next undecided photo (A). Drag it first if it is slightly off.' %}">{% trans "Accept proposal" %}</button>
+      <button id="gcp-viewer-reject" type="button" class="btn btn-default btn-sm" style="display: none" title="{% trans "The point isn't at this spot, or isn't visible here. Leave this photo out of the GCP file (Delete)" %}">{% trans "Remove proposal" %}</button>
+      <button id="gcp-viewer-remove" type="button" class="btn btn-default btn-sm" style="display: none" title="{% trans 'Delete the mark from this photo' %}">{% trans "Remove mark" %}</button>
+      <button id="gcp-viewer-close" type="button" class="btn btn-primary btn-sm" title="{% trans 'Close (Esc)' %}">{% trans "Done" %}</button>
     </div>
   </div>
   <div id="gcp-viewer-viewport" class="gcp-viewer-viewport">
     <div id="gcp-viewer-stage" class="gcp-viewer-stage"><img id="gcp-viewer-base" alt="" draggable="false"><img id="gcp-viewer-hires" alt="" draggable="false" hidden></div>
     <div id="gcp-viewer-marks" class="gcp-viewer-marks"></div>
   </div>
-  <p id="gcp-viewer-hint" class="gcp-viewer-hint">Click the exact spot to place your mark, and drag a mark to move it. Scroll to zoom, drag the photo to pan. <kbd>A</kbd> accepts the proposal, <kbd>Delete</kbd> removes it, and both then jump to the next undecided photo. <kbd>N</kbd> skips ahead without deciding. <kbd>←</kbd>/<kbd>→</kbd> step through photos in order.</p>
+  <p id="gcp-viewer-hint" class="gcp-viewer-hint">{% blocktrans %}Click the exact spot to place your mark, and drag a mark to move it. Scroll to zoom, drag the photo to pan. <kbd>A</kbd> accepts the proposal, <kbd>Delete</kbd> removes it, and both then jump to the next undecided photo. <kbd>N</kbd> skips ahead without deciding. <kbd>←</kbd>/<kbd>→</kbd> step through photos in order.{% endblocktrans %}</p>
 </div>
 <script defer src="/plugins/guidedgcp/workspace.js"></script>
 {% endblock %}

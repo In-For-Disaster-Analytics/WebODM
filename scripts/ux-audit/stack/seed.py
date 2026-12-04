@@ -189,6 +189,49 @@ t8 = complete(task(p5, 'Public ridge', images=180))
 t8.public = True
 t8.save()
 
+# A Guided GCP demo (WS1.6): a completed task whose reconstruction positioned only three of
+# its six photos, a saved draft with one point marked on both kinds of photo, and a failed
+# copy that the draft was applied to. Real shot and camera data comes from the plugin's tests.
+from PIL import Image
+from rasterio.warp import transform as warp
+
+from app.plugins.functions import get_plugins_persistent_path
+from coreplugins.guidedgcp import tests_service as gcp_data
+
+p6 = Project.objects.create(owner=researcher, name='Guided GCP demo', description='Two-sided GCP workflow', tags='')
+for perm in ('view_project', 'change_project'):
+    assign_perm(perm, editor, p6)
+assign_perm('view_project', viewer, p6)
+gcp_task = task(p6, 'Boner Road survey', status=status_codes.COMPLETED, uuid='9a1c-gcp-source', images=6, epsg=32604)
+posed = sorted(gcp_data.REAL_SHOTS)
+unposed = ['DJI_20260409040301_0020_D.JPG', 'DJI_20260409040306_0021_D.JPG', 'DJI_20260409040311_0022_D.JPG']
+os.makedirs(gcp_task.task_path(), exist_ok=True)
+for i, name in enumerate(posed + unposed):
+    Image.new('RGB', (2048, 1534), (40 + 30 * i, 90 + 15 * i, 140 - 10 * i)).save(gcp_task.task_path(name), quality=40)
+os.makedirs(gcp_task.assets_path('odm_report'), exist_ok=True)
+os.makedirs(gcp_task.assets_path('entwine_pointcloud'), exist_ok=True)
+with open(gcp_task.assets_path('odm_report', 'shots.geojson'), 'w') as f:
+    json.dump({'type': 'FeatureCollection', 'features': [
+        {'type': 'Feature', 'properties': gcp_data._real_shot(name)} for name in posed]}, f)
+with open(gcp_task.assets_path('cameras.json'), 'w') as f:
+    json.dump({'dji m3m 2048 1534 brown 0.6666': gcp_data.REAL_CAMERA}, f)
+with open(gcp_task.assets_path('entwine_pointcloud', 'ept.json'), 'w') as f:
+    json.dump({'boundsConforming': [348684.0, 6742926.0, 12.0, 348722.0, 6742962.0, 34.0]}, f)
+lon, lat = warp('EPSG:32604', 'EPSG:4326', [gcp_data.REAL_WORLD[0]], [gcp_data.REAL_WORLD[1]])
+mark = lambda name, x, y, source='manual': {'filename': name, 'x': x, 'y': y, 'source': source}
+gcp_copy = task(p6, 'Boner Road survey - GCP', status=status_codes.FAILED, uuid='9a1c-gcp-copy', images=6,
+                last_error='Cannot process dataset', partial=False)
+draft = {'crs': 'EPSG:4326', 'vertical_datum': 'ellipsoidal', 'z_units': 'm', 'points': [
+    {'id': 'GCP-1', 'x': lon[0], 'y': lat[0], 'z': None, 'source': 'survey', 'source_detail': 'Survey sheet',
+     'role': 'gcp', 'rejected': [],
+     'observations': [mark(posed[0], *gcp_data.REAL_EXPECTED[posed[0]])] + [mark(n, 300 + 40 * i, 500) for i, n in enumerate(unposed)]},
+    {'id': 'GCP-2-with-a-long-name', 'x': lon[0] + 0.0004, 'y': lat[0] + 0.0003, 'z': 12.5, 'source': 'survey',
+     'source_detail': 'Survey sheet', 'role': 'gcp', 'rejected': [], 'observations': []}]}
+draft_file = get_plugins_persistent_path('guidedgcp', 'drafts', '{}.json'.format(gcp_task.id))
+os.makedirs(os.path.dirname(draft_file), exist_ok=True)
+with open(draft_file, 'w') as f:
+    json.dump({'revision': 'seeded-revision', 'draft': draft, 'applied_task_id': str(gcp_copy.id)}, f)
+
 # --- browser sessions per role, and IDs for the capture scripts -------------
 engine = import_module(settings.SESSION_ENGINE)
 
@@ -210,7 +253,8 @@ seed = {
     'base': os.environ.get('UX_AUDIT_BASE', ''),
     'sessions': {u.username: session(u) for u in (researcher, colleague, editor, viewer, other, staff)},
     'tasks': {'ridge_v1': ref(t1), 'ridge_v2': ref(t2), 'running': ref(t3), 'oom': ref(t5),
-              'church_no_mesh': ref(t6), 'shared': ref(t7), 'public': ref(t8)},
+              'church_no_mesh': ref(t6), 'shared': ref(t7), 'public': ref(t8),
+              'gcp': ref(gcp_task), 'gcp_copy': ref(gcp_copy)},
 }
 with open(os.path.join(CACHE, 'seed.json'), 'w') as f:
     json.dump(seed, f, indent=1)

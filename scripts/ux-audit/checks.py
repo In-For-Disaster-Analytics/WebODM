@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, unquote, urlencode, urlparse
 
 from capture import PHOTOS, open_project, open_task
-from lib import HPC_MISSING, OUT, base, browser, seed, shot, task_path
+from lib import HPC_MISSING, OUT, axe, base, browser, seed, shot, task_path
 
 OUT_CHECKS = os.path.join(OUT, 'checks')
 CSRF = 'a' * 32 + 'B' * 32  # matches the csrftoken cookie lib.browser sets
@@ -998,6 +998,206 @@ def ws15_about():
         shot(page, 'ws15-about', out=OUT_CHECKS)
 
 
+# --- WS1.6: Guided GCPs -------------------------------------------------------
+# The seeded "Boner Road survey" (stack/seed.py) is a completed task where the model
+# positioned 3 of 6 photos. Its saved point GCP-1 has one mark on a positioned photo and
+# three on photos the model did not use (gcp-2). The draft was applied to a failed copy.
+
+def _gcp_url(key='gcp'):
+    return '/plugins/guidedgcp/task/{}/'.format(seed()['tasks'][key]['task'])
+
+
+def _gcp_workspace(page, key='gcp'):
+    page.goto(base() + _gcp_url(key), wait_until='networkidle')
+    page.wait_for_selector('#gcp-subtitle:not(:has-text("Loading"))', timeout=20000)
+    page.wait_for_timeout(1500)
+
+
+def ws16_text_size():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        size = lambda sel: page.locator(sel).first.evaluate('e => parseFloat(getComputedStyle(e).fontSize)')
+        check('gcp-1 labels are at least 12 px', size('label[for=gcp-crs]') >= 12, size('label[for=gcp-crs]'))
+        check('gcp-1 help text is at least 12 px', size('.gcp-help') >= 12, size('.gcp-help'))
+        check('gcp-1 panel titles are larger than the input text', size('.gcp-panel h2') > size('#gcp-crs'),
+              (size('.gcp-panel h2'), size('#gcp-crs')))
+        height = page.locator('#gcp-point-list').evaluate('e => parseFloat(getComputedStyle(e).maxHeight)')
+        check('gcp-1 the point list can show more than 220 px', height > 220, height)
+        shot(page, 'ws16-workspace', full=True, out=OUT_CHECKS)
+
+
+def ws16_marks_used():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        reason = page.locator('#gcp-candidate-reason').inner_text()
+        check('gcp-2 the estimate says how many marks it used', 'Used 1 of your 4 marks' in reason, reason)
+        check('gcp-2 it says why the others were not used', '3 in photos the reconstruction did not position' in reason, reason)
+
+
+def ws16_heights_step():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        step = page.locator('#gcp-heights-step')
+        check('gcp-3 a point without a height shows the step before Apply', step.is_visible())
+        text = step.inner_text()
+        check('gcp-3 the step names the missing heights', '1 point has no height yet' in text, text)
+        before = page.evaluate("""() => !!(document.getElementById('gcp-heights-step').compareDocumentPosition(
+            document.getElementById('gcp-apply')) & Node.DOCUMENT_POSITION_FOLLOWING)""")
+        check('gcp-3 the step comes before the Apply button', before)
+        body = page.locator('#guided-gcp').inner_text()
+        check('gcp-3 nothing calls the draft a horizontal-only correction', 'horizontal position only' not in body)
+        shot(page, 'ws16-heights-step', selector='.gcp-actions', out=OUT_CHECKS)
+
+
+def ws16_copy_and_source():
+    with browser('researcher') as page:
+        _gcp_workspace(page, 'gcp_copy')
+        link = page.locator('#gcp-link-panel a[href="{}"]'.format(_gcp_url()))
+        check('gcp-4 a copy links back to the source draft', link.count() == 1 and page.locator('#gcp-link-panel').is_visible(),
+              page.locator('#gcp-link-panel').inner_text() if page.locator('#gcp-link-panel').count() else '')
+        _gcp_workspace(page)
+        panel = page.locator('#gcp-link-panel')
+        text = panel.inner_text()
+        check('gcp-4 the source shows the status of the copy', panel.is_visible() and 'Boner Road survey - GCP' in text and 'Failed' in text, text)
+        check('gcp-4 a failed copy offers Apply again and Restart',
+              panel.locator('button', has_text='Apply again').count() == 1 and panel.locator('button', has_text='Restart').count() == 1, text)
+        sent = {}
+
+        def fake_apply(route):
+            sent['apply'] = route.request.post_data
+            route.fulfill(status=200, content_type='application/json',
+                          body=json.dumps({'task_id': seed()['tasks']['gcp_copy']['task'], 'submittable': False, 'already_applied': False}))
+
+        def fake_restart(route):
+            sent['restart'] = route.request.url
+            route.fulfill(status=200, content_type='application/json', body='{"success": true}')
+        page.route('**/api/plugins/guidedgcp/task/*/apply', fake_apply)
+        page.route('**/tasks/*/restart/', fake_restart)
+        page.on('dialog', lambda d: d.accept())
+        panel.locator('button', has_text='Apply again').click()
+        page.wait_for_timeout(800)
+        check('gcp-4 Apply again asks the server for a new copy', '"reapply": true' in (sent.get('apply') or '').replace('":true', '": true'), sent)
+        panel.locator('button', has_text='Restart').click()
+        page.wait_for_timeout(800)
+        check('gcp-4 Restart calls the task restart route', sent.get('restart', '').endswith('/restart/'), sent)
+        shot(page, 'ws16-source-panel', selector='#gcp-link-panel', out=OUT_CHECKS)
+
+
+def _gcp_entry_buttons(role):
+    """Task name -> whether its expanded row offers Guided GCPs."""
+    found = {}
+    with browser(role) as page:
+        open_project(page, 'Bastrop County wildfire survey')
+        rows = page.locator('.task-list-item')
+        for i in range(rows.count()):
+            row = rows.nth(i)
+            name = row.locator('.name-link').first.inner_text()
+            row.locator('.name-link').first.click()
+            page.wait_for_timeout(1800)
+            found[name] = found.get(name, False) or row.locator('a[href*="/plugins/guidedgcp/task/"]').count() > 0
+    return found
+
+
+def ws16_entry_button():
+    owner = _gcp_entry_buttons('researcher')
+    check('gcp-5 completed tasks offer Guided GCPs', owner.get('Ridge north: orthophoto + 3D') is True, owner)
+    check('gcp-5 a new task offers it', owner.get('Upload in progress') is True, owner)
+    hidden = ['Creek bed elevation', 'South slope', 'East burn scar', 'West plots', 'Test run (canceled)']
+    check('gcp-5 running, queued, failed and canceled tasks do not', all(owner.get(n) is False for n in hidden), owner)
+    check('gcp-5 an editor still sees it', _gcp_entry_buttons('editor').get('Ridge north: orthophoto + 3D') is True)
+    viewer = _gcp_entry_buttons('viewer')
+    check('gcp-5 a view-only user does not', viewer and not any(viewer.values()), viewer)
+
+
+def ws16_viewer_focus():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        button = page.locator('.gcp-candidate button', has_text='Zoom to mark').first
+        button.focus()
+        page.keyboard.press('Enter')
+        page.wait_for_selector('#gcp-viewer:not([hidden])')
+        inside = lambda: page.evaluate("() => document.getElementById('gcp-viewer').contains(document.activeElement)")
+        check('gcp-8 opening the viewer moves focus into it', inside())
+        stayed = []
+        for _ in range(45):
+            page.keyboard.press('Tab')
+            stayed.append(inside())
+        for _ in range(45):
+            page.keyboard.press('Shift+Tab')
+            stayed.append(inside())
+        check('gcp-8 Tab and Shift+Tab stay inside the viewer', all(stayed), stayed.count(False))
+        size = page.locator('.gcp-viewer-hint').evaluate('e => parseFloat(getComputedStyle(e).fontSize)')
+        check('gcp-8 the keyboard legend is at least 12 px', size >= 12, size)
+        shot(page, 'ws16-viewer', out=OUT_CHECKS)
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#gcp-viewer', state='hidden')
+        back = page.evaluate("() => document.activeElement && document.activeElement.textContent.trim()")
+        check('gcp-8 closing returns focus to the button that opened it', back == 'Zoom to mark', back)
+
+
+def ws16_map_markers():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        check('gcp-9 no camera dots without the map-view filter', page.locator('.gcp-map-marker.image').count() == 0)
+        marker = page.locator('.gcp-map-marker.point').first
+        box = marker.bounding_box()
+        check('gcp-9 point markers are at least 20 px', box and box['width'] >= 20, box)
+        check('gcp-9 point markers are labelled', 'GCP-1' in page.locator('.gcp-map-marker-label').first.inner_text())
+        page.locator('#gcp-view-filter').check()
+        page.wait_for_timeout(1200)
+        check('gcp-9 the filter shows the cameras', page.locator('.gcp-map-marker.image').count() > 0)
+        shot(page, 'ws16-map', selector='#gcp-map', out=OUT_CHECKS)
+        page.locator('#gcp-view-filter').uncheck()
+        page.wait_for_timeout(600)
+        check('gcp-9 the dots go away again', page.locator('.gcp-map-marker.image').count() == 0)
+
+
+def ws16_names_and_polish():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        names = page.locator('.gcp-point-select')
+        check('gcp-10 names stay on one line',
+              names.count() == 2 and all(names.nth(i).evaluate('e => e.getClientRects().length === 1 && e.scrollHeight <= e.clientHeight + 2')
+                                         and names.nth(i).evaluate('e => getComputedStyle(e).whiteSpace') == 'nowrap'
+                                         for i in range(names.count())))
+        options = page.locator('#gcp-vertical-datum option, #gcp-z-units option').all_inner_texts()
+        check('gcp-10 elevation options are short', options and max(len(o) for o in options) <= 12, options)
+        # Polish: a class that sets display must not defeat the hidden attribute.
+        hidden = page.evaluate("""() => ['gcp-ortho-row', 'gcp-height-choice', 'gcp-approx-confirm-row', 'gcp-submit-panel']
+            .map(id => { const e = document.getElementById(id); return [id, e.hidden, getComputedStyle(e).display]; })
+            .filter(x => x[1] && x[2] !== 'none')""")
+        check('polish hidden elements are not displayed', not hidden, hidden)
+        check('polish the point list is a plain list, not a listbox',
+              page.locator('#gcp-point-list').evaluate('e => e.tagName') == 'UL' and page.locator('[role=listbox]').count() == 0)
+        check('polish the CSV file input has a label', page.locator('label[for=gcp-csv]').count() == 1)
+        basemaps = page.locator('#gcp-basemap option').all_inner_texts()
+        check('polish the basemap list comes from the page config', basemaps == ['Esri Satellite', 'OpenStreetMap'], basemaps)
+        check('polish the heading and notices are templated text', 'How this works' in page.locator('#gcp-howto').inner_text())
+
+
+def ws16_contrast():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        bad = page.evaluate("""() => {
+            const lum = c => { const v = c.map(x => x / 255).map(x => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4));
+                               return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+            const rgb = s => s.match(/[\\d.]+/g).slice(0, 3).map(Number);
+            const out = [];
+            document.querySelectorAll('#guided-gcp .btn').forEach(b => {
+                if (!b.getClientRects().length) return;
+                const cs = getComputedStyle(b), a = lum(rgb(cs.color)), c = lum(rgb(cs.backgroundColor));
+                const r = (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05);
+                if (r < 4.5) out.push([b.textContent.trim().slice(0, 24), r.toFixed(2)]);
+            });
+            return out;
+        }""")
+        check('gcp-7 every button in the workspace has 4.5:1 text', not bad, bad)
+        result = axe(page, 'ws16-workspace', '#guided-gcp', out=OUT_CHECKS)
+        ids = {v['id'] for v in result}
+        check('gcp-7 axe finds no contrast failures in the workspace', 'color-contrast' not in ids, [v for v in result if v['id'] == 'color-contrast'])
+        check('gcp-7 axe finds no unlabelled field or empty listbox', not ids & {'label', 'aria-required-children'}, sorted(ids))
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
@@ -1008,6 +1208,8 @@ GROUPS = {
     'ws13': [ws13_new_wizard, ws13_no_nodes, ws13_edit, ws13_edit_full_restart],
     'ws14': [ws14_export_default, ws14_measure, ws14_fullscreen, ws14_map_types, ws14_missing_mesh, ws14_load_failures],
     'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about],
+    'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,
+             ws16_viewer_focus, ws16_map_markers, ws16_names_and_polish, ws16_contrast],
 }
 
 

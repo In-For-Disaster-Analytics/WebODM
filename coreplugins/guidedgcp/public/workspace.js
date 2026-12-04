@@ -31,7 +31,9 @@
         viewerIndex: $('gcp-viewer-index'), viewerZoom: $('gcp-viewer-zoom'), viewerViewport: $('gcp-viewer-viewport'),
         viewerStage: $('gcp-viewer-stage'), viewerBase: $('gcp-viewer-base'), viewerHires: $('gcp-viewer-hires'),
         viewerMarks: $('gcp-viewer-marks'), viewerRemove: $('gcp-viewer-remove'), viewerHint: $('gcp-viewer-hint'),
-        viewerAccept: $('gcp-viewer-accept'), viewerReject: $('gcp-viewer-reject')
+        viewerAccept: $('gcp-viewer-accept'), viewerReject: $('gcp-viewer-reject'),
+        linkPanel: $('gcp-link-panel'), heightsStep: $('gcp-heights-step'), heightsText: $('gcp-heights-text'),
+        fillHeightsStep: $('gcp-fill-heights-step')
     };
     var state = {
         task: null, images: [], draft: { crs: 'EPSG:4326', vertical_datum: 'unknown', z_units: 'unknown', points: [] }, revision: null,
@@ -41,23 +43,28 @@
         mapCenter: { lon: -97.74, lat: 30.28 }, mapZoom: 17,
         drag: null,
         footprints: [], footprintSource: 'gps', filterToView: false, inView: [], hoverImage: null,
-        cardLimit: 24, estimate: null, showSimilar: false,
-        viewer: { open: false, filename: null, list: [], allDone: false, scale: 1, tx: 0, ty: 0, fit: 1, drag: null, dragMark: null, hiresToken: 0, hiresTimer: null }
+        cardLimit: 24, estimate: null, showSimilar: false, canFillHeights: false,
+        viewer: { open: false, returnFocus: null, filename: null, list: [], allDone: false, scale: 1, tx: 0, ty: 0, fit: 1, drag: null, dragMark: null, hiresToken: 0, hiresTimer: null }
     };
     var SVG = 'http://www.w3.org/2000/svg';
     // The viewer must not live inside the page's content column: WebODM's navigation
     // forms a higher stacking context, so it would draw on top of a nested overlay.
     document.body.appendChild(ui.viewer);
-    var basemaps = {
-        esri: {
-            name: 'Esri Satellite',
-            tile: function (z, x, y) { return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + y + '/' + x; }
-        },
-        osm: {
-            name: 'OpenStreetMap',
-            tile: function (z, x, y) { return 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png'; }
-        }
-    };
+    // The page hands over the basemap list (settings) and translated strings (strings.py).
+    var config = (function () {
+        try { return JSON.parse($('gcp-config').textContent) || {}; } catch (ignore) { return {}; }
+    }());
+    var text = config.text || {};
+    function t(english) { return text[english] || english; }
+    var basemaps = {};
+    (config.basemaps || []).forEach(function (basemap) {
+        basemaps[basemap.id] = {
+            name: basemap.name,
+            attribution: basemap.attribution || '',
+            attributionUrl: basemap.attribution_url || '',
+            tile: function (z, x, y) { return basemap.tile_url.replace('{z}', z).replace('{x}', x).replace('{y}', y); }
+        };
+    });
 
     function cookie(name) {
         var found = document.cookie.split('; ').filter(function (part) { return part.indexOf(name + '=') === 0; })[0];
@@ -211,7 +218,7 @@
         ui.points.replaceChildren();
         ui.pointCount.textContent = String(state.draft.points.length);
         state.draft.points.forEach(function (point, index) {
-            var row = element('div', 'gcp-point' + (index === state.selected ? ' selected' : ''));
+            var row = element('li', 'gcp-point' + (index === state.selected ? ' selected' : ''));
             var select = element('button', 'gcp-point-select', point.id);
             select.type = 'button';
             select.title = 'Select ' + point.id;
@@ -249,16 +256,37 @@
         return text + ' (' + (marks.length - accepted) + ' marked by you' + (accepted ? ', ' + accepted + ' accepted' : '') + ')';
     }
 
+    function hasHeight(point) { return !(point.z === null || point.z === undefined || point.z === ''); }
+
+    // Points that will be in the GCP file (they have a mark) but have no height. ODX gets
+    // an unknown height for them. The fix that lets ODX cope with that (nodeodm-ls6 PR #11)
+    // is merged, but no processing run has confirmed it yet, so the safe path is to fill
+    // heights before applying.
+    function pointsMissingHeight() {
+        return state.draft.points.filter(function (point) { return (point.observations || []).length && !hasHeight(point); });
+    }
+
     function renderFileSummary() {
         var points = state.draft.points.filter(function (point) { return (point.observations || []).length; });
         var marks = points.reduce(function (sum, point) { return sum + point.observations.length; }, 0);
+        renderHeightsStep();
         if (!points.length) { ui.fileSummary.textContent = 'Nothing to export yet: a point is only included once it is marked in at least one photo.'; return; }
-        var noHeight = points.filter(function (point) { return point.z === null || point.z === undefined; }).length;
-        var text = 'The GCP file will contain ' + points.length + (points.length === 1 ? ' point' : ' points') + ' with ' + marks + ' photo marks in total.';
-        if (noHeight === points.length) text += (points.length === 1 ? ' The point has no' : ' None of the points has an') + ' elevation, so ' + (points.length === 1 ? 'it' : 'they') + ' will correct horizontal position only, not height.';
-        else if (noHeight) text += ' ' + noHeight + ' of them have no elevation and will correct horizontal position only.';
-        if (points.length < 5) text += ' Five or more points spread across the whole area give the most reliable result.';
-        ui.fileSummary.textContent = text;
+        var summary = 'The GCP file will contain ' + points.length + (points.length === 1 ? ' point' : ' points') + ' with ' + marks + ' photo marks in total.';
+        if (points.length < 5) summary += ' Five or more points spread across the whole area give the most reliable result.';
+        ui.fileSummary.textContent = summary;
+    }
+
+    function renderHeightsStep() {
+        var missing = pointsMissingHeight();
+        ui.heightsStep.hidden = !missing.length;
+        if (!missing.length) return;
+        var fillable = missing.filter(function (point) { return point.role !== 'checkpoint'; }).length;
+        var sentence = missing.length + (missing.length === 1 ? ' point has' : ' points have') + ' no height yet. ';
+        if (fillable && state.canFillHeights) sentence += 'Press Fill missing heights before you apply: the height is looked up from terrain data or this task’s surface model.';
+        else if (fillable) sentence += 'This task has no height source, so type each height in by hand (Elevation) before you apply.';
+        if (fillable < missing.length) sentence += ' Checkpoints need a height you measured yourself, so type it in.';
+        ui.heightsText.textContent = sentence;
+        ui.fillHeightsStep.hidden = !(fillable && state.canFillHeights);
     }
 
     function manualMatches() {
@@ -557,17 +585,25 @@
         ui.mapMarkers.replaceChildren();
         var width = ui.map.clientWidth, height = ui.map.clientHeight;
         var center = world(state.mapCenter.lon, state.mapCenter.lat, state.mapZoom);
-        function marker(position, cls, title) {
+        function marker(position, cls, title, label) {
             var at = world(position.lon, position.lat, state.mapZoom);
             var px = at.x - center.x + width / 2, py = at.y - center.y + height / 2;
             if (px < 0 || py < 0 || px >= width || py >= height) return;
             var node = element('div', 'gcp-map-marker ' + cls);
             node.style.left = px + 'px'; node.style.top = py + 'px'; node.title = title;
+            if (label) node.appendChild(element('span', 'gcp-map-marker-label', label));
             ui.mapMarkers.appendChild(node);
         }
-        state.images.forEach(function (image) { var gps = gpsOf(image); if (gps) marker(gps, 'image', image.filename); });
+        // Camera positions only appear with the map-view filter: hundreds of dots would
+        // otherwise cover the ground the user is trying to pick on.
+        if (state.filterToView) state.inView.forEach(function (footprint) {
+            var image = imageFor(footprint.filename);
+            var gps = image ? gpsOf(image) : null;
+            if (!gps && footprint.center) gps = { lon: footprint.center[0], lat: footprint.center[1] };
+            if (gps) marker(gps, 'image', footprint.filename);
+        });
         if (state.draft.crs.toUpperCase() === 'EPSG:4326') state.draft.points.forEach(function (point, index) {
-            marker({ lon: Number(point.x), lat: Number(point.y) }, 'point' + (index === state.selected ? ' active' : ''), point.id);
+            marker({ lon: Number(point.x), lat: Number(point.y) }, 'point' + (index === state.selected ? ' active' : ''), point.id, point.id);
         });
     }
 
@@ -624,10 +660,16 @@
         var provider = basemaps[ui.basemap.value];
         if (ui.mapTiles.dataset.provider !== ui.basemap.value) { ui.mapTiles.replaceChildren(); ui.mapTiles.dataset.provider = ui.basemap.value; state.mapReady = false; }
         ui.mapOrthophoto.hidden = !state.showOrthophoto;
-        if (!state.mapReady) ui.mapStatus.textContent = 'Loading external tiles…';
-        ui.mapAttribution.innerHTML = ui.basemap.value === 'esri'
-            ? 'Imagery &copy; Esri and its data providers. Map positions are approximate.'
-            : 'Map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>. Map positions are approximate.';
+        if (!state.mapReady) ui.mapStatus.textContent = t('Loading external tiles…');
+        ui.mapAttribution.replaceChildren();
+        if (provider.attributionUrl) {
+            var credit = element('a', '', provider.attribution);
+            credit.href = provider.attributionUrl;
+            credit.target = '_blank';
+            credit.rel = 'noopener noreferrer';
+            ui.mapAttribution.appendChild(credit);
+        } else ui.mapAttribution.appendChild(document.createTextNode(provider.attribution));
+        ui.mapAttribution.appendChild(document.createTextNode(' ' + t('Map positions are approximate.')));
         placeTiles(ui.mapTiles, state.mapZoom, provider.tile, function () {
             if (state.mapReady) return;
             state.mapReady = true;
@@ -762,7 +804,7 @@
         var missing = state.draft.points.filter(function (point) { return point.role !== 'checkpoint' && (point.z === null || point.z === undefined || point.z === ''); });
         if (!missing.length) { showNotice('Every control point already has a height.'); return; }
         if (heightDatumConflict()) { showNotice('Some points have heights in a different datum or units. Filled heights are ellipsoidal metres; clear those heights first.', 'warning'); return; }
-        ui.fillHeights.disabled = true;
+        ui.fillHeights.disabled = ui.fillHeightsStep.disabled = true;
         var filled = [], edges = [], failed = [];
         missing.reduce(function (chain, point) {
             return chain.then(function () {
@@ -773,7 +815,7 @@
                 }).catch(function (error) { failed.push(point.id + ': ' + (error.message || error)); });
             });
         }, Promise.resolve()).then(function () {
-            ui.fillHeights.disabled = false;
+            ui.fillHeights.disabled = ui.fillHeightsStep.disabled = false;
             renderPoints();
             if (currentPoint()) selectPoint(state.selected);
             var text = 'Filled ' + filled.length + ' of ' + missing.length + ' heights.';
@@ -881,17 +923,22 @@
         }).catch(fail);
     }
 
-    function applyDraft() {
+    function applyDraft(reapply) {
         if (!requireSaved()) return;
         var approximate = state.draft.points.some(function (point) { return point.source !== 'survey'; });
         if (approximate && !ui.approxConfirm.checked) { showNotice('Confirm the approximate-coordinate warning before applying.', 'warning'); return; }
-        if (!window.confirm('Apply this GCP file to a task? This does not start processing.')) return;
-        api('apply', { method: 'POST', body: JSON.stringify({ revision: state.revision, acknowledge_approximate: approximate }) }).then(function (result) {
+        var unheighted = pointsMissingHeight().length;
+        if (unheighted && !window.confirm(unheighted + (unheighted === 1 ? ' point has' : ' points have') + ' no height. Processing may fail on points without a height, so fill them in first (Fill missing heights). Apply anyway?')) return;
+        if (!window.confirm(reapply ? t('Apply this GCP file to a new copy of the task? The failed copy stays where it is. This does not start processing.') : 'Apply this GCP file to a task? This does not start processing.')) return;
+        var body = { revision: state.revision, acknowledge_approximate: approximate };
+        if (reapply) body.reapply = true;
+        api('apply', { method: 'POST', body: JSON.stringify(body) }).then(function (result) {
             state.appliedTaskId = result.task_id;
             ui.submitPanel.hidden = result.submittable === false;
             ui.computeConfirm.checked = false;
             ui.applyResult.textContent = state.appliedTaskId === taskId ? 'The GCP file is now on this task. Processing has not started.' : 'A new task was created with the same photos and the GCP file added. It has not been processed yet, and the original task and its results are unchanged. To check it, open the new task in this project.';
             showNotice(result.submittable === false ? 'This draft was already applied to a task that has been submitted. Open it from the dashboard to follow its progress.' : 'GCP file applied. Nothing is processing yet: press Submit when you are ready.');
+            refreshLinks();
         }).catch(fail);
     }
 
@@ -908,6 +955,71 @@
             ui.submitPanel.hidden = true;
             showNotice('Processing submitted. Open the task from the dashboard to monitor it.');
         }).catch(fail);
+    }
+
+    // ---- Where this draft came from, and where it went (gcp-4) ------------------------
+
+    var STATUS_NAMES = { 10: 'Queued', 20: 'Running', 30: 'Failed', 40: 'Completed', 50: 'Canceled' };
+
+    function statusLabel(task) {
+        if (task.pending_action) return t('Working');
+        if (task.status === null || task.status === undefined) return task.partial ? t('Not submitted yet') : t('Working');
+        return t(STATUS_NAMES[task.status] || 'Working');
+    }
+
+    function linkTo(href, label) {
+        var anchor = element('a', '', label);
+        anchor.href = href;
+        return anchor;
+    }
+
+    function renderLinks(result) {
+        var panel = ui.linkPanel;
+        panel.replaceChildren();
+        var source = result.source_task, applied = result.applied_task;
+        if (applied && applied.id === taskId) applied = null;  // applied in place: nothing separate to follow
+        if (source) {
+            var fromSource = element('p', '', t('This task is a copy that Guided GCPs made. The points and marks you drew live on the source task:') + ' ');
+            fromSource.appendChild(linkTo('/plugins/guidedgcp/task/' + encodeURIComponent(source.id) + '/', source.name || t('Source task')));
+            panel.appendChild(fromSource);
+        }
+        if (applied) {
+            var line = element('p', '', t('The GCP file was applied to a copy:') + ' ');
+            line.appendChild(element('strong', '', applied.name || applied.id));
+            line.appendChild(document.createTextNode(' · ' + statusLabel(applied)));
+            panel.appendChild(line);
+            var actions = element('div', 'gcp-action-row');
+            if (applied.status === 40 && !applied.partial) actions.appendChild(linkTo('/map/project/' + encodeURIComponent(applied.project) + '/task/' + encodeURIComponent(applied.id) + '/', t('View its map')));
+            actions.appendChild(linkTo('/dashboard/', t('Open the dashboard')));
+            if ((applied.status === 30 || applied.status === 50) && !applied.pending_action) {
+                var again = element('button', 'btn btn-default btn-sm', t('Apply again (new copy)'));
+                again.type = 'button';
+                again.addEventListener('click', function () { applyDraft(true); });
+                actions.appendChild(again);
+                var restart = element('button', 'btn btn-default btn-sm', t('Restart that task'));
+                restart.type = 'button';
+                restart.addEventListener('click', function () { restartApplied(applied); });
+                actions.appendChild(restart);
+            }
+            panel.appendChild(actions);
+        }
+        panel.className = 'gcp-notice gcp-link-panel' + (applied && applied.status === 30 ? ' error' : applied && applied.status === 50 ? ' warning' : '');
+        panel.hidden = !(source || applied);
+    }
+
+    function restartApplied(applied) {
+        if (!window.confirm(t('Restart the applied copy now? It uses compute time.'))) return;
+        var url = '/api/projects/' + encodeURIComponent(applied.project) + '/tasks/' + encodeURIComponent(applied.id) + '/restart/';
+        var csrf = cookie('csrftoken');
+        fetch(url, { method: 'POST', credentials: 'same-origin', headers: csrf ? { 'X-CSRFToken': csrf } : {} }).then(function (response) {
+            if (!response.ok) return response.text().then(function (body) { throw new Error(body); });
+            showNotice(t('Applied copy restarted. Check its progress on the dashboard.'));
+            refreshLinks();
+        }).catch(fail);
+    }
+
+    function refreshLinks() {
+        api('state').then(renderLinks).catch(function () { /* the panel keeps what it shows */ });
     }
 
     // ---- Line a single mark implies in another image -------------------------------
@@ -1064,7 +1176,7 @@
 
     function renderViewImagesNow() {
         ui.viewPanel.hidden = !state.filterToView;
-        if (!state.filterToView) { state.inView = []; drawFootprints(); return; }
+        if (!state.filterToView) { state.inView = []; drawFootprints(); renderMapMarkers(); return; }
         var box = mapBounds();
         var posed = state.footprintSource === 'cameras';
         var unposed = posed ? state.footprints.filter(function (fp) { return !fp.polygon; }).length : 0;
@@ -1098,10 +1210,11 @@
             button.classList.toggle('proposed', !!proposalFor(fp.filename));
             return button;
         });
-        if (state.inView.length > 200) nodes.push(element('p', 'gcp-help', 'Zoom the map in to narrow the list.'));
+        if (state.inView.length > 200) nodes.push(element('p', 'gcp-help', t('Zoom the map in to narrow the list.')));
         if (!state.inView.length) nodes.push(element('p', 'gcp-help', 'No images cover this part of the map.'));
         ui.viewImages.replaceChildren.apply(ui.viewImages, nodes);
         drawFootprints();
+        renderMapMarkers();
     }
 
     function drawFootprints() {
@@ -1149,6 +1262,9 @@
         var image = imageFor(filename);
         if (!image) return;
         var v = state.viewer;
+        // Remember where focus was, only when the viewer opens (not when it steps to the
+        // next photo), so closing it can put focus back there.
+        if (!v.open) v.returnFocus = document.activeElement;
         v.open = true;
         v.filename = filename;
         v.allDone = false;
@@ -1165,14 +1281,32 @@
         var target = observationFor(filename) || candidateFor(filename);
         if (toMark && target && finite(target.x) && finite(target.y)) centerViewer(target.x, target.y, Math.min(2, Math.max(1, v.fit * 6)));
         renderViewer();
-        ui.viewerViewport.focus && ui.viewerViewport.focus();
+        // Focus the dialog itself the first time; stepping keeps focus where it is.
+        if (!ui.viewer.contains(document.activeElement)) ui.viewer.focus();
     }
 
     function closeViewer() {
-        state.viewer.open = false;
+        var v = state.viewer, back = v.returnFocus;
+        v.open = false;
+        v.returnFocus = null;
         ui.viewer.hidden = true;
         document.body.style.overflow = '';
-        clearTimeout(state.viewer.hiresTimer);
+        clearTimeout(v.hiresTimer);
+        // The card that opened the viewer may have been redrawn by a mark or accept
+        // while it was open; fall back to the card list.
+        if (back && document.body.contains(back) && back.focus) back.focus();
+        else ui.candidates.focus();
+    }
+
+    // Keep Tab inside the open viewer instead of walking the page behind it.
+    function trapViewerFocus(event) {
+        var items = Array.prototype.filter.call(ui.viewer.querySelectorAll('button, [href], input, select, [tabindex]:not([tabindex="-1"])'), function (node) {
+            return !node.disabled && node.getClientRects().length > 0;
+        });
+        if (!items.length) { event.preventDefault(); ui.viewer.focus(); return; }
+        var first = items[0], last = items[items.length - 1], active = document.activeElement;
+        if (event.shiftKey && (active === first || active === ui.viewer || !ui.viewer.contains(active))) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && (active === last || !ui.viewer.contains(active))) { event.preventDefault(); first.focus(); }
     }
 
     function fitViewer() {
@@ -1418,7 +1552,8 @@
             state.hasDsm = !!result.has_dsm;
             state.hasTerrain = !!result.has_terrain;
             state.hasOrthophoto = !!result.has_orthophoto;
-            ui.heightRow.hidden = !(state.hasDsm || state.hasTerrain);
+            state.canFillHeights = state.hasDsm || state.hasTerrain;
+            ui.heightRow.hidden = !state.canFillHeights;
             ui.fillHeights.hidden = ui.heightRow.hidden;
             ui.orthoRow.hidden = !state.hasOrthophoto;
             if (!state.hasOrthophoto) { ui.orthoToggle.checked = false; state.showOrthophoto = false; }
@@ -1433,6 +1568,13 @@
                 : 'This task has not been processed yet, so photos are suggested from their GPS position only. Expect to mark more photos by hand.';
             var first = state.images.map(gpsOf).find(function (gps) { return !!gps; });
             if (first) state.mapCenter = first;
+            renderLinks(result);
+            if (result.applied_task_submittable && result.applied_task_id) {
+                // A copy made earlier is still waiting to be submitted
+                state.appliedTaskId = result.applied_task_id;
+                ui.applyResult.textContent = result.applied_task_id === taskId ? 'The GCP file is on this task. Processing has not started.' : 'A copy with this GCP file is ready and has not been processed yet.';
+                ui.submitPanel.hidden = false;
+            }
             resetForm(); renderMap(); loadFootprints();
             if (state.draft.points.length) selectPoint(0);
             if (!state.images.length) showNotice('No task images are available yet.', 'warning');
@@ -1454,7 +1596,8 @@
     $('gcp-add-image').addEventListener('click', manualMatches);
     $('gcp-save').addEventListener('click', saveDraft);
     $('gcp-export').addEventListener('click', exportFile);
-    $('gcp-apply').addEventListener('click', applyDraft);
+    $('gcp-apply').addEventListener('click', function () { applyDraft(false); });
+    ui.fillHeightsStep.addEventListener('click', fillMissingHeights);
     $('gcp-submit').addEventListener('click', submitTask);
     ui.basemap.addEventListener('change', renderMap);
     ui.orthoToggle.addEventListener('change', function () {
@@ -1490,6 +1633,7 @@
     ui.viewerReject.addEventListener('click', function () { removeProposal(state.viewer.filename); nextUndecided(); });
     document.addEventListener('keydown', function (event) {
         if (!state.viewer.open) return;
+        if (event.key === 'Tab') { trapViewerFocus(event); return; }
         if (event.key === 'Escape') closeViewer();
         else if (event.key === 'ArrowRight') stepViewer(1);
         else if (event.key === 'ArrowLeft') stepViewer(-1);

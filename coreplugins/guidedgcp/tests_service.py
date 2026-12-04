@@ -342,6 +342,58 @@ class TransferTests(unittest.TestCase):
         result = service.candidates(self.task, point, enable_projection=True)
         self.assertEqual(result['estimate']['marks'], 1)
 
+    def unposed_marks(self, count):
+        """Marks on photos that exist in the task but have no pose in the reconstruction."""
+        names = ['unposed_{}.JPG'.format(i) for i in range(count)]
+        self.inventory.extend({'filename': name, 'width': 2048, 'height': 1534, 'gps': None} for name in names)
+        return [{'filename': name, 'x': 100 + i, 'y': 200} for i, name in enumerate(names)]
+
+    def test_marks_on_unposed_photos_are_counted_and_explained(self):
+        # Production case (gcp-2): 29 marks, but only one was on a photo the model positioned,
+        # so the point was estimated from "one mark" with no hint that 28 were set aside.
+        point = self.point(['DJI_20260409040213_0007_D.JPG'], offset=(3.0, -2.0))
+        point['observations'].extend(self.unposed_marks(28))
+        result = service.candidates(self.task, point, enable_projection=True)
+        estimate = result['estimate']
+        self.assertEqual(estimate['method'], 'one_mark')
+        self.assertEqual((estimate['marks'], estimate['marks_total']), (1, 29))
+        self.assertEqual(estimate['dropped'], {'no_pose': 28})
+        self.assertIn('Used 1 of your 29 marks.', result['reason'])
+        self.assertIn('28 in photos the reconstruction did not position', result['reason'])
+
+    def test_every_mark_unposed_still_explains_the_empty_prediction(self):
+        point = self.point([])
+        point['observations'].extend(self.unposed_marks(2))
+        result = service.candidates(self.task, point, enable_projection=True)
+        self.assertNotIn('estimate', result)
+        self.assertTrue(result['reason'].startswith('Used 0 of your 2 marks.'), result['reason'])
+
+    def test_fully_used_marks_add_no_note(self):
+        marked = ['DJI_20260409040213_0007_D.JPG', 'DJI_20260409040225_0009_D.JPG']
+        result = service.candidates(self.task, self.point(marked), enable_projection=True)
+        self.assertEqual((result['estimate']['marks'], result['estimate']['marks_total']), (2, 2))
+        self.assertNotIn('Used', result['reason'])
+
+    def test_marks_that_cannot_be_combined_say_why(self):
+        marked = ['DJI_20260409040213_0007_D.JPG', 'DJI_20260409040225_0009_D.JPG']
+        with mock.patch.object(service, '_triangulate_checked', return_value=(None, 'near_parallel')):
+            result = service.candidates(self.task, self.point(marked, offset=(3.0, -2.0)), enable_projection=True)
+        self.assertEqual(result['estimate']['method'], 'one_mark')
+        self.assertIn('The 2 usable marks were not combined because the marks look at the point from almost the same direction',
+                      result['reason'])
+
+    def test_triangulation_names_its_failure(self):
+        import numpy as np
+        parallel = [(np.array([0.0, 0.0, 10.0]), np.array([0.0, 0.0, -1.0])),
+                    (np.array([5.0, 0.0, 10.0]), np.array([0.0, 0.0, -1.0]))]
+        self.assertEqual(service._triangulate_checked(parallel), (None, 'near_parallel'))
+        facing = [(np.array([0.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0])),
+                  (np.array([4.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0])),
+                  (np.array([0.0, 0.0, 4.0]), np.array([0.0, 0.0, 1.0]))]
+        point, failure = service._triangulate_checked(facing)
+        self.assertIsNone(point)
+        self.assertEqual(failure, 'behind_camera')
+
     def test_rays_that_diverge_do_not_triangulate(self):
         import numpy as np
         rays = [(np.array([0.0, 0.0, 10.0]), np.array([0.0, 0.0, -1.0])),

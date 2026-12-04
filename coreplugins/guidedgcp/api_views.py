@@ -95,6 +95,40 @@ def _revision_record(task, revision):
     return record
 
 
+def _source_task(task):
+    """The task whose saved draft was applied to `task` as a copy, or None.
+
+    Nothing on the copy records where it came from, so look through the saved drafts for
+    the one whose applied_task_id is this task. A source in another project is ignored.
+    """
+    directory = os.path.dirname(_draft_path(task))
+    needle = '"{}"'.format(task.id)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return None
+    for name in names:
+        source_id, extension = os.path.splitext(name)
+        if extension != '.json' or source_id == str(task.id):
+            continue
+        try:
+            with open(os.path.join(directory, name), encoding='utf-8') as stream:
+                text = stream.read()
+            if needle not in text or json.loads(text).get('applied_task_id') != str(task.id):
+                continue
+            return Task.objects.filter(pk=source_id, project=task.project).first()
+        except (OSError, ValueError, DjangoValidationError):
+            continue
+    return None
+
+
+def _task_summary(task):
+    if task is None:
+        return None
+    return {'id': str(task.id), 'name': task.name, 'status': task.status, 'partial': task.partial,
+            'pending_action': task.pending_action, 'project': task.project_id}
+
+
 def _validated_file(task, record):
     draft = gcp_service.validate_draft(task, record['draft'])
     return gcp_service.render_gcp(task, draft)
@@ -140,6 +174,7 @@ def _apply_fresh(task, record, content):
             os.unlink(temporary)
 
 
+_REAPPLY_STATUSES = (status_codes.FAILED, status_codes.CANCELED)
 _SUPPORT_FILES = {'geo.txt', 'image_groups.txt', 'align.las', 'align.laz', 'align.tif'}
 _OLD_GCP_FILES = {'gcp_list.txt', 'gcp_list.csv'}
 _STALE_OPTIONS = {'rerun', 'rerun-all', 'rerun-from', 'gcp', 'geo', 'align'}
@@ -258,6 +293,9 @@ class StateView(GuidedGCPView):
             'revision': record.get('revision'),
             'applied_task_id': record.get('applied_task_id'),
             'applied_task_submittable': _is_fresh(applied) if applied else False,
+            # gcp-4: the copy this draft was applied to, and the draft a copy came from
+            'applied_task': _task_summary(applied),
+            'source_task': _task_summary(_source_task(task)),
         })
 
 
@@ -395,6 +433,9 @@ class ApplyView(GuidedGCPView):
                 existing = record.get('applied_task_id')
                 if existing:
                     target = Task.objects.filter(pk=existing, project=task.project).first()
+                    # A failed or canceled copy can be replaced by applying the draft again
+                    if target is not None and request.data.get('reapply') and target.status in _REAPPLY_STATUSES:
+                        target = None
                     if target is not None:
                         return Response({
                             'task_id': str(target.id), 'project': target.project_id,

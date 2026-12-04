@@ -524,8 +524,11 @@ def _pixel_ray(shot, camera, px, py):
     return np.asarray(shot['translation'], dtype=float), direction / np.linalg.norm(direction)
 
 
-def _triangulate(rays):
-    """Least-squares point closest to all rays; None if they are near parallel."""
+def _triangulate_checked(rays):
+    """Least-squares point closest to all rays, as (point, failure).
+
+    The failure is None on success, else 'near_parallel' or 'behind_camera'.
+    """
     import numpy as np
     a = np.zeros((3, 3))
     b = np.zeros(3)
@@ -534,12 +537,17 @@ def _triangulate(rays):
         a += m
         b += m @ origin
     if np.linalg.cond(a) > 1e8:
-        return None
+        return None, 'near_parallel'
     point = np.linalg.solve(a, b)
     # The point must be in front of every camera that observed it.
     if any(np.dot(point - origin, direction) <= 0 for origin, direction in rays):
-        return None
-    return point
+        return None, 'behind_camera'
+    return point, None
+
+
+def _triangulate(rays):
+    """Least-squares point closest to all rays; None if they are near parallel."""
+    return _triangulate_checked(rays)[0]
 
 
 def _ray_at_horizontal(origin, direction, x, y):
@@ -614,55 +622,108 @@ def _clean_observations(point):
     return clean
 
 
+# Why a mark cannot take part in an estimate. A mark only gives a ray when the
+# reconstruction positioned its photo (shots.geojson) with a supported camera.
+DROPPED_MARK_REASONS = {
+    'no_pose': 'in photos the reconstruction did not position',
+    'no_image': 'in photos that are not in this task',
+    'no_camera': 'in photos whose camera model is not supported',
+    'size_mismatch': 'in photos whose size differs from the one that was processed',
+}
+FAILED_COMBINE_REASONS = {
+    'near_parallel': 'the marks look at the point from almost the same direction',
+    'behind_camera': 'the marks disagree so much that the point falls behind a camera, so check them',
+}
+
+
+def _marks_note(info):
+    """Say how many of the user's own marks an estimate used, and why the rest were not."""
+    total, used = info.get('marks_total', 0), info.get('marks', 0)
+    failure = info.get('combine_failed')
+    if not total or (used == total and not failure):
+        return ''
+    note = 'Used %d of your %d marks.' % (used, total)
+    dropped = info.get('dropped') or {}
+    reasons = [('%d %s' % (dropped[key], text)) for key, text in DROPPED_MARK_REASONS.items() if dropped.get(key)]
+    if reasons:
+        note += ' The rest are ' + ' and '.join(reasons) + ', so they cannot help.'
+    if failure:
+        note += ' The %d usable marks were not combined because %s.' % (info.get('usable', used), FAILED_COMBINE_REASONS[failure])
+    return note
+
+
 def _estimate_world_point(task, point, shots_by_name, cameras, indexed, target_crs):
     """Best 3D estimate (task CRS) of the selected point, and how it was obtained.
 
     Two or more confirmed marks are triangulated from image rays alone. One mark is
     placed on its ray where it passes the point's horizontal position. Without marks,
     the point's coordinates are used when it has a height.
+
+    The second value always reports how many of the user's own marks were usable
+    (`marks_total`, `marks`, `dropped`), even when there is no estimate (`method` is
+    then absent), so the caller can say why.
     """
     from rasterio.warp import transform
     import numpy as np
-    rays, used = [], []
-    for filename, px, py in _clean_observations(point):
+    rays, used, dropped = [], [], {}
+    observations = _clean_observations(point)
+    for filename, px, py in observations:
         shot = shots_by_name.get(filename)
         image = indexed.get(filename)
         camera = _camera_model(cameras, shot.get('camera')) if shot else None
-        if camera is None or image is None or (int(shot['width']), int(shot['height'])) != (image['width'], image['height']):
+        if shot is None:
+            reason = 'no_pose' if image is not None else 'no_image'
+        elif image is None:
+            reason = 'no_image'
+        elif camera is None:
+            reason = 'no_camera'
+        elif (int(shot['width']), int(shot['height'])) != (image['width'], image['height']):
+            reason = 'size_mismatch'
+        else:
+            rays.append(_pixel_ray(shot, camera, px, py))
+            used.append((shot, camera, px, py))
             continue
-        rays.append(_pixel_ray(shot, camera, px, py))
-        used.append((shot, camera, px, py))
+        dropped[reason] = dropped.get(reason, 0) + 1
+    info = {'marks': len(rays), 'usable': len(rays), 'marks_total': len(observations)}
+    if dropped:
+        info['dropped'] = dropped
     source_crs = _crs(point.get('crs', 'EPSG:4326'))
     tx, ty = transform(source_crs, target_crs, [_finite(point.get('x'), 'X')], [_finite(point.get('y'), 'Y')])
     if len(rays) >= 2:
-        world = _triangulate(rays)
+        world, failure = _triangulate_checked(rays)
         if world is not None:
             errors = []
             for shot, camera, px, py in used:
                 projected = project_world_point(shot, camera, world)
                 if projected is not None:
                     errors.append(math.hypot(projected[0] - px, projected[1] - py))
-            return world, {'method': 'triangulated', 'marks': len(rays),
-                           'residual_px': round(max(errors), 2) if errors else None,
-                           'offset_m': round(math.hypot(world[0] - tx[0], world[1] - ty[0]), 2)}, rays
+            info.update({'method': 'triangulated',
+                         'residual_px': round(max(errors), 2) if errors else None,
+                         'offset_m': round(math.hypot(world[0] - tx[0], world[1] - ty[0]), 2)})
+            return world, info, rays
+        info['combine_failed'] = failure
     if rays:
         # The task's own surface shares the reconstruction's frame, so it does not
         # inherit any offset between the point's coordinates and that frame.
         world = _ray_at_surface(task, rays[0][0], rays[0][1])
         if world is not None:
-            return world, {'method': 'one_mark_surface', 'marks': 1}, rays
+            info.update({'method': 'one_mark_surface', 'marks': 1})
+            return world, info, rays
         world = _ray_at_horizontal(rays[0][0], rays[0][1], tx[0], ty[0])
         if world is not None:
-            return world, {'method': 'one_mark', 'marks': 1}, rays
+            info.update({'method': 'one_mark', 'marks': 1})
+            return world, info, rays
     if point.get('z') not in (None, ''):
-        return np.array([tx[0], ty[0], _finite(point.get('z'), 'Z')]), {'method': 'coordinates', 'marks': 0}, rays
-    return None, None, rays
+        info.update({'method': 'coordinates'})
+        return np.array([tx[0], ty[0], _finite(point.get('z'), 'Z')]), info, rays
+    return None, info, rays
 
 
 def _projected_candidates(task, point, images):
     """Predict the selected point's pixel position in every supported shot.
 
-    Returns (candidates, estimate); candidates are empty when no 3D estimate exists.
+    Returns (candidates, estimate); candidates are empty when no 3D estimate exists, and
+    the estimate then only reports how many of the user's marks were usable.
     """
     if not task.epsg:
         return [], None
@@ -683,7 +744,7 @@ def _projected_candidates(task, point, images):
     except (ImportError, OSError, ValueError, KeyError, TypeError, ZeroDivisionError):
         return [], None
     if world is None:
-        return [], None
+        return [], estimate
     # With a single mark the point's depth along that ray is uncertain, so each other
     # image also gets the ray's projection: the mark must lie on this line.
     ray_samples = None
@@ -966,6 +1027,7 @@ def candidates(task, point, enable_projection=False):
     if not isinstance(point, dict):
         raise ValueError('Point must be an object')
     images = image_inventory(task)
+    unused_note = ''
     if enable_projection:
         projected, estimate = _projected_candidates(task, point, images)
         if projected:
@@ -975,8 +1037,12 @@ def candidates(task, point, enable_projection=False):
                 'one_mark': 'From one mark: the point lies on the line shown in each image (best guess from the point position). Mark a second image for precise predictions',
                 'coordinates': 'Predicted from the point coordinates and height; confirm each mark',
             }
-            return {'candidates': projected, 'estimate': estimate,
-                    'reason': reasons[estimate['method']] % estimate}
+            reason = reasons[estimate['method']] % estimate
+            note = _marks_note(estimate)
+            if note:
+                reason += '. ' + note
+            return {'candidates': projected, 'estimate': estimate, 'reason': reason}
+        unused_note = _marks_note(estimate) if estimate else ''
     lon, lat = _as_lonlat(point)
     if not (-180 <= lon <= 180 and -90 <= lat <= 90):
         raise ValueError('Longitude or latitude out of range')
@@ -994,6 +1060,8 @@ def candidates(task, point, enable_projection=False):
         ranked = [{'filename': image['filename'], 'x': None, 'y': None,
                    'score': None, 'mode': 'manual'} for image in images]
         reason = 'No usable camera GPS; select images manually'
+    if unused_note:
+        reason = unused_note + ' ' + reason
     return {'candidates': ranked[:MAX_CANDIDATES], 'reason': reason}
 
 

@@ -102,6 +102,30 @@ class GuidedGCPApiTests(BootTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-task-id="{}"'.format(self.task.id))
 
+    def test_workspace_hands_basemaps_and_translations_to_the_script(self):
+        Plugin.objects.filter(name='guidedgcp').update(enabled=True)
+        client = Client()
+        client.force_login(self.owner)
+        url = '/plugins/guidedgcp/task/{}/'.format(self.task.id)
+        response = client.get(url)
+        self.assertContains(response, 'id="gcp-config"')
+        self.assertContains(response, '<option value="esri">Esri Satellite</option>')
+        self.assertEqual([item['id'] for item in response.context['gcp_config']['basemaps']], ['esri', 'osm'])
+        custom = [{'id': 'local', 'name': 'Campus tiles', 'tile_url': 'https://tiles.example.org/{z}/{x}/{y}.png'}]
+        with override_settings(WO_GUIDED_GCP_BASEMAPS=custom):
+            response = client.get(url)
+        self.assertContains(response, '<option value="local">Campus tiles</option>')
+        self.assertNotContains(response, 'arcgisonline.com')
+
+    def test_entry_button_script_is_served(self):
+        Plugin.objects.filter(name='guidedgcp').update(enabled=True)
+        client = Client()
+        client.force_login(self.owner)
+        response = client.get('/plugins/guidedgcp/load_buttons.js')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Guided GCPs')
+        self.assertContains(response, "indexOf('change')")
+
     def test_plugin_workspace_is_a_404_not_a_500_without_access(self):
         # Fork (UX-28, nav-4)
         Plugin.objects.filter(name='guidedgcp').update(enabled=True)
@@ -296,6 +320,64 @@ class GuidedGCPApiTests(BootTestCase):
         self.assertEqual(again.status_code, 200)
         self.assertEqual(again.data['task_id'], str(target.id))
         self.assertTrue(again.data['already_applied'])
+
+    def complete_source(self):
+        self.task.partial = False
+        self.task.status = status_codes.COMPLETED
+        self.task.save(update_fields=['partial', 'status'])
+
+    def test_copy_links_back_to_its_source_and_the_source_reports_the_copy(self):
+        self.complete_source()
+        revision = self.save()
+        applied = self.call(api_views.ApplyView, 'post', {'revision': revision}, self.owner)
+        target = Task.objects.get(pk=applied.data['task_id'])
+        copy_state = self.call(api_views.StateView, 'get', user=self.owner, task=target)
+        self.assertEqual(copy_state.status_code, 200)
+        self.assertEqual(copy_state.data['source_task']['id'], str(self.task.id))
+        self.assertIsNone(copy_state.data['applied_task'])
+        source_state = self.call(api_views.StateView, 'get', user=self.owner)
+        self.assertIsNone(source_state.data['source_task'])
+        self.assertEqual(source_state.data['applied_task']['id'], str(target.id))
+        self.assertIsNone(source_state.data['applied_task']['status'])
+        target.status = status_codes.FAILED
+        target.save(update_fields=['status'])
+        source_state = self.call(api_views.StateView, 'get', user=self.owner)
+        self.assertEqual(source_state.data['applied_task']['status'], status_codes.FAILED)
+
+    def test_an_unrelated_task_has_no_source(self):
+        self.complete_source()
+        self.save()
+        other = Task.objects.create(project=self.project, name='Other flight', partial=True)
+        state = self.call(api_views.StateView, 'get', user=self.owner, task=other)
+        self.assertIsNone(state.data['source_task'])
+
+    def test_failed_copy_can_be_replaced_by_applying_again(self):
+        self.complete_source()
+        revision = self.save()
+        first = self.call(api_views.ApplyView, 'post', {'revision': revision}, self.owner).data['task_id']
+        target = Task.objects.get(pk=first)
+        target.status = status_codes.FAILED
+        target.save(update_fields=['status'])
+        # Without the explicit request the saved copy is still returned
+        plain = self.call(api_views.ApplyView, 'post', {'revision': revision}, self.owner)
+        self.assertEqual(plain.data['task_id'], first)
+        again = self.call(api_views.ApplyView, 'post', {'revision': revision, 'reapply': True}, self.owner)
+        self.assertEqual(again.status_code, 200, getattr(again, 'data', None))
+        self.assertNotEqual(again.data['task_id'], first)
+        self.assertFalse(again.data['already_applied'])
+        self.assertTrue(again.data['submittable'])
+
+    def test_reapply_does_not_replace_a_copy_that_is_still_running_or_done(self):
+        self.complete_source()
+        revision = self.save()
+        first = self.call(api_views.ApplyView, 'post', {'revision': revision}, self.owner).data['task_id']
+        target = Task.objects.get(pk=first)
+        for code in (status_codes.RUNNING, status_codes.COMPLETED, None):
+            target.status = code
+            target.save(update_fields=['status'])
+            response = self.call(api_views.ApplyView, 'post', {'revision': revision, 'reapply': True}, self.owner)
+            self.assertEqual(response.data['task_id'], first)
+            self.assertTrue(response.data['already_applied'])
 
     def test_apply_record_failure_rolls_back_new_task_files(self):
         self.task.partial = False

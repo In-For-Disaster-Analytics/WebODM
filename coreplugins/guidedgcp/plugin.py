@@ -5,6 +5,7 @@ from django.shortcuts import get_object_or_404, render
 from app.models import Task
 from app.plugins import MountPoint, PluginBase
 
+from . import strings
 from .api_views import ApplyView, CandidatesView, CropView, DraftView, ExportView, FootprintsView, HeightView, StateView, SurveyPreviewView
 
 
@@ -25,6 +26,7 @@ class Plugin(PluginBase):
             return render(request, plugin.template_path('workspace.html'), {
                 'title': 'Guided GCPs',
                 'task_id': str(task.id),
+                'gcp_config': strings.workspace_config(),
             })
 
         def load_buttons(request):
