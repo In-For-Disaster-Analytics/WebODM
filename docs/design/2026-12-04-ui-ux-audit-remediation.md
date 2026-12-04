@@ -2,7 +2,7 @@
 
 ## Status
 
-**Implementing** (Release 1). Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
+**Implementing.** Release 1 deployed to production on 2026-12-04 (PR #82; see Decisions, "Release 1 deployment"). Releases 2 and 3 to come. Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
 review (architect, skeptic, security) of revision 1. Revision 3 regroups the work into as
 few PRs and deploys as possible, at Will's request: three releases, each one PR and one
 deploy. The changes are summarised under Decisions.
@@ -1344,6 +1344,41 @@ Deviations and choices made while building Release 1:
   scratch copy with the backend added back; with it, the only failures are the two that
   also fail on the base commit (splat-tools missing and an export state, both
   environment-related).
+- **Release 1 deployment (2026-12-04).** PR #82 merged as c426c02c. Production ran
+  `./webodm.sh liveupdate`, then `./webodm.sh restart` at about 19:01 UTC; there were no
+  migrations. Before the restart: a database dump, a `.env` backup, and
+  `WO_NUM_PROXIES=2` plus `WO_ALLOWED_HOSTS=webodm.tacc.utexas.edu,localhost,127.0.0.1` in
+  `.env`. `WO_CORS_ALLOWED_ORIGINS` stays unset (no cross-origin callers). Checks after the
+  deploy:
+  - No `Invalid HTTP_HOST header` errors in the 30 minutes after the restart.
+  - The node API marks the ClusterODX as `default`, and it is online.
+  - A callback with an unknown state goes back to `/login/` with "Sign-in not completed".
+  - A request from another origin gets no CORS header.
+  - Both plugins answer 404.
+  - After the nginx reload, `curl -I` gave the expected headers: a public task's `/map/`
+    and `/3d/` allow the CKAN portal and send no X-Frame-Options; `/dashboard/`,
+    `/login/`, `/iframe/map/` and the public `/iframe/map/` send SAMEORIGIN.
+
+  Deviations and notes:
+  - **node-odx-1:** it already had no group or user view permissions and no tasks, so
+    taking it out of service changed nothing. It stays registered, and the API reports
+    `default: false` for it.
+  - **Port 8000:** Compose publishes it on all interfaces, but it gave no answer from
+    outside TACC, so `WO_NUM_PROXIES=2` went ahead. Binding it to 127.0.0.1
+    (`WO_PORT=127.0.0.1:8000`) would make that certain. Not done: it is a follow-up for
+    Will to decide.
+  - **Plugins:** GCP Interface and Diagnostic were turned off by setting
+    `app_plugin.enabled` to false before the restart.
+  - **Host nginx:** the live site file differs from `setup.sh`: it has extra `robots.txt`
+    and upload-limit locations. Neither location sets its own headers, so the server-level
+    headers reach every path. Will applied the change with a guarded script: expected lines
+    checked, backup taken, `nginx -t` run, then a reload.
+  - **CKAN agent outage:** merging the agent's approval fix (agents PR #6) rebuilt its
+    image from unpinned dependencies. The build got fastapi 0.165.1, and the pod answered
+    every request with 500 from about 18:48 to 19:33 UTC. Agents PR #7 makes the image
+    install the versions pinned in `uv.lock`.
+  - **Still owed for Release 1's exit criteria:** a signed-in, look-only browser check of
+    the changed screens in production, and the merge rehearsal.
 
 ## User feedback / decisions
 
