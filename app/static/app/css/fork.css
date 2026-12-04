@@ -113,3 +113,38 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     outline-offset: 2px;
     box-shadow: 0 0 0 2px #fff;
 }
+
+/*
+ * Failure advice (WS1.2, recover-1, recover-9). The component is TaskFailureAdvice.jsx.
+ * The summary and next step sit beside the icon; the raw error wraps in a full-width block
+ * instead of a narrow table cell.
+ */
+.task-failure-advice .task-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+.task-failure-advice .task-warning > i {
+    margin-top: 3px;
+    color: var(--fork-warning);
+}
+.task-failure-advice .failure-body {
+    flex: 1;
+    min-width: 0;
+}
+.task-failure-advice .failure-step,
+.task-failure-advice .failure-links {
+    margin-top: 4px;
+}
+.task-failure-advice .task-error-details {
+    clear: both;
+    margin: 0 0 16px;
+}
+.task-failure-advice .failure-error-text {
+    margin: 4px 0 8px;
+    max-height: 160px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+}

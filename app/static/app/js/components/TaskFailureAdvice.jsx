@@ -1,0 +1,94 @@
+import React from 'react';
+import PropTypes from 'prop-types';
+import HpcAccessBanner from './HpcAccessBanner';
+import { adviceForTask, errorDetailsText, copyText, mailtoHref, SUPPORT_EMAIL, USER_GUIDE_FAILURES_URL, CLASS } from '../classes/FailureAdvice';
+import { _ } from '../classes/gettext';
+
+// Fork (UX-03, recover-1, recover-2, recover-9, recover-11): what went wrong with a failed
+// task and what to do next, without opening the console. Fetches the console tail once
+// when it appears (the parent mounts it only for a failed, expanded task).
+class TaskFailureAdvice extends React.Component {
+  static propTypes = {
+    task: PropTypes.object.isRequired,
+    optionsDocsLink: PropTypes.string
+  };
+
+  static defaultProps = {
+    optionsDocsLink: ''
+  };
+
+  state = { lines: [], copied: false };
+
+  componentDidMount(){
+    const { task } = this.props;
+    this.request = $.getJSON(`/api/projects/${task.project}/tasks/${task.id}/output/?f=json&limit=-200`)
+      .done(res => {
+        if (res && Array.isArray(res.lines)) this.setState({lines: res.lines});
+      });
+  }
+
+  componentWillUnmount(){
+    if (this.request && this.request.abort) this.request.abort();
+    clearTimeout(this.copyTimeout);
+  }
+
+  copy = text => {
+    if (navigator.clipboard !== undefined){
+      navigator.clipboard.writeText(text);
+    }else{
+      // navigator.clipboard is only available in secure contexts (HTTPS)
+      const el = document.createElement('textarea');
+      el.value = text;
+      el.style.position = 'fixed';
+      el.style.opacity = '0';
+      document.body.appendChild(el);
+      el.select();
+      try{
+        document.execCommand('copy');
+      }finally{
+        document.body.removeChild(el);
+      }
+    }
+    this.setState({copied: true});
+    clearTimeout(this.copyTimeout);
+    this.copyTimeout = setTimeout(() => this.setState({copied: false}), 2000);
+  }
+
+  render(){
+    const { task, optionsDocsLink } = this.props;
+    const advice = adviceForTask(task, this.state.lines, optionsDocsLink);
+    const details = errorDetailsText(task, this.state.lines, advice.key);
+    const text = copyText(task, advice, details);
+    const links = advice.links.slice();
+    if (USER_GUIDE_FAILURES_URL) links.push({href: USER_GUIDE_FAILURES_URL, label: _("More about failed tasks")});
+
+    return (
+      <div className="task-failure-advice">
+        <div className="task-warning">
+          <i className="fa fa-support"></i>
+          <div className="failure-body">
+            <strong className="failure-summary">{advice.summary}</strong>
+            <div className="failure-step">{advice.step}</div>
+            {links.length ? <div className="failure-links">
+              {links.map((l, i) => <span key={l.href}>{i > 0 ? " · " : ""}<a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a></span>)}
+            </div> : ""}
+            {advice.key === CLASS.CREDENTIALS ? <HpcAccessBanner compact={true} refreshOnMount={true} /> : ""}
+          </div>
+        </div>
+        <div className="task-error-details">
+          <strong>{_("Error details")}</strong>
+          <pre className="failure-error-text">{details || _("No error text was recorded for this task.")}</pre>
+          <button type="button" className="btn btn-xs btn-default failure-copy" onClick={() => this.copy(text)}>
+            <i className={this.state.copied ? "fa fa-check fa-fw" : "far fa-clipboard fa-fw"}></i> {this.state.copied ? _("Copied") : _("Copy")}
+          </button>
+          {" "}
+          <a className="btn btn-xs btn-default failure-email" href={mailtoHref(task, text)}>
+            <i className="far fa-envelope fa-fw"></i> {_("Email support")} <span className="failure-email-address">({SUPPORT_EMAIL})</span>
+          </a>
+        </div>
+      </div>
+    );
+  }
+}
+
+export default TaskFailureAdvice;

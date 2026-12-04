@@ -17,12 +17,10 @@ import SplatsDialog from './SplatsDialog';
 import PipelineSteps from '../classes/PipelineSteps';
 import Css from '../classes/Css';
 import Tags from '../classes/Tags';
-import Trans from './Trans';
 import Utils from '../classes/Utils';
 import PdfPopup from './PdfPopup';
-import HpcAccess from '../classes/HpcAccess';
-import HpcAccessBanner from './HpcAccessBanner';
 import TaskCancel from '../classes/TaskCancel'; // fork (UX-03)
+import TaskFailureAdvice from './TaskFailureAdvice'; // fork (UX-03)
 import { unitSystem } from '../classes/Units';
 import { _, interpolate } from '../classes/gettext';
 
@@ -573,14 +571,6 @@ class TaskListItem extends React.Component {
     
     let expanded = "";
     if (this.state.expanded){
-      let showMemoryErrorWarning = this.state.memoryError && task.status == statusCodes.FAILED && window.location.hostname.indexOf("webodm.net") === -1,
-          showTaskWarning = this.state.friendlyTaskError !== "" && task.status == statusCodes.FAILED,
-          showExitedWithCodeOneHints = task.last_error === "Process exited with code 1" &&
-                                       !showMemoryErrorWarning &&
-                                       !showTaskWarning &&
-                                       task.status == statusCodes.FAILED,
-          memoryErrorLink = this.isMacOS() ? "http://stackoverflow.com/a/39720010" : "https://docs.docker.com/docker-for-windows/#advanced";
-
       let actionButtons = [];
       const addActionButton = (label, className, icon, onClick, options = {}) => {
         actionButtons.push({
@@ -805,24 +795,9 @@ class TaskListItem extends React.Component {
                     maximumLines={500}
                     /> : ""}
 
-              {task.status === statusCodes.FAILED && HpcAccess.errorLooksLikeMissingCredential(task.last_error) ?
-              <div className="task-warning hpc-access-task-warning">
-                <i className="fa fa-key"></i> {_("This task failed because your TACC account has no credential on the processing system yet.")}
-                <HpcAccessBanner compact={true} refreshOnMount={true} />
-              </div> : ""}
-
-              {showMemoryErrorWarning ?
-              <div className="task-warning"><i className="fa fa-support"></i> <Trans params={{ memlink: `<a href="${memoryErrorLink}" target='_blank'>${_("enough RAM allocated")}</a>`, cloudlink: `<a href='https://webodm.net' target='_blank'>${_("cloud processing node")}</a>` }}>{_("It looks like your processing node ran out of memory. If you are using docker, make sure that your docker environment has %(memlink)s. Alternatively, make sure you have enough physical RAM, reduce the number of images, make your images smaller, or reduce the max-concurrency parameter from the task's options. You can also try to use a %(cloudlink)s.")}</Trans></div> : ""}
-
-              {showTaskWarning ?
-              <div className="task-warning"><i className="fa fa-support"></i> <span dangerouslySetInnerHTML={{__html: this.state.friendlyTaskError}} /></div> : ""}
-
-              {showExitedWithCodeOneHints && window.__taskOptionsDocsLink ?
-              <div className="task-warning"><i className="fa fa-info-circle"></i> <div className="inline">
-                  <Trans params={{link: `<a href="${window.__taskOptionsDocsLink}" target="_blank">${window.__taskOptionsDocsLink.replace("https://", "")}</a>` }}>{_("\"Process exited with code 1\" means that part of the processing failed. Sometimes it's a problem with the dataset, sometimes it can be solved by tweaking the Task Options. Check the documentation at %(link)s")}</Trans>
-                </div>
-              </div>
-              : ""}
+              {/* Fork (UX-03, WS1.2): failure advice and error details, replacing the console-only hints */}
+              {task.status === statusCodes.FAILED ?
+              <TaskFailureAdvice task={task} optionsDocsLink={window.__taskOptionsDocsLink || ""} /> : ""}
             </div>
           </div>
           <div className="row clearfix">

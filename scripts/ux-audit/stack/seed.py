@@ -142,6 +142,7 @@ def complete(t, drop=()):
 
 
 def console(t, lines):
+    os.makedirs(t.console.parent_dir, exist_ok=True)  # Console.reset writes only into an existing task folder
     t.console.reset("\n".join(lines) + "\n")
 
 

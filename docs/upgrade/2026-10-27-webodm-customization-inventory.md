@@ -762,28 +762,46 @@ the workstream's issue on the fork.
 ### UX-03 — Task list item (umbrella)
 
 - **State:** Partly present. Release 1 region 1 is in place (WS0.2, issue #62). Region 2
-  is in place (Release 2, WS1.1). Later regions are planned for Release 2 (WS0.5, WS0.6,
-  WS1.2 and WS1.7).
+  is in place (Release 2, WS1.1). Region 3 is in place (Release 2, WS1.2). Later regions
+  are planned for Release 2 (WS0.5, WS0.6 and WS1.7).
 - **What it does:** (1) Cancel asks first and says what is lost. For a task that runs
   through Tapis (it has `tapis-*` options), it names the Lonestar6 job and the place in the
   queue. Cancel is styled as a default button, not a primary one. In the ⋯ menu it moved
   from the top, directly above Edit, to the bottom group after the divider, next to Delete.
   (2) The ⋯ task menu button has an accessible name, "Task actions".
+  (3) A failed task's expanded row shows what went wrong and what to do next, without the
+  console: a short summary, the next step, an "Error details" block with the raw error, a
+  Copy button and an email link to `dso@tacc.utexas.edu`. On Lonestar6, out of memory points
+  to a larger node, a time limit to more run time or the normal queue, allocation problems
+  to the allocation owner and missing credentials to HPC access. The ODM options reference
+  is linked for "Process exited with code 1".
 - **Why:** (1) Audit finding recover-10: one click on the menu's first item cancelled a
   queued or running Lonestar6 job without asking.
   (2) Audit finding A11Y-3: the button held only an icon, so screen readers announced an
-  unnamed button.
+  unnamed button. (3) Audit findings recover-1, recover-2, recover-9 and recover-11: the
+  hints showed only with Task Output on, were written for Docker, and put raw errors in a
+  narrow table cell.
 - **How:** Upstream file. Fork regions: (1) the `TaskCancel` import; `confirm:
   TaskCancel.confirmText(task)` and `btn-default` on the expanded row's Cancel button; in
   the menu, the `cancelable` flag (marked with a fork comment), the divider condition
   `cancelable || hasPermission("delete")`, and the Cancel entry after the divider. The
   confirmation texts live in the fork module `classes/TaskCancel.js`.
   (2) `title` and `aria-label` on `button.task-actions`, `aria-hidden` on its icon, and a
-  fork comment above it.
-- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/TaskCancel.js](../../app/static/app/js/classes/TaskCancel.js), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
+  fork comment above it. (3) `<TaskFailureAdvice>` replaces the console-only hint blocks
+  (memory, friendly error, "code 1" and missing credential) in the expanded row, and the
+  `TaskFailureAdvice` import. The `HpcAccess`, `HpcAccessBanner` and `Trans` imports went
+  with them. `checkForCommonErrors` and its `memoryError` and `friendlyTaskError` state stay
+  in place but nothing reads them. `TASK_OPTIONS_DOCS_LINK` in `webodm/settings.py` is
+  `https://docs.opendronemap.org/arguments/`. The patterns and wording live in the fork
+  module `classes/FailureAdvice.js`; the component fetches the console tail itself; its
+  styles are in `fork.css`. `USER_GUIDE_FAILURES_URL` in `FailureAdvice.js` is empty until
+  the user guide (WS1.9) has a page for failed tasks.
+- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/TaskCancel.js](../../app/static/app/js/classes/TaskCancel.js), [app/static/app/js/classes/FailureAdvice.js](../../app/static/app/js/classes/FailureAdvice.js), [app/static/app/js/components/TaskFailureAdvice.jsx](../../app/static/app/js/components/TaskFailureAdvice.jsx), [webodm/settings.py](../../webodm/settings.py), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx), [app/static/app/js/classes/tests/FailureAdvice.test.js](../../app/static/app/js/classes/tests/FailureAdvice.test.js), [app/static/app/js/components/tests/TaskFailureAdvice.test.jsx](../../app/static/app/js/components/tests/TaskFailureAdvice.test.jsx).
 - **Upgrade checks:** On a running Tapis task, Cancel in the menu sits after the divider
   and asks before sending anything; dismissing the question sends no request. The ⋯ button
   keeps its `aria-label` (`TaskListItem.test.jsx`, "names the icon-only task actions button").
+  A failed task shows the advice and the "Error details" block with the console off
+  (`TaskListItem.test.jsx`, `FailureAdvice.test.js`; browser check group `ws12`).
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-04"></a>
@@ -1034,3 +1052,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added the UI/UX remediation entries (UX-nn) for upstream files changed in Release 1.
 - 2026-12-04: Added UX-05 and UX-06, and region 2 of UX-03, for WS1.1 (colour, focus, zoom
   and accessible names on the core path).
+- 2026-12-04: Added region 3 of UX-03, for WS1.2 (failure advice and error details).

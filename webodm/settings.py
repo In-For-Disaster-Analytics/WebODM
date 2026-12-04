@@ -679,8 +679,8 @@ DOCS_LINK = "https://docs.webodm.org"
 # Link to Splat docs
 SPLAT_DOCS_LINK = "https://docs.webodm.org/gaussian-splats/#software"
 
-# Link to task options docs
-TASK_OPTIONS_DOCS_LINK = ""
+# Link to task options docs (fork: the ODM options reference, UX-03)
+TASK_OPTIONS_DOCS_LINK = "https://docs.opendronemap.org/arguments/"
 
 # Whether to show deprecation messages
 DEPRECATION_WARNINGS = True

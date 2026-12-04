@@ -2,6 +2,7 @@ import React from 'react';
 import { shallow } from 'enzyme';
 import $ from 'jquery';
 import TaskListItem from '../TaskListItem';
+import TaskFailureAdvice from '../TaskFailureAdvice';
 import createHistory from 'history/createBrowserHistory';
 const taskMock = require('../../tests/utils/MockLoader').load("task.json");
 
@@ -25,6 +26,16 @@ describe('<TaskListItem />', () => {
     const button = mount({}).find('button.task-actions');
     expect(button.prop('aria-label')).toBe('Task actions');
     expect(button.prop('title')).toBe('Task actions');
+  });
+
+  it('shows the failure advice for a failed, expanded task, with the console off (WS1.2)', () => {
+    const failed = mount({ status: 30, last_error: 'Process exited with code 1' });
+    failed.setState({ expanded: true });
+    expect(failed.find(TaskFailureAdvice).exists()).toBe(true);
+    expect(failed.find('Console').exists()).toBe(false);
+    const ok = mount({ status: 40 });
+    ok.setState({ expanded: true });
+    expect(ok.find(TaskFailureAdvice).exists()).toBe(false);
   });
 
   it('shows "v2 of <root>" for versions only', () => {

@@ -612,11 +612,37 @@ def ws11_icon_names():
                                           for i in range(toggles.count())))
 
 
+def ws12_failure_advice():
+    with browser('researcher') as page:
+        row = open_task(page, 'East burn scar')
+        advice = row.locator('.task-failure-advice')
+        advice.wait_for(timeout=8000)
+        page.wait_for_timeout(800)
+        check('recover-1 the console is off', row.locator('.console').count() == 0)
+        check('recover-1 a failed OOM task shows the memory advice without the console',
+              'ran out of memory' in advice.locator('.failure-summary').inner_text())
+        check('recover-2 the advice is not about Docker', 'docker' not in advice.inner_text().lower())
+        details = advice.locator('.task-error-details')
+        check('recover-9 the error details block shows the error',
+              details.is_visible() and 'Killed' in details.inner_text(), details.inner_text())
+        check('recover-9 the error details have a Copy button', details.locator('button.failure-copy').is_visible())
+        href = details.locator('a.failure-email').get_attribute('href')
+        check('recover-9 the email link goes to TACC support', href.startswith('mailto:dso@tacc.utexas.edu?'), href)
+        box = details.locator('pre').bounding_box()
+        check('recover-9 the error text is not in a narrow cell', box and box['width'] > 300, box)
+        shot(page, 'ws12-failure-advice', selector='.task-failure-advice', out=OUT_CHECKS)
+        row2 = open_task(page, 'West plots')
+        row2.locator('.task-failure-advice').wait_for(timeout=8000)
+        check('recover-2 a credential failure points to HPC access',
+              'HPC access' in row2.locator('.task-failure-advice').inner_text())
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
     'ws03': [ws03_report_frame, ws03_ckan_preview],
     'ws04': [ws04_default_node],
+    'ws12': [ws12_failure_advice],
     'ws11': [ws11_zoom, ws11_colours, ws11_focus_ring, ws11_icon_names],
 }
 
