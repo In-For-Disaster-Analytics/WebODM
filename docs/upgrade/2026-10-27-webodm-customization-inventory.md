@@ -83,6 +83,7 @@ Navigation (stable IDs):
 - [UX-04 — Edit task form (umbrella)](#ux-04)
 - [UX-07 — Map component (umbrella)](#ux-07)
 - [UX-08 — New task panel: escaped GCP file errors](#ux-08)
+- [UX-09 — CORS allow-list and SameSite session cookie](#ux-09)
 
 <a id="auth-01"></a>
 
@@ -795,6 +796,30 @@ the workstream's issue on the fork.
   `Utils.html` template tag (one import added).
 - **Source:** [app/static/app/js/components/NewTaskPanel.jsx](../../app/static/app/js/components/NewTaskPanel.jsx).
 - **Upgrade checks:** A GCP file whose errors contain markup lists them as text.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-09"></a>
+
+### UX-09 — CORS allow-list and SameSite session cookie
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** Other sites can no longer make requests with a signed-in user's cookie
+  and read the answers. Cross-origin callers must be listed in `WO_CORS_ALLOWED_ORIGINS`
+  (comma-separated `scheme://host[:port]`, empty by default) and authenticate with a token.
+  The session cookie is `SameSite=Lax`.
+- **Why:** Audit finding SEC-6: upstream allows every origin with credentials and leaves
+  the cookie's SameSite attribute unset.
+- **How:** Upstream file `webodm/settings.py`. Fork region: a block right after upstream's
+  CORS lines that sets `CORS_ORIGIN_ALLOW_ALL = False`, `CORS_ORIGIN_WHITELIST` from the
+  environment, `CORS_ALLOW_CREDENTIALS = False` and `SESSION_COOKIE_SAMESITE = 'Lax'`. It
+  sits before the `local_settings` and `settings_override` imports, so those still win.
+  `docker-compose.yml` passes the variable to the web and worker containers. A malformed
+  origin stops startup (`corsheaders.E013`).
+- **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [app/tests/test_cors_settings.py](../../app/tests/test_cors_settings.py).
+- **Upgrade checks:** Run `app.tests.test_cors_settings`. A request from an unlisted origin
+  gets no `Access-Control-Allow-Origin`; no response carries
+  `Access-Control-Allow-Credentials`. Check the cookie names if upstream moves to
+  `CORS_ALLOWED_ORIGINS` (django-cors-headers 3.5 and later).
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision

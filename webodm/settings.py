@@ -290,6 +290,15 @@ CORS_ORIGIN_ALLOW_ALL = True
 CORS_ALLOW_CREDENTIALS = True
 SESSION_COOKIE_SAMESITE = None
 
+# Fork (UX-09, SEC-6): no other site may read responses with a signed-in user's cookie.
+# Cross-origin callers are listed in WO_CORS_ALLOWED_ORIGINS (comma-separated
+# scheme://host[:port], empty by default) and authenticate with a token, never the
+# session cookie. local_settings.py and settings_override.py can still change these.
+CORS_ORIGIN_ALLOW_ALL = False
+CORS_ORIGIN_WHITELIST = [o.strip().rstrip('/') for o in os.environ.get('WO_CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+CORS_ALLOW_CREDENTIALS = False
+SESSION_COOKIE_SAMESITE = 'Lax'
+
 # File uploads
 MEDIA_ROOT = os.path.join(BASE_DIR, 'app', 'media')
 if TESTING:

@@ -1188,6 +1188,13 @@ Deviations and choices made while building Release 1:
 - **share-2 thread check.** `chat/start` records who started the conversation;
   `chat/message` and `chat/confirm` answer 403 for another user's thread or an older
   one.
+- **SEC-6 setting.** The name `WO_CORS_ALLOWED_ORIGINS` is kept. Listed origins may
+  read responses but never with cookies (`CORS_ALLOW_CREDENTIALS = False`): other
+  `*.tacc.utexas.edu` hosts are the same site, so a `Lax` cookie alone would still reach
+  them. The block sits in `settings.py` right after upstream's CORS lines (UX-09), because
+  `settings_override.py` is the file production may bind-mount and `local_settings.py` is
+  not tracked. The Tapis callback is a top-level GET with its state kept server-side, so
+  sign-in works with `Lax`.
 - **Upstream tests need password login.** The fork removed Django's password backend,
   so upstream tests that call `client.login` run signed out. Release 1 compared them on a
   scratch copy with the backend added back; with it, the only failures are the two that
