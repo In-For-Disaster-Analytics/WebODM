@@ -788,8 +788,8 @@ class Task(models.Model):
                 logger.warning("Cannot read images count from imported task {}".format(self))
                 pass
 
-        self.pending_action = None
-        self.save()
+        # Fork (UX-34): write only what the import changed; keep an action requested meanwhile
+        self.save_worker_fields('images_count', clear_pending=pending_actions.IMPORT)
 
     def process(self):
         """
@@ -807,8 +807,8 @@ class Task(models.Model):
                 resized_images = self.resize_images()
                 self.refresh_from_db()
                 self.resize_gcp(resized_images)
-                self.pending_action = None
-                self.save()
+                # Fork (UX-34): clear only the RESIZE action, keep one requested meanwhile
+                self.save_worker_fields(clear_pending=pending_actions.RESIZE)
 
             if self.auto_processing_node and not self.status in [status_codes.FAILED, status_codes.CANCELED]:
                 # No processing node assigned and need to auto assign
@@ -820,7 +820,7 @@ class Task(models.Model):
                         self.processing_node.save()
 
                         logger.info("Automatically assigned processing node {} to {}".format(self.processing_node, self))
-                        self.save()
+                        self.save_worker_fields('processing_node')  # Fork (UX-34)
 
                 # Processing node assigned, but is offline and no errors
                 if self.processing_node and not self.processing_node.is_online():
@@ -832,7 +832,7 @@ class Task(models.Model):
                         self.uuid = ''
                         self.processing_node = None
                         self.status = None
-                        self.save()
+                        self.save_worker_fields('uuid', 'processing_node', 'status')  # Fork (UX-34)
 
                     elif self.status == status_codes.RUNNING:
                         # Task was running and processing node went offline
@@ -902,7 +902,8 @@ class Task(models.Model):
                     self.uuid = uuid
                     self.needs_tapis_login = False  # Fork (UX-32)
                     self.cancel_requested_at = None
-                    self.save()
+                    # Fork (UX-34): write only the submit result; a cancel or remove set during the upload is kept
+                    self.save_worker_fields('upload_progress', 'uuid', 'needs_tapis_login', 'cancel_requested_at')
 
                     # TODO: log process has started processing
 
@@ -910,7 +911,12 @@ class Task(models.Model):
                 if self.pending_action == pending_actions.CANCEL:
                     # Do we need to cancel the task on the processing node?
                     logger.info("Canceling {}".format(self))
-                    if node_requests.is_tapis_task(self) and self.uuid:
+                    if self.status == status_codes.COMPLETED:
+                        # Fork (UX-34): the task finished before its cancel was handled (a cancel set
+                        # while the results were downloaded is kept): keep the results, drop the cancel
+                        logger.info("{} finished before its cancel was handled; the cancel is dropped".format(self))
+                        self.save_worker_fields(clear_pending=pending_actions.CANCEL)
+                    elif node_requests.is_tapis_task(self) and self.uuid:
                         # Fork (UX-32): canceled only once the node confirms (or has no such task)
                         node_requests.process_cancel(self)
                     elif self.processing_node and self.uuid:
@@ -923,14 +929,14 @@ class Task(models.Model):
                             logger.warning("Could not cancel {} on processing node. We'll proceed anyway...".format(self))
 
                         self.status = status_codes.CANCELED
-                        self.pending_action = None
-                        self.save()
+                        # Fork (UX-34): clear only the CANCEL action; a REMOVE set meanwhile is kept
+                        self.save_worker_fields('status', clear_pending=pending_actions.CANCEL)
                     else:
                         # Tasks with no processing node or UUID need no special action
                         self.status = status_codes.CANCELED
-                        self.pending_action = None
                         self.needs_tapis_login = False  # Fork (UX-32)
-                        self.save()
+                        # Fork (UX-34): clear only the CANCEL action; a REMOVE set meanwhile is kept
+                        self.save_worker_fields('status', 'needs_tapis_login', clear_pending=pending_actions.CANCEL)
 
                 elif self.pending_action == pending_actions.RESTART:
                     logger.info("Restarting {}".format(self))
@@ -967,7 +973,10 @@ class Task(models.Model):
                         else:
                             need_to_reprocess = True
 
+                        restart_fields = ['processing_time', 'status', 'last_error', 'running_progress',
+                                          'needs_tapis_login', 'cancel_requested_at']  # Fork (UX-34)
                         if need_to_reprocess:
+                            restart_fields += ['uuid', 'options', 'upload_progress']  # Fork (UX-34)
                             logger.info("{} needs to be reprocessed".format(self))
 
                             # Task has been purged (or processing node is offline)
@@ -984,11 +993,11 @@ class Task(models.Model):
                         self.processing_time = -1
                         self.status = None
                         self.last_error = None
-                        self.pending_action = None
                         self.running_progress = 0
                         self.needs_tapis_login = False  # Fork (UX-32)
                         self.cancel_requested_at = None
-                        self.save()
+                        # Fork (UX-34): clear only the RESTART action; a cancel or remove set meanwhile is kept
+                        self.save_worker_fields(*restart_fields, clear_pending=pending_actions.RESTART)
                     else:
                         raise NodeServerError(gettext("Cannot restart a task that has no processing node"))
 
@@ -1035,11 +1044,13 @@ class Task(models.Model):
                     self.processing_time = -1
                     self.status = status_codes.QUEUED
                     self.last_error = None
-                    self.pending_action = None
                     self.running_progress = 0
                     self.needs_tapis_login = False  # Fork (UX-32)
                     self.cancel_requested_at = None
-                    self.save()
+                    # Fork (UX-34): clear only the RESUME action; a cancel or remove set meanwhile is kept
+                    self.save_worker_fields('uuid', 'resume_info', 'processing_time', 'status', 'last_error',
+                                            'running_progress', 'needs_tapis_login', 'cancel_requested_at',
+                                            clear_pending=pending_actions.RESUME)
 
                 elif self.pending_action == pending_actions.REMOVE:
                     logger.info("Removing {}".format(self))
@@ -1067,8 +1078,8 @@ class Task(models.Model):
                     logger.info("Compacting {}".format(self))
                     time.sleep(2) # Purely to make sure the user sees the "compacting..." message in the UI since this is so fast
                     self.compact()
-                    self.pending_action = None
-                    self.save()
+                    # Fork (UX-34): clear only the COMPACT action, keep one requested meanwhile
+                    self.save_worker_fields('compacted', 'size', clear_pending=pending_actions.COMPACT)
                     return
 
             # Fork (UX-32): send an unconfirmed cancel again (at most once per minute)
@@ -1161,7 +1172,7 @@ class Task(models.Model):
                                         raise NodeServerError(gettext("Invalid zip file"))
                         else:
                             # FAILED, CANCELED
-                            self.save()
+                            self.save_worker_fields(*self.POLL_FIELDS)  # Fork (UX-34)
 
                             if self.status == status_codes.FAILED:
                                 from app.plugins import signals as plugin_signals
@@ -1173,7 +1184,7 @@ class Task(models.Model):
 
                     else:
                         # Still waiting...
-                        self.save()
+                        self.save_worker_fields(*self.POLL_FIELDS)  # Fork (UX-34)
 
         except (NodeServerError, NodeResponseError) as e:
             if is_dns_resolution_problem(e):
@@ -1275,7 +1286,8 @@ class Task(models.Model):
             # Guarantee consistency, save space
             self.console.link(task_output)
 
-        self.save()
+        # Fork (UX-34): leave the columns other writers own (requests, login and cancel states) as they are
+        self.save(update_fields=self.completion_fields())
 
         from app.plugins import signals as plugin_signals
         plugin_signals.task_completed.send_robust(sender=self.__class__, task_id=self.id)
@@ -1687,7 +1699,7 @@ class Task(models.Model):
                 logger.warning(e)
 
         self.compacted = True
-        self.update_size(commit=True)
+        self.update_size()  # Fork (UX-34): the caller saves 'compacted' and 'size'
 
     def check_public_edit(self):
         """
@@ -1699,12 +1711,41 @@ class Task(models.Model):
 
         return (not public) or (public and not public_edit)
 
+    # Fork (UX-34): the columns a status poll writes
+    POLL_FIELDS = ('processing_time', 'status', 'running_progress', 'last_error')
+    # Fork (UX-34): columns written by the API or by the node request states; completion never writes them
+    REQUEST_FIELDS = frozenset(['pending_action', 'partial', 'submitted_by', 'cancel_requested_at', 'needs_tapis_login',
+                                'tapis_job_id', 'create_attempts'])
+
+    def completion_fields(self):
+        """Every column except the primary key and the ones in REQUEST_FIELDS (Fork UX-34)."""
+        return [f.name for f in self._meta.concrete_fields if not f.primary_key and f.name not in self.REQUEST_FIELDS]
+
+    def save_worker_fields(self, *names, clear_pending=None):
+        """
+        Fork (UX-34). Write only the columns ``names`` (not the whole row) under a row lock, so that
+        what another writer changed meanwhile (a CANCEL or REMOVE set by the API, the request states,
+        the notice fields) is neither lost nor overwritten. ``clear_pending`` clears pending_action
+        only if it still holds that action. pending_action is then refreshed from the row.
+        """
+        try:
+            node_requests.save_fields(self, clear_pending=clear_pending,
+                                      **{name: getattr(self, name) for name in names})
+            if clear_pending is not None:
+                self.pending_action = Task.objects.values_list('pending_action', flat=True).get(pk=self.pk)
+        except Task.DoesNotExist:
+            # Removed meanwhile: do not write the row back
+            raise TaskInterruptedException()
+
     def set_failure(self, error_message):
         logger.error("FAILURE FOR {}: {}".format(self, error_message))
         self.last_error = error_message
         self.status = status_codes.FAILED
-        self.pending_action = None
-        self.save()
+        # Fork (UX-34): clear only the action this copy was working on; one requested meanwhile is kept
+        try:
+            self.save_worker_fields('last_error', 'status', clear_pending=self.pending_action)
+        except TaskInterruptedException:
+            logger.warning("{} was removed while it was being marked as failed".format(self))
 
     def find_all_files_matching(self, regex):
         directory = full_task_directory_path(self.id, self.project.id)
