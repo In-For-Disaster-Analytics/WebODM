@@ -16,7 +16,7 @@
         sourceDetail: $('gcp-source-detail'), addPoint: $('gcp-add-point'),
         points: $('gcp-point-list'), pointCount: $('gcp-point-count'),
         observationCount: $('gcp-observation-count'), candidates: $('gcp-candidates'),
-        candidateReason: $('gcp-candidate-reason'), imageQuery: $('gcp-image-query'),
+        candidateReason: $('gcp-candidate-reason'), fileSummary: $('gcp-file-summary'), imageQuery: $('gcp-image-query'),
         csv: $('gcp-csv'), preview: $('gcp-survey-preview'), map: $('gcp-map'),
         mapTiles: $('gcp-map-tiles'), mapOrthophoto: $('gcp-map-orthophoto'), mapMarkers: $('gcp-map-markers'),
         mapStatus: $('gcp-map-status'), mapAttribution: $('gcp-map-attribution'), basemap: $('gcp-basemap'),
@@ -211,7 +211,8 @@
             select.type = 'button';
             select.title = 'Select ' + point.id;
             select.addEventListener('click', function () { selectPoint(index); });
-            var info = element('small', '', (point.role === 'checkpoint' ? 'Checkpoint' : point.source !== 'survey' ? 'Approximate' : 'Control') + ' · ' + ((point.observations || []).length) + ' images');
+            var info = element('small', '', (point.role === 'checkpoint' ? 'Checkpoint' : point.source === 'map' ? 'Map-picked' : point.source !== 'survey' ? 'Approximate' : 'Surveyed') + ' · ' + markSummary(point) + (point.z === null || point.z === undefined ? ' · no elevation' : ''));
+            info.title = 'Your marks are spots you clicked. Accepted proposals are guesses you approved. Both go into the GCP file.';
             var remove = element('button', 'gcp-point-remove', '×');
             remove.type = 'button';
             remove.title = 'Remove ' + point.id;
@@ -231,7 +232,28 @@
         ui.approxRow.hidden = !approximate;
         if (!approximate) ui.approxConfirm.checked = false;
         var selected = currentPoint();
-        ui.observationCount.textContent = selected ? (selected.observations || []).length + ' confirmed' : 'Choose a point';
+        ui.observationCount.textContent = selected ? markSummary(selected) : 'Choose a point';
+        renderFileSummary();
+    }
+
+    function markSummary(point) {
+        var marks = point.observations || [];
+        var accepted = marks.filter(function (item) { return item.source === 'accepted'; }).length;
+        var text = marks.length + (marks.length === 1 ? ' photo' : ' photos');
+        if (!marks.length) return text;
+        return text + ' (' + (marks.length - accepted) + ' marked by you' + (accepted ? ', ' + accepted + ' accepted' : '') + ')';
+    }
+
+    function renderFileSummary() {
+        var points = state.draft.points.filter(function (point) { return (point.observations || []).length; });
+        var marks = points.reduce(function (sum, point) { return sum + point.observations.length; }, 0);
+        if (!points.length) { ui.fileSummary.textContent = 'Nothing to export yet: a point is only included once it is marked in at least one photo.'; return; }
+        var noHeight = points.filter(function (point) { return point.z === null || point.z === undefined; }).length;
+        var text = 'The GCP file will contain ' + points.length + (points.length === 1 ? ' point' : ' points') + ' with ' + marks + ' photo marks in total.';
+        if (noHeight === points.length) text += (points.length === 1 ? ' The point has no' : ' None of the points has an') + ' elevation, so ' + (points.length === 1 ? 'it' : 'they') + ' will correct horizontal position only, not height.';
+        else if (noHeight) text += ' ' + noHeight + ' of them have no elevation and will correct horizontal position only.';
+        if (points.length < 5) text += ' Five or more points spread across the whole area give the most reliable result.';
+        ui.fileSummary.textContent = text;
     }
 
     function manualMatches() {
@@ -284,8 +306,8 @@
         renderViewer();
         var count = observations.filter(function (item) { return item.source !== 'accepted'; }).length;
         showNotice('Marked ' + filename + '. ' + (count === 1
-            ? 'Proposed marks now appear on the other overlapping images, on the line the point must lie on. They are approximate until you mark a second image.'
-            : 'Proposed marks in the other images now use your ' + count + ' hand-placed marks. Accept them, or remove the wrong ones.'));
+            ? 'With one mark, the plugin only knows the point lies somewhere along a line in each other photo. Proposals sit on that line and are rough. Mark the point in a second photo, taken from a clearly different angle, to make them precise.'
+            : 'Proposed marks in the other photos are now worked out from your ' + count + ' marks. Accept the ones that sit on the right spot, and drag or remove the rest.'));
         requestCandidates(true);
     }
 
@@ -413,12 +435,14 @@
         if (progress.total || pending.length || removedCount) {
             var bar = element('div', 'gcp-proposal-bar');
             if (progress.total) {
-                bar.appendChild(element('strong', 'gcp-progress', 'Decided ' + progress.decided + ' of ' + progress.total + (state.showSimilar ? ' images' : ' distinct views')));
+                var done = element('strong', 'gcp-progress', 'Decided ' + progress.decided + ' of ' + progress.total + (state.showSimilar ? ' photos' : ' distinct views'));
+                done.title = 'A photo is decided once it has a mark or you removed its proposal. A distinct view is one photo per group of photos taken from almost the same position.';
+                bar.appendChild(done);
             }
             if (pending.length) {
                 var all = element('button', 'btn btn-success btn-sm', 'Accept all ' + pending.length + ' proposed marks');
                 all.type = 'button';
-                all.title = 'Includes similar views that are hidden';
+                all.title = 'Accepts every proposed mark, including those in hidden similar views. Afterwards, check a few and remove any that are wrong.';
                 all.addEventListener('click', acceptAllProposals);
                 bar.appendChild(all);
             }
@@ -430,14 +454,15 @@
             }
             if (removedCount) {
                 var restore = element('button', 'btn btn-link btn-sm', 'Restore ' + removedCount + ' removed');
+                restore.title = 'Show proposals again for the photos where you removed them';
                 restore.type = 'button';
                 restore.addEventListener('click', function () { point.rejected = []; setDirty(); refreshMarks(); });
                 bar.appendChild(restore);
             }
             if (pending.length) {
                 bar.appendChild(element('span', 'gcp-help', state.estimate && state.estimate.method === 'triangulated'
-                    ? 'Proposals use your hand-placed marks. Images taken from almost the same spot are grouped as similar views: check a few distinct views, then accept all and remove any that land on the wrong feature.'
-                    : 'Proposals from one mark are approximate. Mark a second, distinct view to make them precise.'));
+                    ? 'Proposals are worked out from your own marks. Photos taken from almost the same position are grouped as similar views. Check a few distinct views, then accept all, and remove any that land on the wrong feature.'
+                    : 'With only one mark, proposals are rough. Mark the point in a second photo, taken from a clearly different angle, to make them precise.'));
             }
             ui.candidates.appendChild(bar);
         }
@@ -450,9 +475,9 @@
             var proposal = proposalFor(image.filename);
             card.classList.toggle('proposed', !!proposal);
             card.classList.toggle('accepted', !!(observation && observation.source === 'accepted'));
-            var label = observation ? (observation.source === 'accepted' ? 'Accepted proposal' : 'Marked') : proposal ? 'Proposed' : 'Manual';
-            if (candidate.similar_to) label += ' · similar to ' + shortName(candidate.similar_to);
-            else if (candidate.similar) label += ' · +' + candidate.similar + ' similar';
+            var label = observation ? (observation.source === 'accepted' ? 'Accepted proposal' : 'Your mark') : proposal ? 'Proposed · not saved yet' : 'No mark yet';
+            if (candidate.similar_to) label += ' · same view as ' + shortName(candidate.similar_to);
+            else if (candidate.similar) label += ' · +' + candidate.similar + (candidate.similar === 1 ? ' similar photo' : ' similar photos');
             head.appendChild(element('span', '', label));
             card.appendChild(head);
             if (observation) card.appendChild(element('p', 'gcp-observed', 'Mark: ' + observation.x + ', ' + observation.y));
@@ -788,8 +813,8 @@
             state.appliedTaskId = result.task_id;
             ui.submitPanel.hidden = result.submittable === false;
             ui.computeConfirm.checked = false;
-            ui.applyResult.textContent = state.appliedTaskId === taskId ? 'GCP file applied to this uncommitted task.' : 'A new private task was prepared from the original images. Original results remain available.';
-            showNotice(result.submittable === false ? 'GCP file was already applied to a submitted task. Open it from the dashboard to monitor it.' : 'GCP file applied. Review the compute cost before submitting.');
+            ui.applyResult.textContent = state.appliedTaskId === taskId ? 'The GCP file is now on this task. Processing has not started.' : 'A new task was created with the same photos and the GCP file added. It has not been processed yet, and the original task and its results are unchanged. To check it, open the new task in this project.';
+            showNotice(result.submittable === false ? 'This draft was already applied to a task that has been submitted. Open it from the dashboard to follow its progress.' : 'GCP file applied. Nothing is processing yet: press Submit when you are ready.');
         }).catch(fail);
     }
 
@@ -1128,7 +1153,7 @@
         var proposal = proposalFor(v.filename);
         ui.viewerStatus.className = 'gcp-viewer-status' + (observation ? ' confirmed' : '');
         ui.viewerStatus.textContent = !point ? 'Select or add a point to place marks'
-            : observation ? point.id + (observation.source === 'accepted' ? ' accepted proposal at ' : ' marked at ') + observation.x + ', ' + observation.y + '. Drag to adjust'
+            : observation ? point.id + (observation.source === 'accepted' ? ': accepted proposal at ' : ': your mark at ') + observation.x + ', ' + observation.y + '. Drag to adjust'
             : proposal && candidate.segment ? point.id + ': proposed mark on the line the point must lie on. Drag it to the exact spot, accept (A), or remove (Delete)'
             : proposal ? point.id + ': proposed mark. Drag it to the exact spot, accept (A), or remove (Delete)'
             : candidate && candidate.segment ? point.id + ': click on the line where the point is'
@@ -1324,6 +1349,9 @@
             ui.zUnits.value = state.draft.z_units;
             ui.subtitle.textContent = (result.task_name || 'Task') + ' · ' + state.images.length + ' images';
             ui.mode.textContent = result.mode === 'refine' ? 'Refine mode' : 'Fresh mode';
+            ui.mode.title = result.mode === 'refine'
+                ? 'This task has finished processing, so its camera positions are used to predict where each point appears in the photos.'
+                : 'This task has not been processed yet, so photos are suggested from their GPS position only. Expect to mark more photos by hand.';
             var first = state.images.map(gpsOf).find(function (gps) { return !!gps; });
             if (first) state.mapCenter = first;
             resetForm(); renderMap(); loadFootprints();
@@ -1331,6 +1359,12 @@
             if (!state.images.length) showNotice('No task images are available yet.', 'warning');
         }).catch(fail);
     }
+
+    var howto = $('gcp-howto');
+    try { if (window.localStorage.getItem('guidedgcp.howto') === 'closed') howto.open = false; } catch (e) { /* storage blocked */ }
+    howto.addEventListener('toggle', function () {
+        try { window.localStorage.setItem('guidedgcp.howto', howto.open ? 'open' : 'closed'); } catch (e) { /* storage blocked */ }
+    });
 
     ui.addPoint.addEventListener('click', addOrUpdatePoint);
     $('gcp-new-point').addEventListener('click', resetForm);

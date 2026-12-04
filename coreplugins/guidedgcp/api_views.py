@@ -5,6 +5,7 @@ import json
 import math
 import os
 import shutil
+import stat
 import tempfile
 import uuid
 
@@ -163,6 +164,10 @@ def _new_task_from_inputs(source, content):
                if isinstance(option, dict) and option.get('name') not in _STALE_OPTIONS]
     parent = os.path.dirname(source_dir)
     staging = tempfile.mkdtemp(prefix='.guidedgcp-', dir=parent)
+    # mkdtemp makes a 0700 directory. Processing jobs run on the HPC system as a different
+    # user who reaches task folders through group permissions (and on ACL filesystems the
+    # 0700 mode also zeroes the ACL mask), so match the source task folder's mode.
+    os.chmod(staging, stat.S_IMODE(os.stat(source_dir).st_mode))
     target = None
     target_dir = None
     try:

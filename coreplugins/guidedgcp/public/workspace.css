@@ -113,3 +113,7 @@
 .gcp-viewer-mark.faint { opacity: .45; }
 
 .gcp-progress { font-size: .86rem; color: #29414c; margin-right: .3rem; }
+.gcp-howto summary { cursor: pointer; font-weight: 600; }
+.gcp-howto ol { margin: .6rem 0 .4rem 1.2rem; padding: 0; line-height: 1.45; }
+.gcp-howto li { margin-bottom: .3rem; }
+.gcp-viewer-hint kbd { font-size: .8em; padding: 0 .3em; }

@@ -15,6 +15,17 @@
 
   <div id="gcp-notice" class="gcp-notice" role="status" aria-live="polite" hidden></div>
 
+  <details id="gcp-howto" class="gcp-panel gcp-howto" open>
+    <summary>How this works</summary>
+    <ol>
+      <li><strong>Add a point.</strong> Pick a spot you can recognise in the photos (a road marking, a corner) on the map, type in its coordinates, or import a survey CSV.</li>
+      <li><strong>Mark it in a photo.</strong> Open a photo below and click exactly where the point is. Mark it in a second photo taken from a clearly different angle, and the plugin can then predict where it appears in every other photo.</li>
+      <li><strong>Review the proposed marks.</strong> Accept proposals that sit on the right spot, drag any that are slightly off, and remove any that are wrong. Photos taken from almost the same position are grouped, so you only need to check one from each group.</li>
+      <li><strong>Save, apply, submit.</strong> Save keeps your work. Apply writes the GCP file to a task without processing it. Submit starts processing.</li>
+    </ol>
+    <p class="gcp-help"><strong>Mark types:</strong> <em>Your mark</em> is a spot you clicked or dragged yourself. A <em>proposed</em> mark is the plugin's guess, and it is not saved until you accept it. An <em>accepted proposal</em> is a guess you approved. Your marks and accepted proposals go into the GCP file in exactly the same way. Only your own marks are used to make new guesses, so a slightly wrong proposal can't throw off the others. Dragging an accepted proposal makes it one of your marks.</p>
+  </details>
+
   <div class="gcp-workspace">
     <aside class="gcp-sidebar">
       <section class="gcp-panel">
@@ -25,7 +36,7 @@
           <div><label for="gcp-vertical-datum">Elevation datum</label><select id="gcp-vertical-datum"><option value="unknown">Unknown / no elevation</option><option value="ellipsoidal">Ellipsoidal</option><option value="orthometric">Orthometric</option></select></div>
           <div><label for="gcp-z-units">Elevation units</label><select id="gcp-z-units"><option value="unknown">Unknown / no elevation</option><option value="m">Meters</option><option value="ft">Feet</option></select></div>
         </div>
-        <p class="gcp-help">Map clicks use longitude and latitude in EPSG:4326. A point needs an external coordinate source to become a GCP.</p>
+        <p class="gcp-help">These are the point's real-world coordinates. Clicking the map fills in longitude and latitude (EPSG:4326). Leave elevation empty if you don't know it: the point will then correct horizontal position only, not height.</p>
         <div class="gcp-grid-two">
           <div><label for="gcp-point-id">Point name</label><input id="gcp-point-id" type="text" maxlength="64" placeholder="GCP-1"></div>
           <div><label for="gcp-role">Role</label><select id="gcp-role"><option value="gcp">Control</option><option value="checkpoint">Checkpoint</option></select></div>
@@ -89,11 +100,12 @@
           <p id="gcp-view-reason" class="gcp-help"></p>
           <div id="gcp-view-images" class="gcp-view-images"></div>
         </div>
-        <p class="gcp-help">The task orthophoto is a visual comparison only. Hide it before choosing a point on the external basemap. A map-picked point does not provide an independent accuracy check. If map tiles do not load, enter coordinates from another named source instead.</p>
+        <p class="gcp-help">Click the satellite map to add a point at that spot. A map-picked point is only as accurate as the basemap, often a metre or more off, so it can line the model up with the map but can't prove the model is accurate. You can show the task orthophoto to compare, but hide it before clicking: coordinates have to come from the external map, not from this task. If the tiles don't load, type coordinates from another source instead.</p>
       </section>
 
       <section class="gcp-panel">
         <div class="gcp-section-heading"><h2>Image observations</h2><span id="gcp-observation-count" class="gcp-count">Choose a point</span></div>
+        <p class="gcp-help">These are the photos that probably contain the selected point. Click a crop to place your mark, or zoom in for detail. Card labels: <em>Your mark</em>, <em>Proposed</em> (not saved yet), <em>Accepted proposal</em>, or <em>No mark yet</em>.</p>
         <p id="gcp-candidate-reason" class="gcp-help">Select a point to find likely overlapping images.</p>
         <div class="gcp-image-search"><label for="gcp-image-query">Find any image</label><input id="gcp-image-query" type="search" placeholder="Search image filename"><button id="gcp-add-image" type="button" class="btn btn-default">Show image</button></div>
         <div id="gcp-candidates" class="gcp-candidates"></div>
@@ -101,7 +113,8 @@
 
       <section class="gcp-panel gcp-actions">
         <h2>Save and process</h2>
-        <p class="gcp-help">Saving keeps an editable draft. Export downloads a file. Apply puts the file on a task; it does not start processing. Submit starts a new processing run and may incur compute cost.</p>
+        <p class="gcp-help"><strong>Save draft</strong> keeps your points and marks so you can come back later. <strong>Export GCP file</strong> downloads gcp_list.txt and changes nothing. <strong>Apply to task</strong> writes the file into a task. On a completed task, Apply creates a new copy of it, with the same photos and the GCP file added, and leaves the original results untouched. Nothing is processed until you press <strong>Submit</strong>, which starts a processing run that uses compute time.</p>
+        <p id="gcp-file-summary" class="gcp-help"></p>
         <div class="gcp-action-row">
           <button id="gcp-save" type="button" class="btn btn-primary">Save draft</button>
           <button id="gcp-export" type="button" class="btn btn-default">Export GCP file</button>
@@ -124,16 +137,16 @@
       <button id="gcp-viewer-prev" type="button" class="btn btn-default btn-sm" title="Previous image (←)">&larr;</button>
       <span id="gcp-viewer-index" class="gcp-viewer-index"></span>
       <button id="gcp-viewer-next" type="button" class="btn btn-default btn-sm" title="Next image (→)">&rarr;</button>
-      <button id="gcp-viewer-todo" type="button" class="btn btn-default btn-sm" title="Next image that has no mark and no removed proposal (N)">Next to decide</button>
+      <button id="gcp-viewer-todo" type="button" class="btn btn-default btn-sm" title="Jump to the next photo you haven't decided on yet, meaning it has no mark and you haven't removed its proposal (N)">Next to decide</button>
       <button id="gcp-viewer-out" type="button" class="btn btn-default btn-sm" title="Zoom out (−)">−</button>
       <span id="gcp-viewer-zoom" class="gcp-viewer-index"></span>
       <button id="gcp-viewer-in" type="button" class="btn btn-default btn-sm" title="Zoom in (+)">+</button>
       <button id="gcp-viewer-fit" type="button" class="btn btn-default btn-sm" title="Fit image (0)">Fit</button>
       <button id="gcp-viewer-native" type="button" class="btn btn-default btn-sm" title="Full resolution (1)">1:1</button>
       <button id="gcp-viewer-goto" type="button" class="btn btn-default btn-sm" title="Center on the mark or suggestion">Go to mark</button>
-      <button id="gcp-viewer-accept" type="button" class="btn btn-success btn-sm" style="display: none" title="Accept the proposed mark and go to the next image (A)">Accept proposal</button>
-      <button id="gcp-viewer-reject" type="button" class="btn btn-default btn-sm" style="display: none" title="Remove the proposed mark and go to the next image (Delete)">Remove proposal</button>
-      <button id="gcp-viewer-remove" type="button" class="btn btn-default btn-sm" style="display: none">Remove mark</button>
+      <button id="gcp-viewer-accept" type="button" class="btn btn-success btn-sm" style="display: none" title="Keep the proposed mark as it is and go to the next undecided photo (A). Drag it first if it is slightly off.">Accept proposal</button>
+      <button id="gcp-viewer-reject" type="button" class="btn btn-default btn-sm" style="display: none" title="The point isn't at this spot, or isn't visible here. Leave this photo out of the GCP file (Delete)">Remove proposal</button>
+      <button id="gcp-viewer-remove" type="button" class="btn btn-default btn-sm" style="display: none" title="Delete the mark from this photo">Remove mark</button>
       <button id="gcp-viewer-close" type="button" class="btn btn-primary btn-sm" title="Close (Esc)">Done</button>
     </div>
   </div>
@@ -141,7 +154,7 @@
     <div id="gcp-viewer-stage" class="gcp-viewer-stage"><img id="gcp-viewer-base" alt="" draggable="false"><img id="gcp-viewer-hires" alt="" draggable="false" hidden></div>
     <div id="gcp-viewer-marks" class="gcp-viewer-marks"></div>
   </div>
-  <p id="gcp-viewer-hint" class="gcp-viewer-hint">Scroll to zoom, drag to pan, click to place the mark for the selected point. Drag a mark to move it. A accepts a proposed mark and Delete removes it, then both jump to the next image still to decide (N does the same without deciding). Arrow keys browse in order.</p>
+  <p id="gcp-viewer-hint" class="gcp-viewer-hint">Click the exact spot to place your mark, and drag a mark to move it. Scroll to zoom, drag the photo to pan. <kbd>A</kbd> accepts the proposal, <kbd>Delete</kbd> removes it, and both then jump to the next undecided photo. <kbd>N</kbd> skips ahead without deciding. <kbd>←</kbd>/<kbd>→</kbd> step through photos in order.</p>
 </div>
 <script defer src="/plugins/guidedgcp/workspace.js"></script>
 {% endblock %}
