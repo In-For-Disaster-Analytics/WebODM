@@ -1,0 +1,12 @@
+{% extends "app/base.html" %}
+{% load settings i18n %}
+
+{# Fork (UX-25, nav-4): the page signed-out visitors get on a 403 #}
+{% block page-wrapper %}
+<div style="text-align: center;">
+    <h3>{% trans '403 Forbidden' %}</h3>
+    <h5>{% trans 'You do not have permission to open this page.' %}</h5>
+</div>
+
+{{ SETTINGS.theme.html_after_header|safe }}
+{% endblock %}

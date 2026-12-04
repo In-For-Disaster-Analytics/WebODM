@@ -972,9 +972,10 @@ class ProjectListItem extends React.Component {
                 </a>]
             : ""}
 
+            {/* Fork (UX-26, nav-5): this only hides a shared project from the dashboard, so it says "Hide" */}
             {!canEdit && !data.owned ?
               [<i key="edit-icon" className='far fa-eye-slash'></i>
-              ,<a key="edit-text" href="javascript:void(0);" onClick={this.handleHideProject(deleteWarning, this.handleDelete)}> {_("Delete")}
+              ,<a key="edit-text" href="javascript:void(0);" onClick={this.handleHideProject(deleteWarning, this.handleDelete)}> {_("Hide")}
               </a>]
             : ""}
 

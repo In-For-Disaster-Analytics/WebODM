@@ -195,4 +195,37 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .model-type-selector .btn[disabled] {
     cursor: not-allowed;
     font-style: italic;
+/* WS1.5 — navigation and system pages */
+.fork-error-page {
+    max-width: 640px;
+    margin: 48px auto;
+    padding: 0 16px;
+    text-align: center;
+}
+.fork-error-page h2 {
+    margin-bottom: 16px;
+}
+.fork-error-page .btn {
+    margin: 4px;
+}
+.fork-about {
+    max-width: 640px;
+    margin: 0 auto 24px;
+    text-align: left;
+}
+.fork-about-source {
+    margin-bottom: 16px;
+    text-align: center;
+}
+.fork-about-help {
+    padding: 12px 16px;
+    border: 1px solid var(--fork-secondary-border);
+    background: var(--fork-secondary-bg);
+    color: var(--fork-secondary-text);
+}
+.fork-about-help h3 {
+    margin-top: 0;
+}
+.fork-about-help li {
+    margin-bottom: 4px;
 }

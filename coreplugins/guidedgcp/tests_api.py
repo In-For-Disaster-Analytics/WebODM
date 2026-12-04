@@ -102,6 +102,17 @@ class GuidedGCPApiTests(BootTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-task-id="{}"'.format(self.task.id))
 
+    def test_plugin_workspace_is_a_404_not_a_500_without_access(self):
+        # Fork (UX-28, nav-4)
+        Plugin.objects.filter(name='guidedgcp').update(enabled=True)
+        client = Client()
+        client.force_login(self.other)
+        response = client.get('/plugins/guidedgcp/task/{}/'.format(self.task.id))
+        self.assertEqual(response.status_code, 404)
+        self.assertContains(response, 'ask the owner to share', status_code=404)
+        anonymous = Client().get('/plugins/guidedgcp/task/{}/'.format(self.task.id))
+        self.assertEqual(anonymous.status_code, 302)
+
     def test_project_viewer_cannot_write_draft(self):
         assign_perm('view_project', self.other, self.project)
         state = self.call(api_views.StateView, 'get', user=self.other)

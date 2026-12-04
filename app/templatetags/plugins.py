@@ -1,5 +1,6 @@
 from django import template
 from app.plugins import get_active_plugins
+from app.fork_nav import visible_main_menus
 import itertools
 
 register = template.Library()
@@ -16,7 +17,7 @@ def get_plugins_css_includes():
     css_urls = list(itertools.chain(*[plugin.get_include_css_urls() for plugin in get_active_plugins()]))
     return "\n".join(map(lambda url: "<link href='{}' rel='stylesheet' type='text/css'>".format(url), css_urls))
 
-@register.simple_tag()
-def get_plugins_main_menus():
-    # Flatten list of menus
-    return list(itertools.chain(*[plugin.main_menu() for plugin in get_active_plugins()]))
+@register.simple_tag(takes_context=True)
+def get_plugins_main_menus(context):
+    # Fork (UX-24, nav-2): the menu depends on who is asking (was: flatten every plugin's menu)
+    return visible_main_menus(get_active_plugins(), context['request'].user)

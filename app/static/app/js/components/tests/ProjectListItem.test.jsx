@@ -27,6 +27,23 @@ describe('<ProjectListItem />', () => {
     expect(wrapper.exists()).toBe(true);
   });
 
+  // Fork (UX-26, nav-5)
+  describe('shared project', () => {
+    const shared = permissions => mountItem(Object.assign({}, projectMock, {owned: false, permissions}));
+    const linkLabels = wrapper => wrapper.find('a[href="javascript:void(0);"]').map(a => a.text().trim());
+
+    it('offers "Hide", not "Delete", because it only hides the project', () => {
+      const labels = linkLabels(shared(['view']));
+      expect(labels).toContain("Hide");
+      expect(labels).not.toContain("Delete");
+    });
+
+    it('does not offer Hide to the owner', () => {
+      const wrapper = mountItem(Object.assign({}, projectMock, {owned: true, permissions: ['view', 'change', 'delete']}));
+      expect(linkLabels(wrapper)).not.toContain("Hide");
+    });
+  });
+
   it('shows the non-zero task counts in the header, collapsed', () => {
     const wrapper = mountItem(withCounts({total: 4, queued: 1, running: 2, failed: 1}));
     expect(wrapper.state('showTaskList')).toBe(false);

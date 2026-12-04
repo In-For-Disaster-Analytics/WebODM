@@ -895,6 +895,107 @@ def ws14_load_failures():
               page.locator('#potree_render_area canvas').count() > 0 and not [e for e in page.errors if 'Objects are not valid' in e],
               page.errors[:3])
         shot(page, 'ws14-mesh-failure', out=OUT_CHECKS)
+# --- WS1.5: navigation and system pages --------------------------------------
+
+def _sidebar(page):
+    page.goto(base() + '/about/', wait_until='networkidle')
+    return page.locator('#side-menu').inner_text()
+
+
+def _node_id(page):
+    status, body = api(page, 'GET', '/api/processingnodes/')
+    return body[0]['id'] if status == 200 and body else 1
+
+
+def ws15_menu():
+    for role in ('researcher', 'editor', 'viewer', 'other'):
+        with browser(role) as page:
+            menu = _sidebar(page)
+            check('nav-2 {} sees no Processing Nodes'.format(role), 'Processing Nodes' not in menu, menu)
+            check('nav-2 {} sees no Embeddings'.format(role), 'Embeddings' not in menu, menu)
+            check('nav-2 {} sees Help and HPC access'.format(role), 'Help' in menu and 'HPC access' in menu, menu)
+            if role == 'researcher':
+                hpc = page.locator('#side-menu a', has_text='HPC access').get_attribute('href')
+                check('nav-2 HPC access goes to the dashboard', hpc == '/dashboard/', hpc)
+                shot(page, 'ws15-sidebar-researcher', selector='#side-menu', out=OUT_CHECKS)
+                page.locator('#side-menu a', has_text='Help').click()
+                page.wait_for_load_state('networkidle')
+                check('nav-2 Help opens the support section of About',
+                      page.url.endswith('/about/#help') and page.locator('#help').is_visible(), page.url)
+    with browser('staff') as page:
+        menu = _sidebar(page)
+        check('nav-2 staff sees Processing Nodes and Embeddings',
+              'Processing Nodes' in menu and 'Embeddings' in menu, menu)
+
+
+def ws15_node_pages():
+    with browser('researcher') as page:
+        status, body = api(page, 'GET', '/api/processingnodes/')
+        check('nav-2 the node API still answers a researcher with the node the wizard needs',
+              status == 200 and isinstance(body, list) and len(body) >= 1, (status, body))
+        node = _node_id(page)
+        r = page.request.get(base() + '/processingnode/{}/'.format(node), fail_on_status_code=False)
+        check('nav-2 a researcher gets a 403 on the node page', r.status == 403, r.status)
+        _wizard(page)
+        body = page.locator('.task-wizard').inner_text()
+        check('nav-2 the task wizard still finds a processing node', 'no usable processing nodes' not in body.lower(), body[:200])
+    with browser('staff') as page:
+        r = page.request.get(base() + '/processingnode/{}/'.format(node), fail_on_status_code=False)
+        check('nav-2 staff open the node page', r.status == 200, r.status)
+
+
+def ws15_error_pages():
+    project = seed()['tasks']['ridge_v1']['project']
+    task = seed()['tasks']['ridge_v1']['task']
+    with browser('other') as page:
+        res = page.goto(base() + '/map/project/{}/'.format(project), wait_until='networkidle')
+        check('nav-4 a project without access is a 404', res.status == 404, res.status)
+        if 'DEBUG = True' in page.content():
+            # Django shows its own technical page while DEBUG is on, whatever handler404 says
+            print('SKIP nav-4 error page checks: the stack runs with DEBUG on; start it with UX_AUDIT_DEBUG=NO')
+            return
+        text = page.locator('.fork-error-page').inner_text()
+        check('nav-4 the page says to ask the owner to share', 'ask the owner to share' in text, text)
+        check('nav-4 it links to the Dashboard and DSO support',
+              page.locator('.fork-error-page a[href="/dashboard/"]').count() == 1
+              and page.locator('.fork-error-page a[href="mailto:dso@tacc.utexas.edu"]').count() == 1)
+        check('nav-4 it keeps the sidebar', page.locator('#side-menu').is_visible())
+        shot(page, 'ws15-404-signed-in', out=OUT_CHECKS)
+        res = page.goto(base() + '/processingnode/{}/'.format(_node_id(page)), wait_until='networkidle')
+        check('nav-4 a 403 says the same, with the sidebar',
+              res.status == 403 and 'ask the owner to share' in page.locator('.fork-error-page').inner_text()
+              and page.locator('#side-menu').is_visible(), res.status)
+        res = page.goto(base() + '/plugins/guidedgcp/task/{}/'.format(task), wait_until='networkidle')
+        check('nav-4 Guided GCPs is a 404 without access, not a 500', res.status == 404, res.status)
+    with browser('viewer') as page:
+        res = page.goto(base() + '/map/project/{}/'.format(project), wait_until='networkidle')
+        check('nav-4 a viewer still opens the map', res.status == 200, res.status)
+    with browser(None) as page:
+        res = page.goto(base() + '/no/such/page/', wait_until='networkidle')
+        check('nav-4 a signed-out visitor gets the plain 404 page',
+              res.status == 404 and page.locator('#side-menu').count() == 0, res.status)
+
+
+def ws15_hide_label():
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        shared = page.locator('.project-list-item', has=page.locator('.fa-eye-slash')).first
+        shared.wait_for(timeout=8000)
+        text = shared.locator('.project-links').inner_text()
+        check('nav-5 a shared project offers Hide, not Delete', 'Hide' in text and 'Delete' not in text, text)
+        shot(page, 'ws15-hide', selector='.project-list-item:has(.fa-eye-slash) .project-links', out=OUT_CHECKS)
+
+
+def ws15_about():
+    with browser('researcher') as page:
+        page.goto(base() + '/about/', wait_until='networkidle')
+        hrefs = page.locator('.fork-about a').evaluate_all('els => els.map(e => e.href)')
+        for expected in ('https://github.com/In-For-Disaster-Analytics/WebODM', 'mailto:dso@tacc.utexas.edu',
+                         'https://docs.tacc.utexas.edu/basics/help/', 'https://docs.tacc.utexas.edu/hpc/lonestar6/',
+                         'https://tacc.utexas.edu/use-tacc/allocations/', 'https://docs.opendronemap.org/arguments/'):
+            check('nav-7 About links to ' + expected, expected in hrefs, hrefs)
+        check('nav-7 About says who runs it', 'Texas Advanced Computing Center' in page.locator('.fork-about').inner_text())
+        shot(page, 'ws15-about', out=OUT_CHECKS)
 
 
 GROUPS = {
@@ -906,6 +1007,7 @@ GROUPS = {
     'ws11': [ws11_zoom, ws11_colours, ws11_focus_ring, ws11_icon_names],
     'ws13': [ws13_new_wizard, ws13_no_nodes, ws13_edit, ws13_edit_full_restart],
     'ws14': [ws14_export_default, ws14_measure, ws14_fullscreen, ws14_map_types, ws14_missing_mesh, ws14_load_failures],
+    'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about],
 }
 
 

@@ -37,7 +37,7 @@ run "$P-nodeodm" opendronemap/nodeodm:latest
 docker rm -f "$P-web" >/dev/null 2>&1 || true
 docker run -d --name "$P-web" --network "$P" -p "127.0.0.1:$PORT:8000" \
   -v "$CACHE/src:/src" -v "$HERE/stack:/stack:ro" -v "$CACHE:/stack-cache" -w /src \
-  -e WO_DATABASE_HOST="$P-db" -e WO_BROKER="redis://$P-broker" -e WO_DEBUG=YES \
+  -e WO_DATABASE_HOST="$P-db" -e WO_BROKER="redis://$P-broker" -e WO_DEBUG="${UX_AUDIT_DEBUG:-YES}" \
   -e WO_UI_TASK_WIZARD=YES -e WO_HOST=localhost -e WO_SECRET_KEY=ux-audit-local-only \
   -e UX_AUDIT_NODE_HOST="$P-nodeodm" -e UX_AUDIT_BASE="http://127.0.0.1:$PORT" \
   -e WO_DSO_AGENT_URL="${UX_AUDIT_DSO_AGENT_URL:-http://dso-agent.invalid}" \

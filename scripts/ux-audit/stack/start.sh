@@ -14,4 +14,4 @@ for i in $(seq 1 25); do
 done
 python3 manage.py migrate --noinput 2>&1 | tail -3
 echo "BOOT-READY"
-exec python3 manage.py runserver 0.0.0.0:8000 --noreload
+exec python3 manage.py runserver 0.0.0.0:8000 --noreload --insecure

@@ -1,0 +1,18 @@
+{% extends "app/logged_in_base.html" %}
+{% load i18n %}
+
+{% block content %}
+<div class="fork-error-page" role="alert">
+    {% if status == 403 %}
+    <h2>{% trans "You don't have access to this page" %}</h2>
+    {% else %}
+    <h2>{% trans "We can't find this page" %}</h2>
+    {% endif %}
+    <p>{% trans "It may belong to a project that has not been shared with you, or the address may be wrong. If someone sent you this link, ask the owner to share the project with you." %}</p>
+    <p>
+        <a class="btn btn-primary" href="/dashboard/"><i class="fa fa-tachometer-alt"></i> {% trans "Go to the Dashboard" %}</a>
+        <a class="btn btn-default" href="mailto:{{ support_email }}"><i class="fa fa-envelope"></i> {% trans "Contact DSO support" %}</a>
+    </p>
+    <p class="text-muted">{{ support_email }}</p>
+</div>
+{% endblock %}

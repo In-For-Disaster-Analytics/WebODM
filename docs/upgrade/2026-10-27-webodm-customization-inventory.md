@@ -91,6 +91,11 @@ Navigation (stable IDs):
 - [UX-18 — Edit task form: no-usable-nodes message](#ux-18)
 - [UX-20 — Map view: map type buttons and missing-type fallback](#ux-20)
 - [UX-21 — 3D view: missing textured model and load failures](#ux-21)
+- [UX-24 — Navigation: staff-only Processing Nodes, hidden Embeddings, Help and HPC access](#ux-24)
+- [UX-25 — Error pages that say what to do](#ux-25)
+- [UX-26 — Project list item: "Hide" for a shared project](#ux-26)
+- [UX-27 — About page: TACC/DSO identity, help and source links](#ux-27)
+- [UX-28 — Guided GCP workspace: 404 without access](#ux-28)
 
 <a id="auth-01"></a>
 
@@ -1143,6 +1148,98 @@ the workstream's issue on the fork.
 - **Upgrade checks:** Run `checks.py ws14` (missing mesh, broken point cloud, failed mesh). There
   is no Jest test for ModelView itself (it needs THREE and Potree). If upstream
   changes `pointCloudSource` or the loaders, keep the failure paths.
+<a id="ux-24"></a>
+
+### UX-24 — Navigation: staff-only Processing Nodes, hidden Embeddings, Help and HPC access
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** The Processing Nodes menu entry and the node pages (`/processingnode/<id>/`)
+  are for staff; others get a 403. The Embeddings menu entry shows only to superusers, who are
+  the only users its pages admit. The sidebar gains "HPC access" (the dashboard, where the HPC
+  access banner checks and fixes a user's credential) and "Help" (the About page's help
+  section, or the user guide once `USER_GUIDE_URL` is set).
+- **Why:** Audit finding nav-2: researchers saw a node list with a ClusterODM queue count that
+  is not the Lonestar6 queue, and an Embeddings entry that answered 403.
+- **How:** Fork module `app/fork_nav.py` (rules and constants) with template tags in
+  `app/templatetags/fork_nav.py`. Upstream files: `app/templatetags/plugins.py`
+  (`get_plugins_main_menus` takes the context and calls `visible_main_menus`),
+  `app/templates/app/logged_in_base.html` (the staff condition on Processing Nodes, the two
+  new entries), and `app/views/app.py` (`processing_node` raises `PermissionDenied` for
+  non-staff, plus one import), each marked `Fork (UX-24, nav-2)`. Model permissions and the
+  processing-node API are unchanged: researchers keep `view_processingnode`, which the task
+  wizard needs to list usable nodes.
+- **Source:** [app/fork_nav.py](../../app/fork_nav.py), [app/templatetags/fork_nav.py](../../app/templatetags/fork_nav.py), [app/templatetags/plugins.py](../../app/templatetags/plugins.py), [app/templates/app/logged_in_base.html](../../app/templates/app/logged_in_base.html), [app/views/app.py](../../app/views/app.py), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py).
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages`. A researcher's sidebar has no
+  Processing Nodes and no Embeddings, and the new-task wizard still lists nodes. If upstream
+  changes the `get_plugins_main_menus` signature, keep the `request` argument.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-25"></a>
+
+### UX-25 — Error pages that say what to do
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** A signed-in user who gets a 403 or 404 sees a page with the sidebar that
+  says to ask the owner to share the project, with links to the Dashboard and DSO support
+  (`dso@tacc.utexas.edu`). Signed-out visitors get the upstream 404 and a plain 403. The 500
+  page says to try again and email DSO support instead of pointing at the server logs.
+- **Why:** Audit finding nav-4: a colleague's map link without access said "Are you sure the
+  address is correct?", and the pages dropped the sidebar.
+- **How:** Fork module `app/views/fork_errors.py`, fork templates `error_signed_in.html` and
+  `403.html`. Upstream files: `webodm/urls.py` (two `handler` lines at the end; Django reads
+  them from the root URLconf, so the `handler404` already in `app/urls.py` was never called)
+  and `app/templates/app/500.html` (one sentence), each marked `Fork (UX-25, nav-4)`. The 500
+  page keeps no sidebar, since the failure may be in the code that builds it.
+- **Source:** [app/views/fork_errors.py](../../app/views/fork_errors.py), [app/templates/app/error_signed_in.html](../../app/templates/app/error_signed_in.html), [app/templates/app/403.html](../../app/templates/app/403.html), [app/templates/app/500.html](../../app/templates/app/500.html), [webodm/urls.py](../../webodm/urls.py), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py).
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages`. As a user without access, open
+  `/map/project/<id>/` and see the message with the sidebar.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-26"></a>
+
+### UX-26 — Project list item: "Hide" for a shared project
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** On a project shared with the user, the link that only hides the project
+  from their dashboard is labelled "Hide" instead of "Delete".
+- **Why:** Audit finding nav-5.
+- **How:** Upstream file. In `ProjectListItem.jsx`, the label of the `fa-eye-slash` link
+  (`!canEdit && !data.owned`), marked `Fork (UX-26, nav-5)`. The confirmation text already
+  said the project is hidden, not deleted.
+- **Source:** [app/static/app/js/components/ProjectListItem.jsx](../../app/static/app/js/components/ProjectListItem.jsx), [app/static/app/js/components/tests/ProjectListItem.test.jsx](../../app/static/app/js/components/tests/ProjectListItem.test.jsx).
+- **Upgrade checks:** Run the `ProjectListItem` Jest suite ("shared project").
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-27"></a>
+
+### UX-27 — About page: TACC/DSO identity, help and source links
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** The About page says who runs this WebODM, links to the fork's source
+  (`https://github.com/In-For-Disaster-Analytics/WebODM`), and has a "Help and support"
+  section (`#help`): the DSO support address, the TACC help pages, the Lonestar6 user guide,
+  TACC allocations and the ODM options reference. The user guide link appears once
+  `USER_GUIDE_URL` in `app/fork_nav.py` is set.
+- **Why:** Audit finding nav-7: the page was upstream WebODM only.
+- **How:** Fork template `app/templates/app/fork_about.html`, included once from the upstream
+  `about.html` (marked `Fork (UX-27, nav-7)`); styles in `fork.css` under "WS1.5".
+- **Source:** [app/templates/app/fork_about.html](../../app/templates/app/fork_about.html), [app/templates/app/about.html](../../app/templates/app/about.html), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py).
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages` ("TestAboutPage").
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-28"></a>
+
+### UX-28 — Guided GCP workspace: 404 without access
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** `/plugins/guidedgcp/task/<id>/` answers 404 to a signed-in user without
+  access to the task's project. It was a 500.
+- **Why:** Audit finding nav-4: `check_project_perms` raises a DRF `NotFound`, which only DRF
+  views turn into a response.
+- **How:** Fork plugin. In `coreplugins/guidedgcp/plugin.py` the workspace view checks
+  `has_perm('view_project')` and raises `Http404`, marked `Fork (UX-28, nav-4)`.
+- **Source:** [coreplugins/guidedgcp/plugin.py](../../coreplugins/guidedgcp/plugin.py), [coreplugins/guidedgcp/tests_api.py](../../coreplugins/guidedgcp/tests_api.py).
+- **Upgrade checks:** Run the Guided GCP tests ("without access").
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision
@@ -1173,3 +1270,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-17 for the failed splat run chip (WS1.7).
 - 2026-12-04: Added UX-18 for the no-usable-nodes message in the edit task form (WS1.3).
 - 2026-12-04: Added UX-20 and UX-21, extended UX-06 and UX-07, and marked MAP-01 removed, for WS1.4 (outputs and viewers).
+- 2026-12-04: Added UX-24 to UX-28 for navigation and system pages: staff-only nodes, hidden Embeddings, Help and HPC access, error pages, "Hide", the About page and the Guided GCP 404 (WS1.5).

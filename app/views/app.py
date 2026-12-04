@@ -19,6 +19,7 @@ from django.utils.translation import ugettext as _
 from django import forms
 from app.views.utils import get_permissions, get_project_or_raise, get_task_or_raise, handle_302, ResponseClusterRedirect, cluster_mode
 from webodm import settings
+from app import fork_nav  # Fork (UX-24)
 from app.models.oauth2 import TapisOAuth2Token
 
 def index(request):
@@ -147,6 +148,10 @@ def about(request):
 
 @login_required
 def processing_node(request, processing_node_id):
+    # Fork (UX-24, nav-2): the node pages are for staff
+    if not fork_nav.can_see_processing_nodes(request.user):
+        raise PermissionDenied()
+
     pn = get_object_or_404(ProcessingNode, pk=processing_node_id)
 
     if settings.DEPRECATION_WARNINGS and pn.engine is not None and pn.engine == 'odm':

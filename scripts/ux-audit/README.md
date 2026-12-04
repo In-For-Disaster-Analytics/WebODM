@@ -50,6 +50,10 @@ export UX_AUDIT_NODE_MODULES=/path/to/WebODM/node_modules
 viewer: point `UX_AUDIT_CHROME` at Playwright's full Chromium (`chromium-*`), not
 the headless shell.
 
+The stack runs with `WO_DEBUG=YES`, so Django shows its own technical 404 page. To check
+the 403 and 404 pages (`checks.py ws15`), start it with `UX_AUDIT_DEBUG=NO ./up.sh`
+(`runserver --insecure` still serves the static files).
+
 `up.sh` serves on `http://127.0.0.1:8792` (`UX_AUDIT_PORT`). Containers are
 named `ux-audit-*` (`UX_AUDIT_PREFIX`). Run `up.sh` again after changing code;
 it re-snapshots the working tree, including uncommitted changes.
