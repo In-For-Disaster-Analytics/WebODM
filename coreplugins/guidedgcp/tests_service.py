@@ -108,6 +108,21 @@ class DraftTests(unittest.TestCase):
             service.validate_draft(self.task, self.draft(observations=[
                 {'filename': 'DJI 001.JPG', 'x': 10, 'y': 10, 'source': 'auto'}]))
 
+    def test_removed_proposals_are_kept_but_never_exported(self):
+        draft = self.draft(observations=[{'filename': 'DJI 001.JPG', 'x': 10, 'y': 10}])
+        draft['points'][0]['rejected'] = ['DJI 002.JPG', 'DJI 002.JPG', 'DJI 001.JPG']
+        clean = service.validate_draft(self.task, draft)
+        # Duplicates and images that carry a mark are dropped.
+        self.assertEqual(clean['points'][0]['rejected'], ['DJI 002.JPG'])
+        self.assertNotIn('DJI 002.JPG', service.render_gcp(self.task, clean))
+        self.assertEqual(service.validate_draft(self.task, self.draft())['points'][0]['rejected'], [])
+        draft['points'][0]['rejected'] = ['../DJI 002.JPG']
+        with self.assertRaisesRegex(ValueError, 'Unknown removed image'):
+            service.validate_draft(self.task, draft)
+        draft['points'][0]['rejected'] = 'DJI 002.JPG'
+        with self.assertRaisesRegex(ValueError, 'removed images'):
+            service.validate_draft(self.task, draft)
+
     def test_rejects_id_injection(self):
         with self.assertRaisesRegex(ValueError, 'point ID'):
             service.validate_draft(self.task, self.draft(id='A\n0 0 0 0 0 bad'))
@@ -368,6 +383,43 @@ def _inside_polygon(p, polygon):
             inside = not inside
         j = i
     return inside
+
+
+class SimilarViewTests(unittest.TestCase):
+    """Near-identical views are grouped so distinct viewpoints are reviewed first."""
+
+    @staticmethod
+    def view(name, score, degrees):
+        angle = math.radians(degrees)
+        return ({'filename': name, 'score': score}, [math.sin(angle), 0.0, math.cos(angle)])
+
+    def test_views_within_the_angle_follow_their_representative(self):
+        rows = service._group_similar_views([
+            self.view('a', 0.10, 0.0), self.view('a2', 0.12, 3.0), self.view('a3', 0.30, 6.0),
+            self.view('b', 0.20, 25.0), self.view('b2', 0.15, 28.0), self.view('c', 0.40, -30.0)])
+        self.assertEqual([row['filename'] for row in rows], ['a', 'b2', 'c', 'a2', 'b', 'a3'])
+        by_name = {row['filename']: row for row in rows}
+        self.assertEqual(by_name['a']['similar'], 2)
+        self.assertEqual(by_name['b2']['similar'], 1)
+        self.assertEqual(by_name['c']['similar'], 0)
+        self.assertEqual(by_name['a3']['similar_to'], 'a')
+        self.assertEqual(by_name['b']['similar_to'], 'b2')
+        self.assertNotIn('similar_to', by_name['c'])
+
+    def test_similar_views_join_the_nearest_representative(self):
+        rows = service._group_similar_views([
+            self.view('a', 0.1, 0.0), self.view('b', 0.2, 12.0), self.view('m', 0.3, 8.0)])
+        self.assertEqual({row['filename']: row.get('similar_to') for row in rows}['m'], 'b')
+
+    def test_returned_list_is_capped_with_representatives_first(self):
+        views = [self.view('r%d' % i, i / 1000.0, i * 11.0 % 360) for i in range(30)]
+        views += [self.view('s%d' % i, 0.5 + i / 1000.0, 0.5) for i in range(200)]
+        rows = service._group_similar_views(views)
+        self.assertEqual(len(rows), service.MAX_CANDIDATES)
+        self.assertTrue(all('similar_to' not in row for row in rows[:30]))
+        self.assertEqual(sum(1 for row in rows if 'similar_to' in row), service.MAX_CANDIDATES - 30)
+        returned = {row['filename'] for row in rows}
+        self.assertTrue(all(row['similar_to'] in returned for row in rows if 'similar_to' in row))
 
 
 class InventoryCacheTests(unittest.TestCase):

@@ -175,6 +175,13 @@ Ship disabled by default alongside POSM. Validate on a nonproduction representat
 - **User feedback:** "after you select a location it should propose marks on the other images and allow the user to remove them"; "they should be movable not just select or delete."
 - **Impact on implementation:** Draft observations gain an optional `source` field (validated; defaults to `manual`). No route or permission changes.
 
+### 2026-12-03 - Review queue: distinct views first, no repeats, saved removals
+
+- **Decision:** Candidates are grouped by viewing direction (views within 10 degrees, seen from the estimated point, follow the most central one) and returned representatives first. Cards show one image per distinct view with a similar count; a progress line counts decided distinct views. The viewer's accept/remove/N jump to the next undecided image and stop when the list is done; arrow keys no longer wrap. Removed proposals are stored on the draft point as `rejected` (validated against the task's images, never exported). Card crops are cached on a 32 px grid, fetched four at a time, and retried after HTTP 429.
+- **Reason:** On task fe1a55e1 (896 images, one per second, 517 posed, 30 degree oblique) a point is visible in about 300 images and the top 100 by centrality held only 40 to 50 distinct viewpoints; the user reported going through 100 images that "seem the same". The user also hit 429s: every accept/remove re-rendered all cards and refetched their crops, exhausting the 600/min crop limit.
+- **Alternatives rejected:** Raising the crop rate limit (treats the symptom); dropping similar views from the response (Accept all should still cover them).
+- **Impact on implementation:** Draft points gain an optional `rejected` list; candidate rows gain `similar_to` / `similar`. No new routes or permissions.
+
 ## User feedback / decisions
 
 - 2026-12-03: User requested easier task-aware GCP registration and chose both modes, survey-sheet import, and approximate map coordinates when no survey positions exist.
@@ -182,3 +189,4 @@ Ship disabled by default alongside POSM. Validate on a nonproduction representat
 - 2026-12-03: User asked to validate the projection against real LS6 output; validation passed and projected suggestions were enabled by default (see Decisions).
 - 2026-12-03: After deploying PR #55, the user asked for image zoom, a map-area image filter, and predicted marks in all overlapping images (see Decisions).
 - 2026-12-03: After deploying PR #56 the user reported fast map zoom, vanishing images, navigation over the viewer, and slow load, and asked for removable, movable proposed marks (see Decisions).
+- 2026-12-03: "Currently i'm going through 100 images and they seem the same"; also reported 429 errors on crops. Approved the review-queue change (see Decisions).

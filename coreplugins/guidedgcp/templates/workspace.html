@@ -124,6 +124,7 @@
       <button id="gcp-viewer-prev" type="button" class="btn btn-default btn-sm" title="Previous image (←)">&larr;</button>
       <span id="gcp-viewer-index" class="gcp-viewer-index"></span>
       <button id="gcp-viewer-next" type="button" class="btn btn-default btn-sm" title="Next image (→)">&rarr;</button>
+      <button id="gcp-viewer-todo" type="button" class="btn btn-default btn-sm" title="Next image that has no mark and no removed proposal (N)">Next to decide</button>
       <button id="gcp-viewer-out" type="button" class="btn btn-default btn-sm" title="Zoom out (−)">−</button>
       <span id="gcp-viewer-zoom" class="gcp-viewer-index"></span>
       <button id="gcp-viewer-in" type="button" class="btn btn-default btn-sm" title="Zoom in (+)">+</button>
@@ -140,7 +141,7 @@
     <div id="gcp-viewer-stage" class="gcp-viewer-stage"><img id="gcp-viewer-base" alt="" draggable="false"><img id="gcp-viewer-hires" alt="" draggable="false" hidden></div>
     <div id="gcp-viewer-marks" class="gcp-viewer-marks"></div>
   </div>
-  <p id="gcp-viewer-hint" class="gcp-viewer-hint">Scroll to zoom, drag to pan, click to place the mark for the selected point. Drag a mark to move it. A accepts a proposed mark, Delete removes it, arrow keys change image.</p>
+  <p id="gcp-viewer-hint" class="gcp-viewer-hint">Scroll to zoom, drag to pan, click to place the mark for the selected point. Drag a mark to move it. A accepts a proposed mark and Delete removes it, then both jump to the next image still to decide (N does the same without deciding). Arrow keys browse in order.</p>
 </div>
 <script defer src="/plugins/guidedgcp/workspace.js"></script>
 {% endblock %}

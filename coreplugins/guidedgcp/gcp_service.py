@@ -22,6 +22,10 @@ MAX_CSV_ROWS = 5000
 MAX_IMAGE_PIXELS = 100_000_000
 MAX_CROP_SIDE = 2048
 MAX_CANDIDATES = 100
+# Views of a point closer than this angle (seen from the point) show it almost
+# identically and add little to triangulation; consecutive frames of a survey
+# flight are often 2 to 3 degrees apart.
+SIMILAR_VIEW_DEGREES = 10.0
 
 
 def _finite(value, field):
@@ -341,10 +345,21 @@ def validate_draft(task, payload):
             if mark_source not in ('manual', 'accepted'):
                 raise ValueError('Invalid observation source')
             clean_observations.append({'filename': filename, 'x': px, 'y': py, 'source': mark_source})
+        # Proposals the user removed: kept so they stay hidden after a reload. They
+        # never reach the GCP file.
+        rejected = point.get('rejected', [])
+        if not isinstance(rejected, list) or len(rejected) > MAX_IMAGES:
+            raise ValueError('Invalid removed images')
+        clean_rejected = []
+        for filename in rejected:
+            if filename not in images:
+                raise ValueError('Unknown removed image')
+            if filename not in seen_images and filename not in clean_rejected:
+                clean_rejected.append(filename)
         normalized.append({
             'id': identifier, 'x': x, 'y': y, 'z': z,
             'source': source, 'source_detail': source_detail.strip(),
-            'role': role, 'observations': clean_observations,
+            'role': role, 'observations': clean_observations, 'rejected': clean_rejected,
         })
     return {'crs': crs, 'vertical_datum': vertical_datum, 'z_units': z_units,
             'points': normalized}
@@ -722,11 +737,56 @@ def _projected_candidates(task, point, images):
                    'mode': 'projection'}
             if segment is not None:
                 row['segment'] = segment
-            projected.append(row)
+            projected.append((row, _view_direction(props, world)))
         except (KeyError, TypeError, ValueError, OverflowError, ZeroDivisionError):
             continue
     estimate['world'] = [round(float(v), 3) for v in world]
-    return sorted(projected, key=lambda row: row['score'])[:MAX_CANDIDATES], estimate
+    return _group_similar_views(projected), estimate
+
+
+def _view_direction(shot, world):
+    """Unit vector from the world point to the camera centre, or None."""
+    centre = [float(v) for v in shot['translation']]
+    offset = [centre[i] - float(world[i]) for i in range(3)]
+    length = math.sqrt(sum(v * v for v in offset))
+    return [v / length for v in offset] if length > 0 else None
+
+
+def _group_similar_views(projected):
+    """Order candidates so that each distinct viewpoint comes first.
+
+    ``projected`` holds (row, view direction) pairs. In order of centrality, a view
+    becomes a representative unless it lies within SIMILAR_VIEW_DEGREES of an earlier
+    representative; then it is marked ``similar_to`` the nearest one. Representatives
+    come first, each carrying the number of returned views ``similar`` to it.
+    """
+    projected = sorted(projected, key=lambda item: item[0]['score'])
+    limit = math.cos(math.radians(SIMILAR_VIEW_DEGREES))
+    representatives, others = [], []
+    for row, direction in projected:
+        nearest, best = None, limit
+        if direction is not None:
+            for rep_row, rep_direction in representatives:
+                cosine = sum(a * b for a, b in zip(direction, rep_direction))
+                if cosine >= best:
+                    nearest, best = rep_row, cosine
+        if nearest is None:
+            representatives.append((row, direction or [0.0, 0.0, 0.0]))
+        else:
+            row['similar_to'] = nearest['filename']
+            others.append(row)
+    ordered = ([row for row, _ in representatives] + others)[:MAX_CANDIDATES]
+    counts = {}
+    for row in ordered:
+        if 'similar_to' in row:
+            counts[row['similar_to']] = counts.get(row['similar_to'], 0) + 1
+    returned = {row['filename'] for row in ordered}
+    for row in ordered:
+        if 'similar_to' in row and row['similar_to'] not in returned:
+            del row['similar_to']
+        elif 'similar_to' not in row:
+            row['similar'] = counts.get(row['filename'], 0)
+    return ordered
 
 
 def _normalized_to_ray(camera, u, v):

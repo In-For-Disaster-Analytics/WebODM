@@ -111,3 +111,5 @@
 .gcp-viewer-viewport.over-mark { cursor: grab; }
 .gcp-viewer-viewport.moving-mark { cursor: grabbing; }
 .gcp-viewer-mark.faint { opacity: .45; }
+
+.gcp-progress { font-size: .86rem; color: #29414c; margin-right: .3rem; }
