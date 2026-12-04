@@ -286,4 +286,27 @@ describe('<TaskListItem />', () => {
       expect(withFailure().find('.splat-failed-badge').exists()).toBe(false);
     });
   });
+
+  // Fork (UX-36): Lonestar6 run state
+  describe('Lonestar6 run state (fork UX-36)', () => {
+    const running = { status: 20, processing_node: 1, import_url: '', options: [] };
+
+    it('leaves the row unchanged when the task has no tapis_state', () => {
+      const status = mount(Object.assign({ tapis_job_id: 'job-1' }, running)).find(TaskStatus);
+      expect(status.prop('extraLines')).toEqual([]);
+      expect(status.prop('secondary')).toBe(null);
+    });
+
+    it('fills the status lines and details when tapis_state is present', () => {
+      const status = mount(Object.assign({ tapis_state: 'queued', tapis_status: 'QUEUED', tapis_job_id: 'job-1' }, running)).find(TaskStatus);
+      expect(status.prop('extraLines')).toHaveLength(1);
+      expect(status.prop('secondary')).not.toBe(null);
+    });
+
+    it('shows one message for a cancel requested while the job is queued', () => {
+      const status = mount(Object.assign({ tapis_state: 'queued', tapis_status: 'QUEUED', cancel_requested_at: '2026-12-04T10:00:00Z' }, running)).find(TaskStatus);
+      expect(status.prop('text')).toMatch(/Cancel requested/);
+      expect(status.prop('extraLines')).toEqual([]);
+    });
+  });
 });

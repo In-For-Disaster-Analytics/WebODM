@@ -1456,9 +1456,18 @@ the workstream's issue on the fork.
   reports to display states (FINISHED, CANCELLED and FAILED are final; BLOCKED is active; an
   unknown status keeps its text; no status field means "status not available"), caches it
   for `WO_TASK_STATUS_TTL_SECONDS`, and counts create attempts under a row lock. It reads
-  only the node's answers and never calls Tapis.
-- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py)
-- **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema` and `app.tests.test_tapis_jobs`. The migration number may
+  only the node's answers and never calls Tapis. Write discipline in `process()` (applies with
+  the flag off too): each save writes only the columns that step changed, through
+  `Task.save_worker_fields()` (row lock, `update_fields`, and `pending_action` cleared only
+  if it still holds the action being handled), so a cancel or remove set through the API
+  during a tick is kept and a task removed during a tick is not written back.
+  `extract_assets_and_complete` saves every column except `Task.REQUEST_FIELDS`; `compact()`
+  no longer saves (the caller does). A cancel found on a task that already completed is
+  dropped and the results are kept.
+- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py)
+- **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema`, `app.tests.test_tapis_jobs` and
+  `app.tests.test_task_process_writes`. When merging upstream's `process()`, every `self.save()`
+  there must become a `save_worker_fields(...)` call again; a plain `save()` brings back lost cancels. The migration number may
   collide with upstream's at upgrade time; renumber per UPGRADE-01.
 - **Upgrade disposition:** Unreviewed.
 
@@ -1476,6 +1485,31 @@ the workstream's issue on the fork.
 - **Source:** [webodm/settings.py](../../webodm/settings.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py)
 - **Upgrade checks:** Keep the block when merging upstream's `settings.py`; run
   `app.tests.test_task_lifecycle_schema`.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-36 — Lonestar6 run state in the task row, and completion notice
+
+- **State:** Present (Release 2, WS0.6). Shows only when the task data carries the run
+  state, which the server sends only with `WO_TASK_LIFECYCLE_V2` on and to users who may see
+  job IDs; otherwise the row is unchanged.
+- **What it does:** Under the task status, one line gives the Lonestar6 run state in words
+  (for example "Lonestar6: waiting in the queue"), "Last known: <status> at <time>." when the
+  last read failed, or "Lonestar6 reported: <status>. Still checking." for a status it does not
+  know. Below it: the queue, the submit time and the Lonestar6 job ID, each only when present.
+  While a cancel is requested, the run line is left out for active states so it does not
+  contradict "Cancel requested". When a task the user has on screen reaches a final state while
+  the user is on another tab or window, the tab title says so, and a browser notification is
+  shown if the user had already allowed notifications (it never asks).
+- **Why:** Audit findings wait-1 and wait-3: the row showed "Queued" or "Running" for the
+  WebODM side only, with no word on the Lonestar6 job.
+- **How:** Fork-only `components/TaskRunStatus.jsx` and `classes/TaskNotices.js`. Upstream
+  `TaskListItem.jsx`: the two imports, `statusExtraLines()` and `statusSecondary()` (the UX-29
+  hooks, now filled) and one `TaskNotices.statusChanged` call in `refresh()`, marked
+  `Fork (UX-36)`. `TaskStatus.jsx`: a comment only.
+- **Source:** [app/static/app/js/components/TaskRunStatus.jsx](../../app/static/app/js/components/TaskRunStatus.jsx), [app/static/app/js/classes/TaskNotices.js](../../app/static/app/js/classes/TaskNotices.js), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/components/tests/TaskRunStatus.test.jsx](../../app/static/app/js/components/tests/TaskRunStatus.test.jsx), [app/static/app/js/classes/tests/TaskNotices.test.js](../../app/static/app/js/classes/tests/TaskNotices.test.js)
+- **Upgrade checks:** Run the Jest suites `TaskRunStatus`, `TaskNotices` and `TaskListItem`.
+  If upstream rewrites the status area of `TaskListItem`, re-point the two methods and the one
+  call.
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision
@@ -1514,3 +1548,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-32 also counts a 200 answer whose `error` says the task is unknown as "no such task" (cancel and remove).
 - 2026-12-04: Release 2 lifecycle copy and credential panel (WP4, WP5): AUTH-02 session text, UX-03 cancel confirmation and Restart after HPC access setup, UX-22 ready codes. The UX-32 notice `cancelNotConfirmed` now reads "Cancel requested".
 - 2026-12-04: Added UX-34 (task lifecycle fields, migration 0066) and UX-35 (task lifecycle settings); UX-32 classes failed creates (WP1 to WP3).
+- 2026-12-04: UX-34 adds the write discipline in `process()` (WP7); added UX-36 for the Lonestar6 run state in the task row and the completion notice (WP15, WP16).

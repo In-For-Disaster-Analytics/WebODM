@@ -26,6 +26,8 @@ export const formatAgo = ms => {
 // "needs Tapis login"): `extraLines` adds lines below the status, and `secondary` adds a
 // block (for example a notice with a link) below those. Both are optional and render nothing
 // when empty, so callers can plug in without changing this component.
+// Fork (UX-36): TaskListItem fills both with TaskRunStatus (the Lonestar6 run state, queue and
+// job ID); this component is unchanged.
 class TaskStatus extends React.Component {
   static propTypes = {
     text: PropTypes.string.isRequired,       // the full status text

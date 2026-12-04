@@ -24,6 +24,8 @@ import TaskCancel from '../classes/TaskCancel'; // fork (UX-03)
 import TaskFailureAdvice from './TaskFailureAdvice'; // fork (UX-03)
 import TaskStatus from './TaskStatus'; // fork (UX-29)
 import TaskNodeRequests from '../classes/TaskNodeRequests'; // fork (UX-32)
+import TaskRunStatus from './TaskRunStatus'; // fork (UX-36)
+import TaskNotices from '../classes/TaskNotices'; // fork (UX-36)
 import { unitSystem } from '../classes/Units';
 import { _, interpolate } from '../classes/gettext';
 
@@ -162,12 +164,17 @@ class TaskListItem extends React.Component {
   // submitted-at, "Cancel requested" and "needs Tapis login". Return lines (nodes) for
   // `statusExtraLines` and an optional block for `statusSecondary`; TaskStatus renders them
   // under the status.
+  // Fork (UX-36): the Lonestar6 run state. Both render nothing unless the task JSON carries
+  // `tapis_state`, so a row without the new fields is unchanged. `cancelBoundExceeded` and
+  // `canceledByStaff` are not wired: no task field carries them yet (WP8/WP12/WP14).
   statusExtraLines(){
-    return [];
+    const task = this.state.task;
+    return TaskRunStatus.stateText(task) ? [<TaskRunStatus key="run-state" task={task} part="state" />] : [];
   }
 
   statusSecondary(){
-    return null;
+    const task = this.state.task;
+    return TaskRunStatus.isAvailable(task) ? <TaskRunStatus task={task} part="details" /> : null;
   }
 
   refresh(){
@@ -180,6 +187,7 @@ class TaskListItem extends React.Component {
 
         // Update timer if we switched to running
         if (oldStatus !== this.state.task.status){
+          TaskNotices.statusChanged(oldStatus, this.state.task); // Fork (UX-36): completion notice
           if (this.props.onStatusChanged) this.props.onStatusChanged(this.state.task);
 
           if (this.state.task.status === statusCodes.RUNNING){
