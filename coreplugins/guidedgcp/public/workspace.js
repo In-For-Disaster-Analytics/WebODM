@@ -40,8 +40,8 @@
         mapCenter: { lon: -97.74, lat: 30.28 }, mapZoom: 17,
         drag: null,
         footprints: [], footprintSource: 'gps', filterToView: false, inView: [], hoverImage: null,
-        cardLimit: 24, estimate: null, rejected: {},
-        viewer: { open: false, filename: null, list: [], scale: 1, tx: 0, ty: 0, fit: 1, drag: null, dragMark: null, hiresToken: 0, hiresTimer: null }
+        cardLimit: 24, estimate: null, showSimilar: false,
+        viewer: { open: false, filename: null, list: [], allDone: false, scale: 1, tx: 0, ty: 0, fit: 1, drag: null, dragMark: null, hiresToken: 0, hiresTimer: null }
     };
     var SVG = 'http://www.w3.org/2000/svg';
     // The viewer must not live inside the page's content column: WebODM's navigation
@@ -190,7 +190,8 @@
             var point = {
                 id: id, x: numericInput(ui.x, true), y: numericInput(ui.y, true),
                 z: numericInput(ui.z, false), source: source, source_detail: detail,
-                role: role, observations: existing ? existing.observations || [] : []
+                role: role, observations: existing ? existing.observations || [] : [],
+                rejected: existing ? existing.rejected || [] : []
             };
             if (point.z !== null && (ui.verticalDatum.value === 'unknown' || ui.zUnits.value === 'unknown')) throw new Error('Choose an elevation datum and units for points with Z.');
             if (state.selected >= 0) state.draft.points[state.selected] = point;
@@ -275,7 +276,7 @@
         var mark = { filename: filename, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), source: 'manual' };
         if (previous) { previous.x = mark.x; previous.y = mark.y; previous.source = 'manual'; }
         else observations.push(mark);
-        delete rejectedFor(point)[filename];
+        setRejected(point, filename, false);
         setDirty();
         renderPoints();
         renderCandidates();
@@ -295,23 +296,64 @@
         wrapper.appendChild(marker);
     }
 
+    // Card crops are cached and fetched a few at a time: every accept or remove re-renders
+    // the cards, and refetching all of them used to exceed the server's crop rate limit.
+    var cropCache = new Map(), cropQueue = [], cropActive = 0;
+    var CROP_CONCURRENCY = 4, CROP_CACHE_SIZE = 150, CROP_GRID = 32;
+
+    function loadCrop(image, x, y) {
+        // Snap the centre to a grid so small changes in a prediction reuse the same crop.
+        var qx = Math.min(image.width - 1, Math.max(0, Math.round(x / CROP_GRID) * CROP_GRID));
+        var qy = Math.min(image.height - 1, Math.max(0, Math.round(y / CROP_GRID) * CROP_GRID));
+        var key = image.filename + '|' + qx + '|' + qy;
+        var hit = cropCache.get(key);
+        if (hit) { cropCache.delete(key); cropCache.set(key, hit); return hit; }
+        var url = apiBase + 'crop/' + encodeURIComponent(image.filename) + '?x=' + qx + '&y=' + qy + '&size=500';
+        var promise = new Promise(function (resolve, reject) {
+            cropQueue.push({ url: url, resolve: resolve, reject: reject, tries: 0 });
+            pumpCrops();
+        });
+        cropCache.set(key, promise);
+        promise.catch(function () { if (cropCache.get(key) === promise) cropCache.delete(key); });
+        while (cropCache.size > CROP_CACHE_SIZE) {
+            var oldest = cropCache.keys().next().value, evicted = cropCache.get(oldest);
+            cropCache.delete(oldest);
+            evicted.then(function (crop) { URL.revokeObjectURL(crop.url); }, function () {});
+        }
+        return promise;
+    }
+
+    function pumpCrops() {
+        while (cropActive < CROP_CONCURRENCY && cropQueue.length) {
+            cropActive += 1;
+            runCrop(cropQueue.shift());
+        }
+    }
+
+    function runCrop(job) {
+        fetch(job.url, { credentials: 'same-origin' }).then(function (response) {
+            if (response.status === 429 && job.tries < 4) {
+                var wait = Number(response.headers.get('Retry-After')) || 2 * Math.pow(2, job.tries);
+                job.tries += 1;
+                setTimeout(function () { cropQueue.unshift(job); pumpCrops(); }, Math.min(30, wait) * 1000);
+                return;
+            }
+            if (!response.ok) throw new Error('Could not load crop');
+            return response.blob().then(function (blob) {
+                job.resolve({ url: URL.createObjectURL(blob), left: Number(response.headers.get('X-GCP-Left')), top: Number(response.headers.get('X-GCP-Top')), width: Number(response.headers.get('X-GCP-Width')), height: Number(response.headers.get('X-GCP-Height')) });
+            });
+        }).catch(job.reject).then(function () { cropActive -= 1; pumpCrops(); });
+    }
+
     function cropPreview(wrapper, candidate, image, observation) {
         var x = observation ? observation.x : candidate.x;
         var y = observation ? observation.y : candidate.y;
         if (!finite(x) || !finite(y)) return;
-        var url = apiBase + 'crop/' + encodeURIComponent(image.filename) + '?x=' + encodeURIComponent(x) + '&y=' + encodeURIComponent(y) + '&size=500';
-        fetch(url, { credentials: 'same-origin' }).then(function (response) {
-            if (!response.ok) throw new Error('Could not load crop');
-            return response.blob().then(function (blob) {
-                return { blob: blob, left: Number(response.headers.get('X-GCP-Left')), top: Number(response.headers.get('X-GCP-Top')), width: Number(response.headers.get('X-GCP-Width')), height: Number(response.headers.get('X-GCP-Height')) };
-            });
-        }).then(function (crop) {
+        loadCrop(image, x, y).then(function (crop) {
             if (!document.body.contains(wrapper) || !finite(crop.left) || !finite(crop.top) || !finite(crop.width) || !finite(crop.height) || crop.width <= 0 || crop.height <= 0) return;
-            var imageUrl = URL.createObjectURL(crop.blob);
             var picture = element('img');
-            picture.src = imageUrl;
+            picture.src = crop.url;
             picture.alt = 'Crop from ' + image.filename + '. Click to confirm or correct the mark.';
-            picture.addEventListener('load', function () { URL.revokeObjectURL(imageUrl); });
             var stage = element('div', 'gcp-image-stage');
             stage.appendChild(picture);
             wrapper.replaceChildren(stage);
@@ -323,47 +365,82 @@
                 var rect = picture.getBoundingClientRect();
                 observe(image.filename, crop.left + (event.clientX - rect.left) / rect.width * crop.width, crop.top + (event.clientY - rect.top) / rect.height * crop.height);
             });
-        }).catch(function () { wrapper.textContent = 'Crop unavailable. Use the full image.'; });
+        }).catch(function () { if (document.body.contains(wrapper)) wrapper.textContent = 'Crop unavailable. Use the full image.'; });
+    }
+
+    function shortName(filename) {
+        var match = /_(\d+)_[^_]*$/.exec(filename);
+        return match ? '#' + match[1] : filename;
+    }
+
+    // Which candidates to show, in review order: images found by search, then images
+    // still to decide (one per distinct viewpoint unless similar views are shown), then
+    // images already marked. Removed proposals are hidden.
+    function candidateList(point) {
+        var seen = {}, manual = [], open = [], done = [];
+        var progress = { total: 0, decided: 0, hiddenSimilar: 0 };
+        state.manualMatches.forEach(function (candidate) {
+            if (candidate && candidate.filename && !seen[candidate.filename] && imageFor(candidate.filename)) { seen[candidate.filename] = true; manual.push(candidate); }
+        });
+        state.candidates.forEach(function (candidate) {
+            if (!candidate || !candidate.filename || seen[candidate.filename] || !imageFor(candidate.filename)) return;
+            seen[candidate.filename] = true;
+            var observed = !!observationFor(candidate.filename);
+            var removed = !observed && isRejected(point, candidate.filename);
+            var similar = !!candidate.similar_to;
+            if (!similar || state.showSimilar) {
+                progress.total += 1;
+                if (observed || removed) progress.decided += 1;
+            }
+            if (observed) done.push(candidate);
+            else if (removed) return;
+            else if (similar && !state.showSimilar) progress.hiddenSimilar += 1;
+            else open.push(candidate);
+        });
+        (point.observations || []).forEach(function (mark) {
+            if (!seen[mark.filename] && imageFor(mark.filename)) { seen[mark.filename] = true; done.push({ filename: mark.filename, mode: 'confirmed' }); }
+        });
+        return { entries: manual.concat(open, done), progress: progress };
     }
 
     function renderCandidates() {
         ui.candidates.replaceChildren();
         var point = currentPoint();
         if (!point) { ui.candidateReason.textContent = 'Select a point to find likely overlapping images.'; return; }
-        var selected = {};
-        var entries = [];
-        var rejected = rejectedFor(point);
+        var listing = candidateList(point), entries = listing.entries, progress = listing.progress;
         var pending = proposals();
-        var hiddenCount = Object.keys(rejected).length;
-        if (pending.length || hiddenCount) {
+        var removedCount = (point.rejected || []).length;
+        if (progress.total || pending.length || removedCount) {
             var bar = element('div', 'gcp-proposal-bar');
+            if (progress.total) {
+                bar.appendChild(element('strong', 'gcp-progress', 'Decided ' + progress.decided + ' of ' + progress.total + (state.showSimilar ? ' images' : ' distinct views')));
+            }
             if (pending.length) {
                 var all = element('button', 'btn btn-success btn-sm', 'Accept all ' + pending.length + ' proposed marks');
                 all.type = 'button';
+                all.title = 'Includes similar views that are hidden';
                 all.addEventListener('click', acceptAllProposals);
                 bar.appendChild(all);
-                bar.appendChild(element('span', 'gcp-help', state.estimate && state.estimate.method === 'triangulated'
-                    ? 'Proposals use your hand-placed marks. Remove any that land on the wrong feature.'
-                    : 'Proposals from one mark are approximate. Mark a second image to make them precise.'));
             }
-            if (hiddenCount) {
-                var restore = element('button', 'btn btn-link btn-sm', 'Restore ' + hiddenCount + ' removed');
+            if (progress.hiddenSimilar || state.showSimilar) {
+                var similar = element('button', 'btn btn-link btn-sm', state.showSimilar ? 'Show distinct views only' : 'Show ' + progress.hiddenSimilar + ' similar views');
+                similar.type = 'button';
+                similar.addEventListener('click', function () { state.showSimilar = !state.showSimilar; renderCandidates(); });
+                bar.appendChild(similar);
+            }
+            if (removedCount) {
+                var restore = element('button', 'btn btn-link btn-sm', 'Restore ' + removedCount + ' removed');
                 restore.type = 'button';
-                restore.addEventListener('click', function () { state.rejected[point.id] = {}; refreshMarks(); });
+                restore.addEventListener('click', function () { point.rejected = []; setDirty(); refreshMarks(); });
                 bar.appendChild(restore);
+            }
+            if (pending.length) {
+                bar.appendChild(element('span', 'gcp-help', state.estimate && state.estimate.method === 'triangulated'
+                    ? 'Proposals use your hand-placed marks. Images taken from almost the same spot are grouped as similar views: check a few distinct views, then accept all and remove any that land on the wrong feature.'
+                    : 'Proposals from one mark are approximate. Mark a second, distinct view to make them precise.'));
             }
             ui.candidates.appendChild(bar);
         }
-        state.candidates.concat(state.manualMatches).forEach(function (candidate) {
-            if (candidate && candidate.filename && rejected[candidate.filename] && !observationFor(candidate.filename)) return;
-            if (candidate && candidate.filename && !selected[candidate.filename] && imageFor(candidate.filename)) {
-                selected[candidate.filename] = true;
-                entries.push(candidate);
-            }
-        });
-        (point.observations || []).forEach(function (mark) {
-            if (!selected[mark.filename] && imageFor(mark.filename)) { selected[mark.filename] = true; entries.push({ filename: mark.filename, mode: 'confirmed' }); }
-        });
         entries.slice(0, state.cardLimit).forEach(function (candidate) {
             var image = imageFor(candidate.filename);
             var observation = (point.observations || []).find(function (item) { return item.filename === image.filename; });
@@ -373,7 +450,10 @@
             var proposal = proposalFor(image.filename);
             card.classList.toggle('proposed', !!proposal);
             card.classList.toggle('accepted', !!(observation && observation.source === 'accepted'));
-            head.appendChild(element('span', '', observation ? (observation.source === 'accepted' ? 'Accepted proposal' : 'Marked') : proposal ? 'Proposed' : 'Manual'));
+            var label = observation ? (observation.source === 'accepted' ? 'Accepted proposal' : 'Marked') : proposal ? 'Proposed' : 'Manual';
+            if (candidate.similar_to) label += ' · similar to ' + shortName(candidate.similar_to);
+            else if (candidate.similar) label += ' · +' + candidate.similar + ' similar';
+            head.appendChild(element('span', '', label));
             card.appendChild(head);
             if (observation) card.appendChild(element('p', 'gcp-observed', 'Mark: ' + observation.x + ', ' + observation.y));
             if (finite(candidate.x) && finite(candidate.y)) {
@@ -741,14 +821,24 @@
         stage.appendChild(svg);
     }
 
-    function rejectedFor(point) {
-        var key = point.id;
-        return state.rejected[key] || (state.rejected[key] = {});
+    function isRejected(point, filename) {
+        return !!(point && point.rejected && point.rejected.indexOf(filename) >= 0);
+    }
+
+    function setRejected(point, filename, removed) {
+        var list = point.rejected || (point.rejected = []);
+        var at = list.indexOf(filename);
+        if (removed && at < 0) list.push(filename);
+        if (!removed && at >= 0) list.splice(at, 1);
+    }
+
+    function isDecided(filename) {
+        return !!observationFor(filename) || isRejected(currentPoint(), filename);
     }
 
     function proposalFor(filename) {
         var point = currentPoint();
-        if (!point || observationFor(filename) || rejectedFor(point)[filename]) return null;
+        if (!point || observationFor(filename) || isRejected(point, filename)) return null;
         var candidate = candidateFor(filename);
         return candidate && candidate.mode === 'projection' && finite(candidate.x) && finite(candidate.y) ? candidate : null;
     }
@@ -784,7 +874,8 @@
     function removeProposal(filename) {
         var point = currentPoint();
         if (!point) return;
-        rejectedFor(point)[filename] = true;
+        setRejected(point, filename, true);
+        setDirty();
         refreshMarks();
     }
 
@@ -794,7 +885,7 @@
         var removed = (point.observations || []).find(function (item) { return item.filename === filename; });
         point.observations = (point.observations || []).filter(function (item) { return item.filename !== filename; });
         // A removed accepted proposal should not immediately be proposed again.
-        if (removed && removed.source === 'accepted') rejectedFor(point)[filename] = true;
+        if (removed && removed.source === 'accepted') setRejected(point, filename, true);
         setDirty();
         refreshMarks();
         if (removed && removed.source !== 'accepted') requestCandidates(true);
@@ -958,6 +1049,7 @@
         var v = state.viewer;
         v.open = true;
         v.filename = filename;
+        v.allDone = false;
         v.list = list && list.length ? list.slice() : [filename];
         if (v.list.indexOf(filename) < 0) v.list.unshift(filename);
         ui.viewer.hidden = false;
@@ -1027,7 +1119,8 @@
         if (!image) { closeViewer(); return; }
         ui.viewerStage.style.transform = 'translate(' + v.tx + 'px,' + v.ty + 'px) scale(' + v.scale + ')';
         ui.viewerTitle.textContent = v.filename;
-        ui.viewerIndex.textContent = (v.list.indexOf(v.filename) + 1) + ' / ' + v.list.length;
+        var left = v.list.filter(function (filename) { return !isDecided(filename); }).length;
+        ui.viewerIndex.textContent = (v.list.indexOf(v.filename) + 1) + ' / ' + v.list.length + (left ? ' · ' + left + ' to decide' : ' · all decided');
         ui.viewerZoom.textContent = Math.round(v.scale * 100) + '%';
         var point = currentPoint();
         var observation = observationFor(v.filename);
@@ -1040,6 +1133,7 @@
             : proposal ? point.id + ': proposed mark. Drag it to the exact spot, accept (A), or remove (Delete)'
             : candidate && candidate.segment ? point.id + ': click on the line where the point is'
             : point.id + ': click the point in this image';
+        if (v.allDone && point && isDecided(v.filename)) ui.viewerStatus.textContent += '. Every image in this list is decided';
         ui.viewerRemove.style.display = observation ? '' : 'none';
         ui.viewerAccept.style.display = proposal ? '' : 'none';
         ui.viewerReject.style.display = proposal ? '' : 'none';
@@ -1123,10 +1217,21 @@
     }
 
     function stepViewer(delta) {
+        // Browse in list order; stop at the ends instead of wrapping around.
         var v = state.viewer;
-        var index = v.list.indexOf(v.filename);
-        var next = v.list[(index + delta + v.list.length) % v.list.length];
-        if (next && next !== v.filename) openViewer(next, v.list, true);
+        var next = v.list[v.list.indexOf(v.filename) + delta];
+        if (next) openViewer(next, v.list, true);
+    }
+
+    function nextUndecided() {
+        // The next image in the list with no mark and no removed proposal; earlier
+        // images that are still undecided come after the end of the list.
+        var v = state.viewer, index = v.list.indexOf(v.filename);
+        var order = v.list.slice(index + 1).concat(v.list.slice(0, Math.max(0, index)));
+        var next = order.find(function (filename) { return !isDecided(filename); });
+        if (next) { openViewer(next, v.list, true); return; }
+        v.allDone = true;
+        renderViewer();
     }
 
     function viewerTarget() {
@@ -1260,14 +1365,15 @@
     $('gcp-viewer-native').addEventListener('click', function () { zoomViewer(1 / state.viewer.scale); });
     $('gcp-viewer-prev').addEventListener('click', function () { stepViewer(-1); });
     $('gcp-viewer-next').addEventListener('click', function () { stepViewer(1); });
+    $('gcp-viewer-todo').addEventListener('click', nextUndecided);
     $('gcp-viewer-goto').addEventListener('click', function () {
         var target = observationFor(state.viewer.filename) || candidateFor(state.viewer.filename);
         if (target && finite(target.x) && finite(target.y)) { centerViewer(target.x, target.y, Math.max(state.viewer.scale, 1)); renderViewer(); }
         else showNotice('No mark or prediction in this image yet.', 'warning');
     });
     ui.viewerRemove.addEventListener('click', function () { removeMark(state.viewer.filename); });
-    ui.viewerAccept.addEventListener('click', function () { acceptProposal(state.viewer.filename); stepViewer(1); });
-    ui.viewerReject.addEventListener('click', function () { removeProposal(state.viewer.filename); stepViewer(1); });
+    ui.viewerAccept.addEventListener('click', function () { acceptProposal(state.viewer.filename); nextUndecided(); });
+    ui.viewerReject.addEventListener('click', function () { removeProposal(state.viewer.filename); nextUndecided(); });
     document.addEventListener('keydown', function (event) {
         if (!state.viewer.open) return;
         if (event.key === 'Escape') closeViewer();
@@ -1277,8 +1383,9 @@
         else if (event.key === '-') zoomViewer(1 / 1.6);
         else if (event.key === '0') { fitViewer(); renderViewer(); }
         else if (event.key === '1') zoomViewer(1 / state.viewer.scale);
-        else if ((event.key === 'a' || event.key === 'A') && proposalFor(state.viewer.filename)) { acceptProposal(state.viewer.filename); stepViewer(1); }
-        else if ((event.key === 'Delete' || event.key === 'Backspace') && proposalFor(state.viewer.filename)) { removeProposal(state.viewer.filename); stepViewer(1); }
+        else if (event.key === 'n' || event.key === 'N') nextUndecided();
+        else if ((event.key === 'a' || event.key === 'A') && proposalFor(state.viewer.filename)) { acceptProposal(state.viewer.filename); nextUndecided(); }
+        else if ((event.key === 'Delete' || event.key === 'Backspace') && proposalFor(state.viewer.filename)) { removeProposal(state.viewer.filename); nextUndecided(); }
         else return;
         event.preventDefault();
     });
