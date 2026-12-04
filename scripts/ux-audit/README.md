@@ -118,3 +118,8 @@ owner, inside a read-only transaction that it checks by attempting an update.
 Run it on the WebODM host only with approval; the comment at its top has the
 command. Its output names users, so keep it out of GitHub, the repo and shared
 notes.
+
+`prod_node_tasks.py` does the same for one processing node (`NODE`, default
+`node-odx-1`): who can see it, its tasks by status, and the tasks that are
+queued, running or not yet sent. Same rules: read-only, run with approval, keep
+the output private.

@@ -8,6 +8,7 @@ import Storage from '../classes/Storage';
 import TagsField from './TagsField';
 import $ from 'jquery';
 import { _, interpolate } from '../classes/gettext';
+import ProcessingNodeChoice from '../classes/ProcessingNodeChoice'; // fork (UX-04)
 
 
 class EditTaskForm extends React.Component {
@@ -165,33 +166,19 @@ class EditTaskForm extends React.Component {
               queue_count: node.queue_count,
               max_images: node.max_images,
               enabled: node.online,
-              url: this.processingNodeToUrl(node)
+              url: this.processingNodeToUrl(node),
+              default: !!node.default // fork (UX-04)
             };
           });
 
-          // Find a node with lowest queue count
-          let minQueueCount = Math.min(...nodes.filter(node => node.enabled).map(node => node.queue_count));
-          let minQueueCountNodes = nodes.filter(node => node.enabled && node.queue_count === minQueueCount);
-
-          if (minQueueCountNodes.length === 0){
+          if (!nodes.some(node => node.enabled)){
             noProcessingNodesError(nodes);
             return;
           }
 
-          // Choose at random
-          let lowestQueueNode = minQueueCountNodes[~~(Math.random() * minQueueCountNodes.length)];
-
-          // Have we specified a node?
-          let selectedNodeKey = lowestQueueNode.key;
-          if (this.props.task && this.props.task.processing_node){
-            if (this.props.task.auto_processing_node){
-              selectedNodeKey = lowestQueueNode.key;
-            }else{
-              selectedNodeKey = this.props.task.processing_node;
-            }
-          }else if (this.props.selectedNode){
-            selectedNodeKey = this.props.selectedNode;
-          }
+          // Fork (UX-04, setup-3): a fixed order instead of a random node among the
+          // shortest queues (classes/ProcessingNodeChoice.js)
+          const selectedNodeKey = ProcessingNodeChoice.choose(nodes, {task: this.props.task, selectedNode: this.props.selectedNode});
 
           this.setState({
             processingNodes: nodes,

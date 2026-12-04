@@ -779,16 +779,29 @@ the workstream's issue on the fork.
 
 ### UX-04 — Edit task form (umbrella)
 
-- **State:** Partly present. Release 1 region 1 is in place; region 2 (WS0.4, issue #64)
-  is planned.
+- **State:** Present (Release 1: region 1 in WS0.1, issue #61; region 2 in WS0.4, issue #64).
 - **What it does:** (1) Shows the TAS allocation service's error text as plain text.
-  (2) Planned: picks the default processing node in a fixed order.
+  (2) Starts the form on a processing node chosen in a fixed order: the task's own node
+  (or the one passed in), the default node, a Tapis node, then the shortest queue with the
+  node ID breaking ties.
 - **Why:** (1) Audit finding SEC-3: the service's error text reached an HTML error area
-  unescaped. (2) Audit node findings; see WS0.4 in the plan.
+  unescaped. (2) Audit finding setup-3: upstream started a new task on the node last used
+  in the browser or, with none, on the first node listed ("auto" names no node), and
+  re-picked at random among the shortest queues when editing a task with automatic node
+  choice. So a task could land on node-odx-1, which has no `tapis-*` options, and the
+  wizard then dropped its Compute step.
 - **How:** Upstream file, already carrying the fork's allocation controls (HPC-01). Fork
   regions: (1) `Utils.escapeHtml(response.error)` in the allocation lookup's failure path.
-- **Source:** [app/static/app/js/components/EditTaskForm.jsx](../../app/static/app/js/components/EditTaskForm.jsx).
-- **Upgrade checks:** An allocation error containing markup is shown as text.
+  (2) The `ProcessingNodeChoice` import; `default` in the node list mapping; in
+  `loadProcessingNodes`, the "no enabled node" check and one call to
+  `ProcessingNodeChoice.choose`, replacing upstream's random pick and its edit-mode
+  branch. The order lives in the fork module `classes/ProcessingNodeChoice.js`. Unlike
+  upstream, a task with automatic node choice keeps its node while that node is online,
+  and a last-used node that is offline or no longer listed is skipped.
+- **Source:** [app/static/app/js/components/EditTaskForm.jsx](../../app/static/app/js/components/EditTaskForm.jsx), [app/static/app/js/classes/ProcessingNodeChoice.js](../../app/static/app/js/classes/ProcessingNodeChoice.js), [app/static/app/js/classes/tests/ProcessingNodeChoice.test.js](../../app/static/app/js/classes/tests/ProcessingNodeChoice.test.js).
+- **Upgrade checks:** An allocation error containing markup is shown as text. Run the
+  ProcessingNodeChoice and EditTaskForm Jest tests; if upstream changes how it picks a
+  node, keep the fixed order.
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-07"></a>
@@ -870,6 +883,25 @@ the workstream's issue on the fork.
 - **Source:** [app/static/app/js/classes/plugins/ApiFactory.js](../../app/static/app/js/classes/plugins/ApiFactory.js), [app/static/app/js/classes/plugins/tests/ApiFactory.test.js](../../app/static/app/js/classes/plugins/tests/ApiFactory.test.js).
 - **Upgrade checks:** Run the ApiFactory Jest test. With Guided GCPs and CKAN enabled,
   open a completed task right after loading the dashboard: both buttons appear.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-11"></a>
+
+### UX-11 — Processing-node API: default node flag
+
+- **State:** Present (Release 1, WS0.4, issue #64).
+- **What it does:** Each node in `/api/processingnodes/` carries `default`, true for the
+  node named by `WO_DEFAULT_PROCESSING_NODE` (a node ID or `hostname[:port]`; empty means
+  none). The task form starts on that node (UX-04 region 2).
+- **Why:** Audit finding setup-3; see UX-04.
+- **How:** Upstream file `app/api/processingnodes.py`. Fork region: one import and a
+  `default` method field on `ProcessingNodeSerializer`. The matching rule lives in the
+  fork module `app/api/default_node.py`. Upstream file `webodm/settings.py`: one marked
+  line, `DEFAULT_PROCESSING_NODE`, after the fork's terrain settings.
+  `docker-compose.yml` passes the variable to the web and worker containers.
+- **Source:** [app/api/processingnodes.py](../../app/api/processingnodes.py), [app/api/default_node.py](../../app/api/default_node.py), [webodm/settings.py](../../webodm/settings.py), [app/tests/test_default_node.py](../../app/tests/test_default_node.py).
+- **Upgrade checks:** Run `app.tests.test_default_node`. The node list still includes
+  `default` after an upstream change to the serializer.
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision

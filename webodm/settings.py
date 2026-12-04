@@ -725,3 +725,7 @@ TERRAIN_ERROR_TTL = int(os.environ.get('WO_TERRAIN_ERROR_TTL', '300'))          
 TERRAIN_GEOID_DIR = os.environ.get('WO_TERRAIN_GEOID_DIR', '/usr/share/proj')
 # Constant geoid separation in metres for deployments without the grid; unset = fail closed.
 TERRAIN_GEOID_SHIFT = os.environ.get('WO_TERRAIN_GEOID_SHIFT', '') or None
+
+# Fork (UX-11): the processing node the task form starts on, by ID or hostname[:port]
+# (app/api/default_node.py). Empty: Tapis nodes first, then the shortest queue.
+DEFAULT_PROCESSING_NODE = os.environ.get('WO_DEFAULT_PROCESSING_NODE', '')

@@ -8,10 +8,15 @@ from rest_framework.views import APIView
 
 from nodeodm.models import ProcessingNode
 from webodm import settings
+from .default_node import is_default_processing_node  # fork (UX-11)
 
 class ProcessingNodeSerializer(serializers.ModelSerializer):
     online = serializers.SerializerMethodField()
     label = serializers.SerializerMethodField()
+    default = serializers.SerializerMethodField()  # fork (UX-11): WO_DEFAULT_PROCESSING_NODE
+
+    def get_default(self, obj):
+        return is_default_processing_node(obj)
 
     def get_online(self, obj):
         return obj.is_online()

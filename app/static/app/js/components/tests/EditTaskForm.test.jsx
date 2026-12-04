@@ -17,6 +17,26 @@ describe('<EditTaskForm />', () => {
     expect(wrapper.exists()).toBe(true);
   });
 
+  it('selects the default node from the node list (WS0.4)', () => {
+    const json = [
+      {id: 1, label: 'node-odx-1', online: true, queue_count: 0, available_options: [], max_images: null, hostname: 'node-odx-1', port: 3000},
+      {id: 2, label: 'clusterodm', online: true, queue_count: 4, available_options: tapisAvailable, max_images: null, hostname: 'clusterodm', port: 3000, default: true}
+    ];
+    const getJSON = jest.spyOn($, 'getJSON').mockImplementation((url, cb) => {
+      if (url.indexOf('/api/processingnodes/') === 0) cb(json);
+      return {fail(){ return this; }, abort(){}};
+    });
+    try{
+      const wrapper = shallow(<EditTaskForm />);
+      expect(wrapper.state('selectedNode').id).toBe(2);
+      expect(wrapper.state('processingNodes').map(n => n.default)).toEqual([false, true]);
+      // A new task passes "auto" when this browser has no last-used node.
+      expect(shallow(<EditTaskForm selectedNode="auto" />).state('selectedNode').id).toBe(2);
+    }finally{
+      getJSON.mockRestore();
+    }
+  });
+
   it('adds default Tapis options to task submissions', () => {
     const wrapper = shallow(<EditTaskForm />);
     const result = wrapper.instance().withDefaultTapisOptions([], [

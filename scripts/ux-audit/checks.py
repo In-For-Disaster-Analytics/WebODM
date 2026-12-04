@@ -382,10 +382,41 @@ def ws03_report_frame():
           not refused and 'report.pdf' in url, (url, refused))
 
 
+# --- WS0.4: default processing node ----------------------------------------
+
+def _wizard_steps_with_plain_node(plain_is_default=False):
+    """The wizard's steps when the node list starts with a plain node (no tapis-*
+    options) on a shorter queue, as node-odx-1 can in production. Upstream started a
+    new task on the first listed node. The node is added in the browser only;
+    nothing is submitted."""
+    def add_node(route):
+        nodes = route.fetch().json()
+        plain = dict(nodes[0], id=999, hostname='node-odx-1', label='node-odx-1', queue_count=0,
+                     available_options=[o for o in nodes[0]['available_options'] if not o['name'].startswith('tapis-')],
+                     default=plain_is_default)
+        for n in nodes:
+            n['queue_count'] = max(n['queue_count'], 2)
+        route.fulfill(status=200, content_type='application/json', body=json.dumps([plain] + nodes))
+
+    with browser('researcher') as page:
+        page.route(re.compile(r'/api/processingnodes/\?'), add_node)
+        _wizard(page)
+        return page.locator('.wizard-steps li').all_inner_texts()
+
+
+def ws04_default_node():
+    runs = [_wizard_steps_with_plain_node() for _ in range(5)]
+    check('setup-3 with a plain node on a shorter queue, the wizard starts on the Tapis node (5 of 5)',
+          all(any('Compute' in s for s in steps) for steps in runs), runs)
+    steps = _wizard_steps_with_plain_node(plain_is_default=True)
+    check('setup-3 the default node wins over the Tapis order', not any('Compute' in s for s in steps), steps)
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
     'ws03': [ws03_report_frame],
+    'ws04': [ws04_default_node],
 }
 
 

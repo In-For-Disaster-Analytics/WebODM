@@ -161,7 +161,7 @@ production admin changes a release needs are made in the same deploy window.
 
 | Release | What the PR contains | Same deploy window | Exit criteria |
 |---|---|---|---|
-| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame header (WS0.3). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. `WO_NUM_PROXIES=2`, after a look-only check of the live proxy chain. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
+| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame header (WS0.3). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. `WO_NUM_PROXIES=2`, after a look-only check of the live proxy chain. `WO_DEFAULT_PROCESSING_NODE` set to the ClusterODM node. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
 | 2 · Truthful states and quick wins | The lifecycle spec; WS0.5–WS0.6 behind a feature flag (Phase 0b); WS1.1–WS1.9 (Phase 1) | The migration. The Theme link colour. | The lifecycle spec is approved before its code is written. An axe re-scan of the 10 audited views on the local stack and of the production dashboard shows 0 `meta-viewport` violations (A11Y-1), and 0 `color-contrast` nodes whose colours are one of the five STYLE-1 pairs, compared with the baseline in the Test plan. A keyboard walk-through of the dashboard, the wizard and the 2D map shows a visible focus ring on every focusable control (A11Y-2; axe cannot test this). With the flag on for a week, no task stays in "Cancel requested" past its bound. DSO-Architecture documents the new API fields. The user guide is published. |
 | 3 · Streamline and foundation | WS2.1–WS2.5 (Phase 2). The theme token spec and WS3.1 (Phase 3), if the merge rehearsal shows an acceptable conflict cost. | — | Every remaining ID is closed, or deferred with a reason. If WS3.1 ships: the token spec is approved, plugins use the tokens, and the Theme form warns about pairs below 4.5:1. |
 
@@ -1221,6 +1221,21 @@ Deviations and choices made while building Release 1:
   longer read WebODM responses, public tiles included, unless their origin is listed in
   `WO_CORS_ALLOWED_ORIGINS`. Embedding a public map in an iframe and desktop clients such
   as QGIS are not affected.
+- **WS0.4 default node.** The audit's reading was partly wrong. The random pick applied
+  only when editing a task with automatic node choice. A new task started on the node
+  last used in that browser or, with none, on the first node listed, because the "auto"
+  it passes names no node. Both can land on node-odx-1; `checks.py ws04` reproduces the
+  new-task case on the old code (no Compute step) and passes on the new one.
+  `WO_DEFAULT_PROCESSING_NODE` takes a node ID or `hostname[:port]`; the node API reports
+  it as `default` (UX-11). A last-used node still comes first, as the plan says, but only
+  while it is listed and online, so node-odx-1 drops out once it is out of service. The order lives in
+  `classes/ProcessingNodeChoice.js` (UX-04 region 2). Deviation from upstream, as the plan
+  asked: in edit mode a task with automatic node choice keeps its node while that node is
+  online, instead of a fresh pick, so a restart goes back to the same system. "Always show
+  the Compute step for a Tapis node" needed no change: the wizard already shows it for
+  any node that offers `tapis-allocation`; the step went missing only because the random
+  pick could land on node-odx-1. `prod_node_tasks.py` is the read-only inventory for the
+  deploy window; it has not been run on production.
 - **WS0.3 reproduced, so it stays.** Production still sends `X-Frame-Options: DENY`
   (a look-only HEAD request, 2026-12-04). On the local stack, with that header added in
   the browser, the in-app PDF report shows "127.0.0.1 refused to connect"; with
