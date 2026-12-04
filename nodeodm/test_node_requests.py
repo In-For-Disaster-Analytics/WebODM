@@ -262,6 +262,14 @@ class CancelAndRemoveTests(unittest.TestCase):
         self.assertTrue(self._cancel(response=_response({'success': True}))['success'])
         self.assertTrue(self._cancel(response=_response({}, 404, 'no task table entry'))['success'])
 
+    def test_cancel_unknown_task_answered_with_200_is_confirmed(self):
+        # ClusterODX's route handlers answer an unknown task with HTTP 200 and an error
+        unknown = {'error': 'Invalid route for taskId {}, no nodes in routing table.'.format(UUID)}
+        self.assertTrue(self._cancel(response=_response(unknown))['success'])
+        self.assertNotEqual(self._cancel(response=_response({'error': 'Action not supported.'})).get('success'), True)
+        self.assertFalse(self._cancel(response=_response({'success': False, 'error': 'cancel_not_confirmed'}))['success'])
+        self.assertFalse(self._cancel(response=_response({'success': False, 'cancel': 'requested'}, 202))['success'])
+
     def test_cancel_not_confirmed_when_declined_or_unreachable(self):
         for code in (401, 403, 404, 500, 502):
             self.assertFalse(self._cancel(response=_response({}, code, 'nope'))['success'], code)
@@ -284,6 +292,11 @@ class CancelAndRemoveTests(unittest.TestCase):
     def test_remove_confirmed_or_unknown_task(self):
         self.assertTrue(self._remove(response=_response({'success': True}))['success'])
         self.assertTrue(self._remove(response=_response({}, 404, 'no task table entry'))['success'])
+
+    def test_remove_unknown_task_answered_with_200_is_confirmed(self):
+        unknown = {'error': 'Invalid route for taskId {}, no nodes in routing table.'.format(UUID)}
+        self.assertTrue(self._remove(response=_response(unknown))['success'])
+        self.assertNotEqual(self._remove(response=_response({'error': 'Action not supported.'})).get('success'), True)
 
     def test_remove_refused_or_unreachable_is_not_success(self):
         for code in (401, 403, 404, 500):
