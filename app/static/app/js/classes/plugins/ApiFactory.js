@@ -81,8 +81,11 @@ export default class ApiFactory{
           let pending = this.events.listeners(`${api.namespace}::${eventName}`).length;
           const sub = this.events.addListener(`${api.namespace}::${eventName}::Response`, response => {
             if (response.placeholder !== args._placeholder) return;
-            responseCb(response.result);
-            if (--pending <= 0) setTimeout(() => sub.remove(), 0);
+            try{
+              responseCb(response.result);
+            }finally{
+              if (--pending <= 0) setTimeout(() => sub.remove(), 0);
+            }
           });
           if (pending === 0) sub.remove();
         }

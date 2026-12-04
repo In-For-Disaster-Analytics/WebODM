@@ -436,6 +436,23 @@ describe('<TaskWizard />', () => {
       expect(wrapper.find('.wizard-start').key()).toBe('start');
     });
 
+    it('shows Start only on Review', () => {
+      const { wrapper } = mountWizard();
+      expect(wrapper.find('.wizard-start').exists()).toBe(false);
+      toReview(wrapper);
+      expect(wrapper.find('.wizard-start').exists()).toBe(true);
+      expect(wrapper.find('.wizard-next').exists()).toBe(false);
+    });
+
+    it('moves focus to the new step heading after a step change', () => {
+      const { wrapper } = mountWizard();
+      const focus = jest.fn();
+      wrapper.instance().activeStepHeading = { focus };  // shallow rendering attaches no refs
+      wrapper.find('.wizard-next').simulate('click');
+      expect(wrapper.state('step')).toBe('options');
+      expect(focus).toHaveBeenCalledTimes(1);
+    });
+
     it('marks the current step for focus and assistive technology', () => {
       const { wrapper } = mountWizard();
       const active = wrapper.find('.wizard-steps li.active');
@@ -685,6 +702,18 @@ describe('<TaskWizard />', () => {
       expect(wrapper.state('extras')).toEqual([{ name: 'min-num-features', value: 8000 }]);
       expect(wrapper.find(OutputSelectStep).exists()).toBe(true);
       expect(formProps(wrapper).task.id).toBe('abc');
+    });
+
+    it('edit mode ignores a Save that follows a step change too closely (setup-1)', () => {
+      const { wrapper, onSubmit } = mountEdit();
+      TaskWizard.now.mockReturnValue(50000);
+      wrapper.instance().goToStep('options');
+      TaskWizard.now.mockReturnValue(50100);
+      wrapper.instance().handleEditSubmit(null)();
+      expect(onSubmit).not.toHaveBeenCalled();
+      TaskWizard.now.mockReturnValue(51000);
+      wrapper.instance().handleEditSubmit(null)();
+      expect(onSubmit).toHaveBeenCalledTimes(1);
     });
 
     it('edit mode ignores the stored last outputs and needs no Default preset', () => {

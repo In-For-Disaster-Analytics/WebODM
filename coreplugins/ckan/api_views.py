@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import requests
 from django.conf import settings
@@ -23,6 +23,9 @@ AGENT_UNAVAILABLE = 'The publishing agent is unavailable. Try again later.'
 STATUS_FIELDS = ('status', 'phase', 'message', 'ckan_url', 'error', 'timestamp')
 # Editors also see how the last publish changed the task.
 EDITOR_STATUS_FIELDS = STATUS_FIELDS + ('owner_org', 'was_public', 'made_public')
+# A publish whose lock is gone and whose record has not moved for this long has stopped
+# (its worker died); the apply job's agent request times out after 120 s.
+STALE_PUBLISH = timedelta(minutes=5)
 
 
 def _status_key(task_id):
@@ -44,6 +47,17 @@ def _now():
 def _publishing(task):
     """True while a confirmed publish of this task is running."""
     return cache.get(publisher.publish_lock_key(task.id)) is not None
+
+
+def _stale(record):
+    """True for a 'publishing' record left behind by a job that stopped."""
+    if record.get('status') != 'publishing':
+        return False
+    try:
+        changed = datetime.strptime(record.get('timestamp', ''), '%Y-%m-%dT%H:%M:%SZ')
+    except ValueError:
+        return True
+    return datetime.utcnow() - changed > STALE_PUBLISH
 
 
 def _busy():
@@ -190,6 +204,9 @@ class ChatStartView(TaskView):
         # Initialise publish status so /publish-status is queryable immediately.
         # Track has_pending_interrupt so ChatMessageView can route to /resume vs /runs.
         # Preserve known_owner_org so subsequent re-publishes also skip the org prompt.
+        # A publish confirmed during the agent call above keeps its record.
+        if _publishing(task):
+            return _busy()
         ds.set_json(_status_key(task.id), {
             'status': 'idle',
             'ckan_url': task.ckan_url or '',
@@ -286,6 +303,8 @@ class ChatMessageView(TaskView):
 
         # Keep the interrupt flag current so subsequent messages route correctly.
         requires_action = data.get('requires_action')
+        if _publishing(task):
+            return _busy()
         current_record = ds.get_json(_status_key(task.id), {})
         current_record['has_pending_interrupt'] = bool(requires_action)
         current_record['timestamp'] = _now()
@@ -349,8 +368,13 @@ class ChatConfirmView(TaskView):
         try:
             run_function_async(publisher.apply_ckan_publish, str(task.id), thread_id, request.user.id, lock_key)
         except Exception:
+            logger.exception('CKAN: could not queue the publish job for task %s', task.id)
             cache.delete(lock_key)
-            raise
+            error = 'Publishing could not be started. Try again later.'
+            ds.set_json(_status_key(task.id), dict(ds.get_json(_status_key(task.id), {}),
+                                                   status='error', phase='failed', message='',
+                                                   error=error, timestamp=_now()))
+            return Response({'error': error}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         return Response(
             {'status': 'publishing', 'message': 'Publishing to CKAN…'},
@@ -378,9 +402,15 @@ class PublishStatusView(TaskView):
         if task.ckan_url and not record.get('ckan_url'):
             record['ckan_url'] = task.ckan_url
 
+        if not _publishing(task) and _stale(record):
+            record = dict(record, status='error', phase='failed', message='',
+                          error='Publishing stopped before it finished. Try again.')
+
         editor = request.user.has_perm('change_project', task.project)
         fields = EDITOR_STATUS_FIELDS if editor else STATUS_FIELDS
         result = {k: record[k] for k in fields if k in record}
+        if editor and record.get('resource_failures'):
+            result['message'] = '{} Failures: {}'.format(result.get('message', ''), '; '.join(record['resource_failures'])).strip()
         if not editor and result.get('error'):
             result['error'] = 'Publishing failed.'
         return Response(result)

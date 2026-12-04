@@ -161,7 +161,7 @@ production admin changes a release needs are made in the same deploy window.
 
 | Release | What the PR contains | Same deploy window | Exit criteria |
 |---|---|---|---|
-| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame header (WS0.3). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. `WO_NUM_PROXIES=2`, after a look-only check of the live proxy chain. A look-only check that the node API marks the ClusterODX as `default`. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
+| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame header (WS0.3). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. `WO_NUM_PROXIES=2`, after a look-only check of the live proxy chain and a check that port 8000 answers only through the host nginx. A look-only check that the node API marks the ClusterODX as `default`. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
 | 2 · Truthful states and quick wins | The lifecycle spec; WS0.5–WS0.6 behind a feature flag (Phase 0b); WS1.1–WS1.9 (Phase 1) | The migration. The Theme link colour. | The lifecycle spec is approved before its code is written. An axe re-scan of the 10 audited views on the local stack and of the production dashboard shows 0 `meta-viewport` violations (A11Y-1), and 0 `color-contrast` nodes whose colours are one of the five STYLE-1 pairs, compared with the baseline in the Test plan. A keyboard walk-through of the dashboard, the wizard and the 2D map shows a visible focus ring on every focusable control (A11Y-2; axe cannot test this). With the flag on for a week, no task stays in "Cancel requested" past its bound. DSO-Architecture documents the new API fields. The user guide is published. |
 | 3 · Streamline and foundation | WS2.1–WS2.5 (Phase 2). The theme token spec and WS3.1 (Phase 3), if the merge rehearsal shows an acceptable conflict cost. | — | Every remaining ID is closed, or deferred with a reason. If WS3.1 ships: the token spec is approved, plugins use the tokens, and the Theme form warns about pairs below 4.5:1. |
 
@@ -939,7 +939,7 @@ Findings: STYLE-2.
   umbrella entries for shared files and the fork regions of mixed files.
 - **DSO-Architecture.**
   - The WebODM service page gets the Phase 0b API fields, the nginx frame header, and the
-    `WO_CORS_ALLOWED_ORIGINS` setting, and that new tasks start on
+    `WO_CORS_ALLOWED_ORIGINS` and `WO_NUM_PROXIES` settings, and that new tasks start on
     the ClusterODX named by `WO_CLUSTERODM_URL`. It notes that a cross-origin caller must
     be added to the CORS list and send a token.
   - The environment-variables page gets both new settings.
@@ -1221,6 +1221,22 @@ Deviations and choices made while building Release 1:
   - a plugin listener that throws still replies (UX-10).
 
   The other findings were reported to Will outside the repo, because the fork is public.
+- **Security re-review (2026-12-04): signed off, with deploy-window conditions.** Fixed
+  after it: viewers of `publish-status` get only a resource count (failure texts are for
+  editors); a publish job that cannot be queued records an error and frees the task; a
+  publish left at "publishing" by a stopped job reads as failed after 5 minutes without
+  its lock; `chat/start` and `chat/message` re-check the lock before writing; a plugin
+  callback that throws still counts its reply (UX-10); the webodm nginx block also sends
+  `Content-Security-Policy: frame-ancestors 'self'` and `nosniff` with `always`. Deploy
+  conditions: `WO_NUM_PROXIES=2`, and port 8000 reachable only through the host nginx.
+  CKAN previews of the `/public/task/` map and 3D pages cannot frame them; they could not
+  under `DENY` either, so nothing regresses; allowing them is a separate decision.
+- **Tester review (2026-12-04): ready with gaps, now closed or noted.** Added tests: a
+  public task stays public when publishing fails; Start only on Review; focus moves on a
+  step change; edit-mode Save guard. The route scan now counts inherited write handlers,
+  which listed five splat run routes that already required edit rights. Login-page XSS
+  (SEC-1) and the map popup (SEC-5) are covered by the browser checks only.
+  `app.tests.test_app` `test_user_login` and `test_views` fail on the base commit too.
 - **Behaviour change to announce with Release 1 (SEC-6).** Other websites' scripts can no
   longer read WebODM responses, public tiles included, unless their origin is listed in
   `WO_CORS_ALLOWED_ORIGINS`. Embedding a public map in an iframe and desktop clients such

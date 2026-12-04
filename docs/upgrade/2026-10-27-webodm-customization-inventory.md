@@ -880,7 +880,8 @@ the workstream's issue on the fork.
   both marked: the trigger counts the listeners when it fires and removes its reply
   listener after that many replies with its own placeholder; the dependency branch has a
   `.catch` that replies `undefined`, and the plain-callback branch a `try`/`catch` that
-  does the same.
+  does the same; the reply counter is decremented in a `finally`, so a trigger callback
+  that throws does not keep the reply listener.
 - **Source:** [app/static/app/js/classes/plugins/ApiFactory.js](../../app/static/app/js/classes/plugins/ApiFactory.js), [app/static/app/js/classes/plugins/tests/ApiFactory.test.js](../../app/static/app/js/classes/plugins/tests/ApiFactory.test.js).
 - **Upgrade checks:** Run the ApiFactory Jest test. With Guided GCPs and CKAN enabled,
   open a completed task right after loading the dashboard: both buttons appear.

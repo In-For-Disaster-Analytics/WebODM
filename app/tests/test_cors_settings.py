@@ -1,4 +1,6 @@
 """CORS and session cookie settings (fork, UX-09; UI/UX plan WS0.1, SEC-6)."""
+import os
+
 from django.conf import settings
 from django.test import override_settings
 
@@ -9,7 +11,9 @@ class TestCorsSettings(BootTestCase):
     def test_defaults(self):
         self.assertFalse(settings.CORS_ORIGIN_ALLOW_ALL)
         self.assertFalse(settings.CORS_ALLOW_CREDENTIALS)
-        self.assertEqual(settings.CORS_ORIGIN_WHITELIST, [])
+        # Empty unless the environment lists origins (docker-compose passes it through).
+        listed = [o.strip().rstrip('/') for o in os.environ.get('WO_CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+        self.assertEqual(settings.CORS_ORIGIN_WHITELIST, listed)
         self.assertEqual(settings.SESSION_COOKIE_SAMESITE, 'Lax')
 
     def test_unlisted_origin_gets_no_cors_headers(self):

@@ -592,13 +592,10 @@ def apply_ckan_publish(task_id, thread_id, user_id, lock_key=None):
         if made_public:
             _logger.info('CKAN publish: made task %s public', task_id)
 
-        resource_errors = result_data.get('resource_errors') or []
-        if resource_count and resource_created < resource_count:
-            resource_msg = (
-                f'Registered {resource_created} of {resource_count} resources.'
-                + (f' Failures: {"; ".join(str(e) for e in resource_errors[:3])}' if resource_errors else '')
-            )
-        elif resource_count:
+        # The message is public (publish-status); the agent's failure texts are for
+        # editors only, as they can name CKAN or internal addresses.
+        resource_failures = [str(e)[:300] for e in (result_data.get('resource_errors') or [])[:3]]
+        if resource_count:
             resource_msg = f'Registered {resource_created} of {resource_count} resources.'
         else:
             resource_msg = ''
@@ -606,6 +603,7 @@ def apply_ckan_publish(task_id, thread_id, user_id, lock_key=None):
             'status': 'success',
             'phase': 'complete',
             'message': resource_msg,
+            'resource_failures': resource_failures if resource_created < resource_count else [],
             'ckan_url': dataset_url,
             'owner_org': owner_org,
             'thread_id': thread_id,

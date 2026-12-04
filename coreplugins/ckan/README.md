@@ -52,7 +52,9 @@ The CKAN links only work for people who are not signed in if the task is public.
 - The task is made public only after CKAN returns the dataset URL. If publishing fails, the task keeps the visibility it had.
 - `publish-status` tells users with edit rights `was_public` and `made_public`, so they can tell whether this publish changed the task.
 
-`publish-status` can be read by anyone who can view the task, including visitors to a public task. They get the state, message and dataset URL; the error text (only "Publishing failed.") and the organisation are for users with edit rights. The conversation's `thread_id` and its owner are never returned.
+`publish-status` can be read by anyone who can view the task, including visitors to a public task. They get the state, the message (for a partial publish, only a count such as "Registered 1 of 2 resources.") and the dataset URL. Users with edit rights also get the error text, the organisation and the agent's resource failure texts; others see "Publishing failed." The conversation's `thread_id` and its owner are never returned.
+
+If the publish job cannot be queued, `chat/confirm` answers 503 and records the error. A record left at "publishing" by a job that stopped (its lock is gone and it has not changed for 5 minutes) is reported as failed.
 - Unpublishing does not exist yet; to take the links down, turn off the task's public link in Share.
 
 Publishable asset types: orthophoto, DSM, DTM, point cloud (LAZ/LAS/PLY), textured model (ZIP), processing report (PDF), and all-outputs archive. Intermediate files (cameras.json, shots.geojson, etc.) are excluded. Two HTML viewer links (Web Map Viewer, 3D Model Viewer) are also registered.

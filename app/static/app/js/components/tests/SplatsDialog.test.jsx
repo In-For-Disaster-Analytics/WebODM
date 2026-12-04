@@ -36,28 +36,31 @@ describe('<SplatsDialog />', () => {
       const realInterpolate = window.interpolate;
       window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
       const ajax = jest.spyOn(global.$, 'ajax').mockImplementation(() => global.$.Deferred().promise());
-      const cancels = () => ajax.mock.calls.filter(c => /\/cancel$/.test(c[0].url) && c[0].type === 'POST');
-      const wrapper = mount(<SplatsDialog task={task} projectId={1} canEdit={true} onClose={() => {}} />);
-      const submitted = new Date(Date.now() - 95 * 60 * 1000).toISOString();
-      wrapper.setState({checkingShots: false, ls6: {enabled: true,
-        run: {id: 'r', state: 'running', active: true, is_owner: true, error: '', created_at: submitted}}});
+      try{
+        const cancels = () => ajax.mock.calls.filter(c => /\/cancel$/.test(c[0].url) && c[0].type === 'POST');
+        const wrapper = mount(<SplatsDialog task={task} projectId={1} canEdit={true} onClose={() => {}} />);
+        const submitted = new Date(Date.now() - 95 * 60 * 1000).toISOString();
+        wrapper.setState({checkingShots: false, ls6: {enabled: true,
+          run: {id: 'r', state: 'running', active: true, is_owner: true, error: '', created_at: submitted}}});
 
-      const stop = wrapper.find('button.splat-stop');
-      expect(stop.text()).toBe('Stop training…');
-      stop.simulate('click');
-      expect(cancels().length).toBe(0);
-      expect(wrapper.find('.splat-stop-confirm').text()).toMatch(/submitted about 1 h 35 min ago/);
+        const stop = wrapper.find('button.splat-stop');
+        expect(stop.text()).toBe('Stop training…');
+        stop.simulate('click');
+        expect(cancels().length).toBe(0);
+        expect(wrapper.find('.splat-stop-confirm').text()).toMatch(/submitted about 1 h 35 min ago/);
 
-      wrapper.find('button.splat-stop-no').simulate('click');
-      expect(wrapper.find('.splat-stop-confirm').length).toBe(0);
-      expect(cancels().length).toBe(0);
+        wrapper.find('button.splat-stop-no').simulate('click');
+        expect(wrapper.find('.splat-stop-confirm').length).toBe(0);
+        expect(cancels().length).toBe(0);
 
-      wrapper.find('button.splat-stop').simulate('click');
-      wrapper.find('button.splat-stop-yes').simulate('click');
-      expect(cancels().length).toBe(1);
-      expect(cancels()[0][0].url).toMatch(/runs\/r\/cancel$/);
-      ajax.mockRestore();
-      window.interpolate = realInterpolate;
+        wrapper.find('button.splat-stop').simulate('click');
+        wrapper.find('button.splat-stop-yes').simulate('click');
+        expect(cancels().length).toBe(1);
+        expect(cancels()[0][0].url).toMatch(/runs\/r\/cancel$/);
+      }finally{
+        ajax.mockRestore();
+        window.interpolate = realInterpolate;
+      }
     });
 
     it('asks the owner to sign in again and hides actions from readers', () => {

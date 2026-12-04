@@ -594,3 +594,100 @@ class TestPublishStatusPrivacy(BootTestCase):
         self.assertTrue(data['was_public'])
         self.assertNotIn('thread_id', data)
         self.assertNotIn('started_by', data)
+
+
+class TestPublishFailuresAndStaleness(BootTestCase):
+    """Security re-review follow-ups: what a failed or stopped publish leaves behind."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        self.cache = cache
+        self.owner = User.objects.get(username='testuser')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.owner)
+
+    def _apply(self, task, **post):
+        from app.models.oauth2 import TapisOAuth2Client, TapisOAuth2Token
+        _start_conversation(task, self.owner)
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch.object(TapisOAuth2Client, 'objects'), \
+             patch.object(TapisOAuth2Token, 'objects') as tokens, \
+             patch('requests.post', **post):
+            tokens.get.return_value.get_valid_access_token.return_value = 'fake-jwt'
+            publisher.apply_ckan_publish(str(task.id), 'thread-abc', self.owner.id)
+        task.refresh_from_db()
+
+    def test_a_public_task_stays_public_when_publishing_fails(self):
+        import requests
+        task = _make_completed_task(self.owner, public=True)
+        self._apply(task, side_effect=requests.exceptions.ConnectionError('down'))
+        self.assertTrue(task.public)
+
+    def test_resource_failures_are_for_editors_only(self):
+        result = MagicMock()
+        result.json.return_value = {'status': 'completed', 'result': {
+            'dataset_url': 'https://ckan.example.com/dataset/x', 'resource_created': 1, 'resource_count': 2,
+            'resource_errors': ['http://internal.example:5000 refused']}}
+        task = _make_completed_task(self.owner, public=True)
+        self._apply(task, return_value=result)
+        url = f'/api/plugins/ckan/task/{task.id}/publish-status'
+
+        public = APIClient().get(url).json()
+        self.assertEqual(public['message'], 'Registered 1 of 2 resources.')
+        self.assertNotIn('resource_failures', public)
+        editor = self.client.get(url).json()
+        self.assertIn('internal.example', editor['message'])
+
+    def _record(self, task, **fields):
+        _store().set_json(f'task_{task.id}_ckan_publish', dict(
+            {'status': 'publishing', 'phase': 'queued', 'thread_id': 'thread-abc', 'started_by': self.owner.id}, **fields))
+
+    def test_a_publish_whose_job_stopped_reads_as_failed(self):
+        task = _make_completed_task(self.owner)
+        self._record(task, timestamp='2026-01-01T00:00:00Z')
+        data = self.client.get(f'/api/plugins/ckan/task/{task.id}/publish-status').json()
+        self.assertEqual(data['status'], 'error')
+
+    def test_a_running_publish_is_not_stale(self):
+        from coreplugins.ckan.api_views import _now
+        task = _make_completed_task(self.owner)
+        lock = publisher.publish_lock_key(task.id)
+        self.addCleanup(self.cache.delete, lock)
+        self._record(task, timestamp='2026-01-01T00:00:00Z')
+        self.cache.add(lock, self.owner.id, timeout=60)
+        self.assertEqual(self.client.get(f'/api/plugins/ckan/task/{task.id}/publish-status').json()['status'], 'publishing')
+        self.cache.delete(lock)
+        self._record(task, timestamp=_now())
+        self.assertEqual(self.client.get(f'/api/plugins/ckan/task/{task.id}/publish-status').json()['status'], 'publishing')
+
+    def test_a_job_that_cannot_be_queued_records_an_error_and_frees_the_task(self):
+        task = _make_completed_task(self.owner, public=True)
+        _start_conversation(task, self.owner)
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.run_function_async', side_effect=RuntimeError('broker down')):
+            res = self.client.post(f'/api/plugins/ckan/task/{task.id}/chat/confirm',
+                                   data={'thread_id': 'thread-abc'}, format='json')
+        self.assertEqual(res.status_code, 503)
+        self.assertIsNone(self.cache.get(publisher.publish_lock_key(task.id)))
+        record = _store().get_json(f'task_{task.id}_ckan_publish', {})
+        self.assertEqual(record['status'], 'error')
+        self.assertEqual(record['started_by'], self.owner.id)
+
+    def test_start_keeps_a_publish_confirmed_during_the_agent_call(self):
+        task = _make_completed_task(self.owner, public=True)
+        _start_conversation(task, self.owner)
+        lock = publisher.publish_lock_key(task.id)
+        self.addCleanup(self.cache.delete, lock)
+
+        def agent_call(*args, **kwargs):
+            self.cache.add(lock, self.owner.id, timeout=60)  # a confirm lands meanwhile
+            response = MagicMock()
+            response.json.return_value = {'thread_id': 'thread-new', 'status': 'completed'}
+            return response
+
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.requests.post', side_effect=agent_call), \
+             patch('coreplugins.ckan.api_views.publisher.get_user_tapis_jwt', return_value='fake-jwt'):
+            res = self.client.post(f'/api/plugins/ckan/task/{task.id}/chat/start')
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(_store().get_json(f'task_{task.id}_ckan_publish', {})['thread_id'], 'thread-abc')

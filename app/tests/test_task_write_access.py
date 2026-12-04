@@ -4,8 +4,10 @@ import importlib
 import inspect
 import os
 
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, User
 from django.core.cache import cache
+from django.test import override_settings
 from guardian.shortcuts import assign_perm
 from rest_framework import exceptions
 from rest_framework.request import Request
@@ -31,6 +33,11 @@ EXPECTED = {
     'app.api.potree.Scene': twa.PUBLIC_EDIT,
     'app.api.splats.TaskSplatsDownload': twa.VIEW,
     'app.api.splats.TaskSplatsRunAction': twa.EDIT,
+    'app.api.splats.TaskSplatsRunActivate': twa.EDIT,
+    'app.api.splats.TaskSplatsRunCancel': twa.EDIT,
+    'app.api.splats.TaskSplatsRunDelete': twa.EDIT,
+    'app.api.splats.TaskSplatsRunPin': twa.EDIT,
+    'app.api.splats.TaskSplatsRunSync': twa.EDIT,
     'app.api.splats.TaskSplatsRuns': twa.EDIT,
     'app.api.splats.TaskSplatsUpload': twa.EDIT,
     'app.api.splats.TaskSplatsVersionAction': twa.EDIT,
@@ -93,7 +100,8 @@ def _write_routes():
     _import_route_modules()
     routes = {}
     for cls in _subclasses(TaskNestedView):
-        methods = [m for m in WRITE_METHODS if m in cls.__dict__]
+        # Inherited handlers count: a route is classified by its own class name.
+        methods = [m for m in WRITE_METHODS if hasattr(cls, m)]
         if methods:
             routes['{}.{}'.format(cls.__module__, cls.__qualname__)] = (cls, methods)
     return routes
@@ -116,7 +124,7 @@ class TestRouteInventory(BootTestCase):
             if name in NO_TASK_LOOKUP:
                 continue
             for method in methods:
-                source = inspect.getsource(cls.__dict__[method])
+                source = inspect.getsource(getattr(cls, method))
                 self.assertIn('get_and_check_task(', source, '{}.{}'.format(name, method))
 
 
@@ -177,6 +185,7 @@ class TestCheckTaskWriteAccess(BootTestCase):
         finally:
             cache.delete(key)
 
+    @override_settings(REST_FRAMEWORK=dict(settings.REST_FRAMEWORK, NUM_PROXIES=1))
     def test_signed_out_address_ignores_a_forged_forwarded_for(self):
         # With WO_NUM_PROXIES=1 (the default) only the address WebODM's nginx
         # appended counts; whatever the caller sent before it does not.
