@@ -545,8 +545,8 @@ iterate-4.
 - **Restart advice (iterate-4).** Offer a secondary "Restart from the beginning" button
   whenever the advice recommends it.
 - **Shorter edits (iterate-3).** Add "Review & save" in edit mode.
-- **Quality and run time (setup-2).** Until #38 calibrates the factors, warn and suggest a
-  multiplier for qualities above Low. Hide the "1.0 x" line.
+- **Quality and run time (setup-2).** Until #38 calibrates the factors, warn for qualities
+  above Low and suggest a longer run time, capped at the queue's limit. Hide the "1.0 x" line.
 - **Queue choice (setup-7).** Show queue limits from `HpcQueueCatalog.js`, and use one unit
   for run time.
 - **Review (setup-5).** Show plain-language settings instead of raw flags.
@@ -580,7 +580,8 @@ Findings: nav-2, nav-4, nav-5, nav-6, nav-7.
   - Make Processing Nodes staff-only.
   - Hide the Embeddings menu item from users who would get a 403. The menu tag needs the
     request for this (`app/templatetags/plugins.py`).
-  - Add Help and HPC access entries. Help points to the user guide (WS1.9).
+  - Add Help and HPC access entries. Help points to the user guide (WS1.9). HPC access
+    opens a status page (Will, 2026-12-04).
 - **Error pages (nav-4).**
   - A 403 or 404 page for a signed-in user says "ask the owner to share", with links to
     the Dashboard and DSO support (`dso@tacc.utexas.edu`).
@@ -1380,6 +1381,26 @@ Deviations and choices made while building Release 1:
   - **Still owed for Release 1's exit criteria:** a signed-in, look-only browser check of
     the changed screens in production, and the merge rehearsal.
 
+### 2026-12-04 · Release 2 follow-ups from the workstreams
+
+- **HPC access page (WS1.5).** The sidebar's HPC access entry opens a status page at
+  `/hpc-access/` instead of the dashboard. It shows the TACC sign-in, job access on each
+  required system (with the one-click setup), and the user's allocations. It reuses the
+  existing `/api/tapis/hpc-access/` and `/api/tas/allocations/` calls; no new API.
+  Upstream call site UX-22.
+- **Measure tool (WS1.4, view-2).** The fork's own "Measure distance" ruler (MAP-01) and
+  its "Last measurement" box are removed; the measure plugin's tool is the only one. Kept
+  as planned unless Will asks for the box back.
+- **Missing mesh (WS1.4, view-8).** The disabled "Textured model: not produced" option on
+  every 3D view without a mesh is accepted.
+- **Quality and run time (WS1.3, setup-2).** Softer wording, and the suggestion is capped:
+  the Options step explains the slower dense stage without a multiplier; the Compute step
+  suggests a run time that never exceeds the queue's and the node's limit, and says when
+  the limit cut it.
+- **User guide (WS1.9).** Approved: a new public repo `In-For-Disaster-Analytics/WEBODM_USERGUIDE`
+  (MkDocs, built-in theme, `gh-pages` branch, like `DYNAMO_USERGUIDE`), published with the
+  Release 2 deploy.
+
 ## User feedback / decisions
 
 - 2026-12-04, Will: "I think we should build a plan to fix your audit."
@@ -1423,6 +1444,12 @@ Deviations and choices made while building Release 1:
   - short links: "a" (leave them);
   - `ALLOWED_HOSTS`: "c" (now, in Release 1);
   - remove the old local audit stack on port 8791: "yes" (done).
+- 2026-12-04, Will's answers on the Release 2 workstream questions:
+  - HPC access: "Build an HPC access status page.";
+  - the fork's measure tool: "what measure tool?" (explained; removal kept);
+  - "Textured model: not produced" on every 3D view without a mesh: "yes";
+  - quality run time suggestion: "Soften the wording and cap it.";
+  - create the user guide repo and turn on GitHub Pages: "yes".
 
 ## Appendix A · Finding register
 
