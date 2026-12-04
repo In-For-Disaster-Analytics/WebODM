@@ -69,7 +69,10 @@ LOCAL_DEV_USER = os.environ.get('WO_LOCAL_DEV_USER', 'localdev')
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = os.environ.get('WO_SSL', 'NO') == 'YES'
 INTERNAL_IPS = ['127.0.0.1']
 
-ALLOWED_HOSTS = ['*']
+# Fork (UX-14, SEC-10): the host names WebODM answers to, comma-separated in
+# WO_ALLOWED_HOSTS (production: webodm.tacc.utexas.edu,localhost,127.0.0.1). Unset means
+# any host, as upstream, so local stacks keep working.
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('WO_ALLOWED_HOSTS', '').split(',') if h.strip()] or ['*']
 
 # Branding
 APP_NAME = "WebODM"

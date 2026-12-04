@@ -942,6 +942,21 @@ the workstream's issue on the fork.
   view that passes the viewer's permissions, route it through `page_user` too.
 - **Upgrade disposition:** Unreviewed.
 
+### UX-14 — Host names from a setting
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** `ALLOWED_HOSTS` comes from `WO_ALLOWED_HOSTS` (comma-separated). Unset
+  means `*`, as upstream. Production lists `webodm.tacc.utexas.edu`, `localhost` and
+  `127.0.0.1`; requests with any other `Host` get 400.
+- **Why:** Audit finding SEC-10; Will chose to fix it in Release 1 (2026-12-04).
+- **How:** Upstream file `webodm/settings.py`: the `ALLOWED_HOSTS` line, marked
+  `Fork (UX-14, SEC-10)`. `docker-compose.yml` passes the variable to the web and worker
+  containers.
+- **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [app/tests/test_cors_settings.py](../../app/tests/test_cors_settings.py).
+- **Upgrade checks:** Run `app.tests.test_cors_settings`. Keep the line if upstream changes
+  its `ALLOWED_HOSTS` default.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.

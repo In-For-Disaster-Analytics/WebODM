@@ -41,3 +41,18 @@ class TestCorsSettings(BootTestCase):
         request.session['seen'] = True
         response = middleware.process_response(request, HttpResponse())
         self.assertEqual(response.cookies[settings.SESSION_COOKIE_NAME]['samesite'], 'Lax')
+
+
+class TestAllowedHosts(BootTestCase):
+    """Host names WebODM answers to (fork, UX-14; WS0.1, SEC-10)."""
+
+    def test_follows_the_environment(self):
+        listed = [h.strip() for h in os.environ.get('WO_ALLOWED_HOSTS', '').split(',') if h.strip()]
+        # Django's test runner appends 'testserver'.
+        self.assertEqual([h for h in settings.ALLOWED_HOSTS if h != 'testserver'], listed or ['*'])
+
+    @override_settings(ALLOWED_HOSTS=['webodm.tacc.utexas.edu', 'localhost', '127.0.0.1'])
+    def test_other_hosts_are_refused(self):
+        self.assertEqual(self.client.get('/login/', HTTP_HOST='webodm.tacc.utexas.edu').status_code, 200)
+        self.assertEqual(self.client.get('/login/', HTTP_HOST='localhost:8000').status_code, 200)
+        self.assertEqual(self.client.get('/login/', HTTP_HOST='evil.example.org').status_code, 400)

@@ -25,7 +25,7 @@ before code:
 ## Objective
 
 Fix all 70 audit findings, plus the security issues and global accessibility failures found
-outside the finding tables (SEC-1 to SEC-9, A11Y-1 to A11Y-3, STYLE-1 and STYLE-2). Do it in
+outside the finding tables (SEC-1 to SEC-10, A11Y-1 to A11Y-3, STYLE-1 and STYLE-2). Do it in
 an order that removes the worst risks first:
 - data made public by accident;
 - script injection;
@@ -161,7 +161,7 @@ production admin changes a release needs are made in the same deploy window.
 
 | Release | What the PR contains | Same deploy window | Exit criteria |
 |---|---|---|---|
-| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame headers (WS0.3; the public map and 3D pages also allow the CKAN portal). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. `WO_NUM_PROXIES=2`, after a look-only check of the live proxy chain and a check that port 8000 answers only through the host nginx. A look-only check that the node API marks the ClusterODX as `default`. A look-only check that the active Tapis OAuth client's `callback_url` host is the site's host (`webodm.tacc.utexas.edu`). After the nginx reload, `curl -I` per path: a public task's `/map/` and `/3d/` name the CKAN portal and send no X-Frame-Options; `/dashboard/` and `/iframe/map/` send SAMEORIGIN. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
+| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame headers (WS0.3; the public map and 3D pages also allow the CKAN portal). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. `WO_NUM_PROXIES=2`, after a look-only check of the live proxy chain and a check that port 8000 answers only through the host nginx. A look-only check that the node API marks the ClusterODX as `default`. `WO_ALLOWED_HOSTS=webodm.tacc.utexas.edu,localhost,127.0.0.1`, plus the host of `WO_URL` if it differs (look-only check of `WO_URL` first); then watch the webapp log for `Invalid HTTP_HOST header` for 10 minutes; rollback is to unset it and restart. A look-only check that the active Tapis OAuth client's `callback_url` host is the site's host (`webodm.tacc.utexas.edu`). After the nginx reload, `curl -I` per path: a public task's `/map/` and `/3d/` name the CKAN portal and send no X-Frame-Options; `/dashboard/` and `/iframe/map/` send SAMEORIGIN. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
 | 2 · Truthful states and quick wins | The lifecycle spec; WS0.5–WS0.6 behind a feature flag (Phase 0b); WS1.1–WS1.9 (Phase 1) | The migration. The Theme link colour. | The lifecycle spec is approved before its code is written. An axe re-scan of the 10 audited views on the local stack and of the production dashboard shows 0 `meta-viewport` violations (A11Y-1), and 0 `color-contrast` nodes whose colours are one of the five STYLE-1 pairs, compared with the baseline in the Test plan. A keyboard walk-through of the dashboard, the wizard and the 2D map shows a visible focus ring on every focusable control (A11Y-2; axe cannot test this). With the flag on for a week, no task stays in "Cancel requested" past its bound. DSO-Architecture documents the new API fields. The user guide is published. |
 | 3 · Streamline and foundation | WS2.1–WS2.5 (Phase 2). The theme token spec and WS3.1 (Phase 3), if the merge rehearsal shows an acceptable conflict cost. | — | Every remaining ID is closed, or deferred with a reason. If WS3.1 ships: the token spec is approved, plugins use the tokens, and the Theme form warns about pairs below 4.5:1. |
 
@@ -179,7 +179,7 @@ Order of work:
 
 #### WS0.1 · Security fixes (Major: security surface)
 
-Findings: SEC-1 to SEC-9, share-1, share-2. (SEC-7 to SEC-9 were added on 2026-12-04, after
+Findings: SEC-1 to SEC-10, share-1, share-2. (SEC-7 to SEC-10 were added on 2026-12-04, after
 the security review, at Will's decision.)
 
 The 2026-12-04 security review confirmed SEC-1 to SEC-3, share-1 and share-2 from the
@@ -291,8 +291,11 @@ code, and added SEC-4 to SEC-6. Each one is reproduced before it is fixed.
   cache lock), and the pause is read under that lock. If a message reached the agent but its
   reply was lost (timeout or agent error), the chat assumes the pause; Confirm still works
   and a new conversation clears it. Confirm keeps the conversation's flags. Messages must be
-  text. Hardening on the agent's side is a separate change in the agent repo (Open
-  question 18).
+  text. The agent's own publish step also refuses without the approval now (agent repo,
+  Open question 18).
+- **Host names (SEC-10).** `ALLOWED_HOSTS` was `*`. A new `WO_ALLOWED_HOSTS` setting
+  (comma-separated; unset means `*`, so local stacks are unchanged) lists the names WebODM
+  answers to; other `Host` headers get 400. Production sets it in the deploy window (UX-14).
 
 Tests:
 - The login page renders a script payload as text.
@@ -973,7 +976,7 @@ Findings: STYLE-2.
   umbrella entries for shared files and the fork regions of mixed files.
 - **DSO-Architecture.**
   - The WebODM service page gets the Phase 0b API fields, the nginx frame header, and the
-    `WO_CORS_ALLOWED_ORIGINS` and `WO_NUM_PROXIES` settings, and that new tasks start on
+    `WO_CORS_ALLOWED_ORIGINS`, `WO_NUM_PROXIES` and `WO_ALLOWED_HOSTS` settings, and that new tasks start on
     the ClusterODX named by `WO_CLUSTERODM_URL`. It notes that a cross-origin caller must
     be added to the CORS list and send a token.
   - The environment-variables page gets both new settings.
@@ -1045,11 +1048,13 @@ Proposed answers come from the reviews. Will decides.
     POSTs stay open, with a rate limit.
 16. **WebODM user guide.** Resolved (Will, 2026-12-04, with the plan approval): yes. It is
     WS1.9.
-17. **Low-priority items.** `ALLOWED_HOSTS` is `*`, and signed-out visitors can create short
-    links. Will asked for the options (2026-12-04).
-18. **Publishing agent.** Will approved checking the agent's side (2026-12-04). The
-    agent-side change is in another repo, which deploys on every push to `main`, so it needs
-    its own approval. Details went to Will outside this repo.
+17. **Low-priority items.** Resolved (Will, 2026-12-04): short links stay open to signed-out
+    visitors (at most one per public task, pointing at a page that is already public, and
+    rate-limited); `ALLOWED_HOSTS` is fixed now, in Release 1 (SEC-10), not in Release 2.
+18. **Publishing agent.** Resolved (Will, 2026-12-04): fix it. The fix is in the agent repo
+    (In-For-Disaster-Analytics/agents), branch `fix/ckan-apply-requires-approval`: the
+    publish step writes only when the request carries the approval, as its geo step already
+    does. That repo deploys on every push to `main`, so it ships with Release 1's push.
 
 ## Decisions
 
@@ -1378,6 +1383,11 @@ Deviations and choices made while building Release 1:
     sitting; no deploy from an unpushed branch);
   - deploy-window steps: "yes";
   - CKAN previews may frame the public pages: "yes".
+- 2026-12-04, Will's answers on the follow-ups:
+  - fix the publishing agent itself: "yes";
+  - short links: "a" (leave them);
+  - `ALLOWED_HOSTS`: "c" (now, in Release 1);
+  - remove the old local audit stack on port 8791: "yes" (done).
 
 ## Appendix A · Finding register
 
@@ -1495,7 +1505,7 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 | nav-6 | Medium | Two GCP tools, and Diagnostic, for everyone. | Mixed | S | Production | WS1.5 | ☐ |
 | nav-7 | Low | The About page is upstream WebODM only | Fork | S | Code | WS1.5 | ☐ |
 
-### Outside the finding tables (14)
+### Outside the finding tables (15)
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
@@ -1508,6 +1518,7 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 | SEC-7 | Medium | The Tapis sign-in callback accepts a `state` that another browser started (`api/tapis_oauth2.py`) | Fork | S | Code (security re-review) | WS0.1 | ☐ |
 | SEC-8 | Medium | Signed-out visitors can start contour and object-detection jobs on public tasks | Upstream | S | Code (security re-review) | WS0.1 | ☐ |
 | SEC-9 | Medium | The CKAN chat could reach the agent's publish step without Confirm & Publish | Fork | S | Code (agent repo) | WS0.1 | ☐ |
+| SEC-10 | Low | `ALLOWED_HOSTS` is `*` (`settings.py:72`) | Upstream | S | Code (security re-review) | WS0.1 | ☐ |
 | A11Y-1 | High | Every page blocks pinch-zoom (`maximum-scale=1`, `base.html:25`) | Upstream | S | Local stack + prod (axe) | WS1.1 | ☐ |
 | A11Y-2 | High | The focus ring is hidden (`a:focus{outline:none}`) | Upstream | S | Code | WS1.1 | ☐ |
 | A11Y-3 | Medium | About 81 `javascript:void(0)` links act as unnamed buttons | Mixed | M | Local stack (axe) | WS1.1 + WS2.2 | ☐ |
@@ -1518,7 +1529,7 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 
 | Workstream | Issue | Release | Findings | Count |
 |---|---|---|---|---|
-| WS0.1 | #61 | 1 | share-1, share-2, SEC-1, SEC-2, SEC-3, SEC-4, SEC-5, SEC-6, SEC-7, SEC-8, SEC-9 | 11 |
+| WS0.1 | #61 | 1 | share-1, share-2, SEC-1, SEC-2, SEC-3, SEC-4, SEC-5, SEC-6, SEC-7, SEC-8, SEC-9, SEC-10 | 12 |
 | WS0.2 | #62 | 1 | setup-1, setup-4, recover-10, view-4 | 4 |
 | WS0.3 | #63 | 1 | nav-1 | 1 |
 | WS0.4 | #64 | 1 | setup-3 | 1 |
