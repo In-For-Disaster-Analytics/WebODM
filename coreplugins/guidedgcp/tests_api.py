@@ -344,6 +344,19 @@ class GuidedGCPApiTests(BootTestCase):
         source_state = self.call(api_views.StateView, 'get', user=self.owner)
         self.assertEqual(source_state.data['applied_task']['status'], status_codes.FAILED)
 
+    def test_copy_reports_whether_it_ever_reached_the_processing_node(self):
+        self.complete_source()
+        revision = self.save()
+        target = Task.objects.get(pk=self.call(api_views.ApplyView, 'post', {'revision': revision}, self.owner).data['task_id'])
+        target.status = status_codes.FAILED
+        target.save(update_fields=['status'])
+        summary = self.call(api_views.StateView, 'get', user=self.owner).data['applied_task']
+        self.assertFalse(summary['ran_on_node'])  # failed before the node accepted it: no uuid
+        target.uuid = 'node-uuid-1'
+        target.save(update_fields=['uuid'])
+        summary = self.call(api_views.StateView, 'get', user=self.owner).data['applied_task']
+        self.assertTrue(summary['ran_on_node'])
+
     def test_an_unrelated_task_has_no_source(self):
         self.complete_source()
         self.save()

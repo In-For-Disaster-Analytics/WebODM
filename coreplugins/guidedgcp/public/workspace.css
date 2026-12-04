@@ -48,7 +48,7 @@
 .gcp-candidates { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .8em; }
 .gcp-candidate { border: 1px solid #d7e2e7; border-radius: .38em; padding: .65em; min-width: 0; }
 .gcp-candidate-head { display: flex; justify-content: space-between; gap: .4em; align-items: center; margin-bottom: .4em; }
-.gcp-candidate-head strong { overflow-wrap: anywhere; font-size: .86em; }
+.gcp-candidate-head strong { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .86em; }
 .gcp-candidate-head span { color: #4f626c; font-size: .75em; }
 .gcp-image-wrap { position: relative; background: #1a2329; min-height: 100px; display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: crosshair; }
 .gcp-image-stage { position: relative; display: inline-block; max-width: 100%; }

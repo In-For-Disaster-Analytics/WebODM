@@ -504,7 +504,9 @@
             var observation = (point.observations || []).find(function (item) { return item.filename === image.filename; });
             var card = element('article', 'gcp-candidate');
             var head = element('div', 'gcp-candidate-head');
-            head.appendChild(element('strong', '', image.filename));
+            var heading = element('strong', '', image.filename);
+            heading.title = image.filename;
+            head.appendChild(heading);
             var proposal = proposalFor(image.filename);
             card.classList.toggle('proposed', !!proposal);
             card.classList.toggle('accepted', !!(observation && observation.source === 'accepted'));
@@ -996,10 +998,13 @@
                 again.type = 'button';
                 again.addEventListener('click', function () { applyDraft(true); });
                 actions.appendChild(again);
-                var restart = element('button', 'btn btn-default btn-sm', t('Restart that task'));
-                restart.type = 'button';
-                restart.addEventListener('click', function () { restartApplied(applied); });
-                actions.appendChild(restart);
+                // A copy that never reached the processing node has nothing to restart
+                if (applied.ran_on_node) {
+                    var restart = element('button', 'btn btn-default btn-sm', t('Restart that task'));
+                    restart.type = 'button';
+                    restart.addEventListener('click', function () { restartApplied(applied); });
+                    actions.appendChild(restart);
+                }
             }
             panel.appendChild(actions);
         }

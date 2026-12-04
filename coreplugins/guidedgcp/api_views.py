@@ -125,8 +125,11 @@ def _source_task(task):
 def _task_summary(task):
     if task is None:
         return None
+    # task.uuid is the processing node's id for the task, set only once the node accepted it.
+    # A copy that failed with no uuid never reached the node, so there is nothing to restart.
     return {'id': str(task.id), 'name': task.name, 'status': task.status, 'partial': task.partial,
-            'pending_action': task.pending_action, 'project': task.project_id}
+            'pending_action': task.pending_action, 'project': task.project_id,
+            'ran_on_node': bool(task.uuid)}
 
 
 def _validated_file(task, record):

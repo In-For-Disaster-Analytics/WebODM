@@ -1059,7 +1059,7 @@ def ws16_copy_and_source():
         panel = page.locator('#gcp-link-panel')
         text = panel.inner_text()
         check('gcp-4 the source shows the status of the copy', panel.is_visible() and 'Boner Road survey - GCP' in text and 'Failed' in text, text)
-        check('gcp-4 a failed copy offers Apply again and Restart',
+        check('gcp-4 a failed copy that ran offers Apply again and Restart',
               panel.locator('button', has_text='Apply again').count() == 1 and panel.locator('button', has_text='Restart').count() == 1, text)
         sent = {}
 
@@ -1081,6 +1081,18 @@ def ws16_copy_and_source():
         page.wait_for_timeout(800)
         check('gcp-4 Restart calls the task restart route', sent.get('restart', '').endswith('/restart/'), sent)
         shot(page, 'ws16-source-panel', selector='#gcp-link-panel', out=OUT_CHECKS)
+        # A copy that failed before the node accepted it has no node uuid: only Apply again.
+        def never_ran(route):
+            response = route.fetch()
+            body = response.json()
+            body['applied_task']['ran_on_node'] = False
+            route.fulfill(response=response, json=body)
+        page.route('**/api/plugins/guidedgcp/task/*/state', never_ran)
+        _gcp_workspace(page)
+        panel = page.locator('#gcp-link-panel')
+        check('gcp-4 a copy that never reached the node offers only Apply again',
+              panel.locator('button', has_text='Apply again').count() == 1 and panel.locator('button', has_text='Restart').count() == 0,
+              panel.inner_text())
 
 
 def _gcp_entry_buttons(role):
@@ -1172,6 +1184,9 @@ def ws16_names_and_polish():
         check('polish the CSV file input has a label', page.locator('label[for=gcp-csv]').count() == 1)
         basemaps = page.locator('#gcp-basemap option').all_inner_texts()
         check('polish the basemap list comes from the page config', basemaps == ['Esri Satellite', 'OpenStreetMap'], basemaps)
+        card = page.locator('.gcp-candidate-head strong').first
+        check('gcp-10 card filenames stay on one line with the full name on hover',
+              card.evaluate('e => getComputedStyle(e).whiteSpace') == 'nowrap' and card.get_attribute('title') == card.inner_text())
         check('polish the heading and notices are templated text', 'How this works' in page.locator('#gcp-howto').inner_text())
 
 
