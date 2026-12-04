@@ -89,6 +89,8 @@ Navigation (stable IDs):
 - [UX-10 — Plugin API: wait for every listener's reply](#ux-10)
 - [UX-17 — Task list item: failed splat run chip](#ux-17)
 - [UX-18 — Edit task form: no-usable-nodes message](#ux-18)
+- [UX-20 — Map view: map type buttons and missing-type fallback](#ux-20)
+- [UX-21 — 3D view: missing textured model and load failures](#ux-21)
 
 <a id="auth-01"></a>
 
@@ -328,9 +330,11 @@ Navigation (stable IDs):
 
 ### MAP-01 — Interactive distance measurement
 
-- **State:** Present.
-- **What it does:** Adds a ruler workflow with multiple points, live distance, finish/cancel/clear controls, and a retained summary.
+- **State:** Removed (Release 2, WS1.4).
+- **What it does:** Added a ruler workflow with multiple points, live distance, finish/cancel/clear controls, and a retained summary.
 - **Why:** Measure distances directly on orthophoto/maps (intent inferred from implementation).
+- **Removed 2026-12-04 (WS1.4):** the code is deleted from Map.jsx and Map.scss (see UX-07); the
+  measure core plugin's tool is the one that remains.
 - **How:** Map.jsx manages a Leaflet measurement layer, click/double-click/Escape state, segment distances, and metric plus selected-unit display; Map.scss styles controls and labels.
 - **Commit evidence:** [`06dbfadd`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/06dbfadd8bc1e36311d9be1293d0770e1c7a433a).
 - **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/css/Map.scss](../../app/static/app/js/css/Map.scss).
@@ -863,36 +867,58 @@ the workstream's issue on the fork.
 
 ### UX-06 — Layers control (umbrella)
 
-- **State:** Partly present. Region 1 is in place (Release 2, WS1.1). Region 2 (the
-  elevation export default, WS1.4) is planned for Release 2.
+- **State:** Present. Region 1 (Release 2, WS1.1) and region 2 (Release 2, WS1.4).
 - **What it does:** (1) The map's layer list names its controls for assistive technology:
   each layer's show/hide toggle ("Show Orthophoto on the map"), its expand toggle ("Show
   options for Orthophoto"), and the Side By Side, stack-position and Zoom To links. Toggles
-  report their state with `aria-pressed`.
-- **Why:** (1) Audit finding A11Y-3: these icon-only links had no accessible name.
+  report their state with `aria-pressed`. (2) The DSM, DTM and plant-index layers export the
+  raw GeoTIFF first, named "GeoTIFF (data values)"; the coloured one is "GeoTIFF (styled
+  image)". The orthophoto keeps upstream's order.
+- **Why:** (1) Audit finding A11Y-3: these icon-only links had no accessible name. (2) Audit
+  finding view-1: the main Export button gave a coloured image, which people took for elevations.
 - **How:** Upstream files. Fork regions: (1) `Toggle.jsx` takes an optional `label` prop;
   with it, the link gets `role="button"`, `aria-label`, `aria-pressed` and `title`, without it
   nothing changes. `LayersControlLayer.jsx` passes `label` to its `Checkbox` and
   `ExpandButton` and adds `aria-label` to the three `layer-action` links. Each change is
-  marked `Fork (UX-06, A11Y-3)`.
-- **Source:** [app/static/app/js/components/Toggle.jsx](../../app/static/app/js/components/Toggle.jsx), [app/static/app/js/components/LayersControlLayer.jsx](../../app/static/app/js/components/LayersControlLayer.jsx), [app/static/app/js/components/tests/Toggle.test.jsx](../../app/static/app/js/components/tests/Toggle.test.jsx), [app/static/app/js/components/tests/LayersControlLayer.test.jsx](../../app/static/app/js/components/tests/LayersControlLayer.test.jsx).
-- **Upgrade checks:** Run the Toggle and LayersControlLayer Jest tests. Open the layer
-  panel on a map and confirm every toggle and action link has a name.
+  marked `Fork (UX-06, A11Y-3)`. (2) `ExportAssetPanel.jsx` takes an optional
+  `formatLabels` prop (renames formats in its constructor; default `{}`), and
+  `LayersControlLayer.jsx` spreads `exportPanelProps(this.asset, formula)` from the fork module
+  `classes/ElevationExport.js` onto it, marked `Fork (UX-06, view-1)`. For plain pictures the
+  spread is empty.
+- **Source:** [app/static/app/js/classes/ElevationExport.js](../../app/static/app/js/classes/ElevationExport.js), [app/static/app/js/components/ExportAssetPanel.jsx](../../app/static/app/js/components/ExportAssetPanel.jsx), [app/static/app/js/components/Toggle.jsx](../../app/static/app/js/components/Toggle.jsx), [app/static/app/js/components/LayersControlLayer.jsx](../../app/static/app/js/components/LayersControlLayer.jsx), [app/static/app/js/components/tests/Toggle.test.jsx](../../app/static/app/js/components/tests/Toggle.test.jsx), [app/static/app/js/components/tests/LayersControlLayer.test.jsx](../../app/static/app/js/components/tests/LayersControlLayer.test.jsx).
+- **Upgrade checks:** Run the Toggle, LayersControlLayer, ExportAssetPanel and
+  ElevationExport Jest tests. Open the layer panel on a map and confirm every toggle and action
+  link has a name, and that Surface Model and Terrain Model export "GeoTIFF (data values)" first
+  (`checks.py ws14`).
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-07"></a>
 
 ### UX-07 — Map component (umbrella)
 
-- **State:** Partly present. Release 1 region 1 is in place; region 2 (fullscreen, WS1.4)
-  is planned for Release 2.
-- **What it does:** (1) Sets the layer popup's title as text.
+- **State:** Present. Region 1 (Release 1); regions 2 and 3 (Release 2, WS1.4).
+- **What it does:** (1) Sets the layer popup's title as text. (2) The map's own distance
+  tool (MAP-01) is removed: the measure plugin's tool is the only one. (3) The fullscreen
+  button puts the whole `.map` wrapper into fullscreen, so Share, 3D, Snapshot, the opacity
+  slider and the dialogs stay visible.
 - **Why:** (1) Audit finding SEC-5: the title comes from tile metadata, which can include a
-  task name, and was inserted as HTML.
+  task name, and was inserted as HTML. (2) Finding view-2: two measure tools with one icon and
+  shared class names. (3) Finding view-10: only the Leaflet container went fullscreen
+  (reproduced on the local stack: Share and the opacity slider were outside the fullscreen element).
 - **How:** Upstream file. Fork regions: (1) the popup template has an empty `.title`
-  element, filled with `textContent` after the popup is created.
-- **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx).
+  element, filled with `textContent` after the popup is created. (2) Deleted from `Map.jsx`: the
+  measurement state, fields, methods (`addMeasureControl` to `renderMeasurementSummary`) and
+  render call, and the `.leaflet-control-measure`, `.map-measure-*` and `.is-measuring` rules
+  in `Map.scss`. `handleUnitSystemChanged` keeps only its version bump. (3) One call after the
+  map is created: `installWrapperFullscreen(this.map, this.container.parentElement)` from the
+  fork module `classes/MapFullscreen.js`, which replaces `toggleFullscreen` and
+  `_onFullscreenChange` on that map instance only. The fullscreen plugin is untouched.
+- **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/css/Map.scss](../../app/static/app/js/css/Map.scss), [app/static/app/js/classes/MapFullscreen.js](../../app/static/app/js/classes/MapFullscreen.js), [app/static/app/js/classes/tests/MapFullscreen.test.js](../../app/static/app/js/classes/tests/MapFullscreen.test.js).
 - **Upgrade checks:** A task named with markup shows that markup as text in the layer popup.
+  The map has one measure control (the plugin's). In fullscreen the action buttons stay visible
+  (`checks.py ws14`). If the fullscreen plugin or leaflet-fullscreen changes `_setFullscreen`
+  or `isFullscreen`, re-check `MapFullscreen.js`. If upstream moves its own fullscreen into
+  Map.jsx, drop region 3.
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-08"></a>
@@ -1073,6 +1099,50 @@ the workstream's issue on the fork.
 - **Upgrade checks:** With an empty node list the error area shows the support message and a
   collapsed "For administrators" section (`EditTaskForm.test.jsx`, "no usable node"). If
   upstream rewrites the error area, keep the call to `noNodesMessage`.
+
+<a id="ux-20"></a>
+
+### UX-20 — Map view: map type buttons and missing-type fallback
+
+- **State:** Present (Release 2, WS1.4).
+- **What it does:** (1) Surface and Terrain have different icons, short names ("Surface",
+  "Terrain") that stay visible on narrow screens, and tooltips that say DSM and DTM. (2) A
+  link that asks for a map type the task does not have (`?t=dsm`) falls back to the automatic
+  choice and shows a dismissible notice.
+- **Why:** Findings view-12 (one icon for both, labels hidden below `md`) and view-8 (a missing
+  view type falls back silently).
+- **How:** Upstream file `MapView.jsx`. Fork regions, each marked `Fork (UX-20, ...)`: the button
+  list comes from `mapTypeButtons()` in the fork module `classes/MapTypes.js`; the button label
+  `<span>` lost `hidden-sm hidden-xs`; the constructor calls `missingMapType()` and builds the notice
+  (`missingMapNotice`); the auto-choice test reads the local `selectedMapType` instead of
+  `props.selectedMapType`; `<ViewNotice>` renders inside `.map-container`.
+- **Source:** [app/static/app/js/MapView.jsx](../../app/static/app/js/MapView.jsx), [app/static/app/js/classes/MapTypes.js](../../app/static/app/js/classes/MapTypes.js), [app/static/app/js/components/ViewNotice.jsx](../../app/static/app/js/components/ViewNotice.jsx), [app/static/app/js/tests/MapView.test.jsx](../../app/static/app/js/tests/MapView.test.jsx), [app/static/app/css/fork.css](../../app/static/app/css/fork.css) (WS1.4 block).
+- **Upgrade checks:** Run the MapView, MapTypes and ViewNotice Jest tests and `checks.py ws14`. If
+  upstream adds a map type or changes the selector, update `MapTypes.js`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-21"></a>
+
+### UX-21 — 3D view: missing textured model and load failures
+
+- **State:** Present (Release 2, WS1.4).
+- **What it does:** (1) A task without a textured model shows a disabled "Textured model: not
+  produced" option, and a `?t=mesh` or `?t=splats` link to a view the task lacks shows a notice
+  over the 3D view. (2) A point cloud whose `ept.json` cannot be read, or a textured model that
+  fails to load (glTF or OBJ), shows a message instead of a blank canvas or a crashed view.
+- **Why:** Findings view-8 (#48) and view-14. Potree never calls back when `ept.json` is
+  unreadable, and the mesh error was an `Error` object passed to React.
+- **How:** Upstream file `ModelView.jsx`. Fork regions, each marked `Fork (UX-21, ...)`: a
+  `notice` state; `pointCloudSource` reads `ept.json` with `$.getJSON` before calling Potree and
+  reports `loading_failed` on failure; the caller shows `pointCloudFailureMessage()` for that
+  type; after the point cloud loads, `missingModelNotice()` sets the notice; the glTF error and the
+  OBJ/MTL loaders (new error callbacks) use `texturedModelFailureMessage()`; a disabled
+  `mesh-missing` entry in `modelTypeButtons`; `<ViewNotice>` in the render area. Wording is in the
+  fork module `classes/ModelLoadMessages.js`.
+- **Source:** [app/static/app/js/ModelView.jsx](../../app/static/app/js/ModelView.jsx), [app/static/app/js/classes/ModelLoadMessages.js](../../app/static/app/js/classes/ModelLoadMessages.js), [app/static/app/js/components/ViewNotice.jsx](../../app/static/app/js/components/ViewNotice.jsx), [app/static/app/js/classes/tests/ModelLoadMessages.test.js](../../app/static/app/js/classes/tests/ModelLoadMessages.test.js), [app/static/app/css/fork.css](../../app/static/app/css/fork.css) (WS1.4 block).
+- **Upgrade checks:** Run `checks.py ws14` (missing mesh, broken point cloud, failed mesh). There
+  is no Jest test for ModelView itself (it needs THREE and Potree). If upstream
+  changes `pointCloudSource` or the loaders, keep the failure paths.
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision
@@ -1102,3 +1172,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added region 3 of UX-03, for WS1.2 (failure advice and error details).
 - 2026-12-04: Added UX-17 for the failed splat run chip (WS1.7).
 - 2026-12-04: Added UX-18 for the no-usable-nodes message in the edit task form (WS1.3).
+- 2026-12-04: Added UX-20 and UX-21, extended UX-06 and UX-07, and marked MAP-01 removed, for WS1.4 (outputs and viewers).

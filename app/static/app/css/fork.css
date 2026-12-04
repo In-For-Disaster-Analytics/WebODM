@@ -175,4 +175,24 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .alert .no-nodes-admin summary {
     cursor: pointer;
     color: var(--fork-muted);
+/* WS1.4 — outputs and viewers */
+
+/* Notice over the map or the 3D view (ViewNotice.jsx, view-8) */
+.view-notice {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1000;
+    max-width: min(560px, 90%);
+    margin: 0;
+    color: var(--fork-secondary-text);
+    background-color: var(--fork-secondary-bg);
+    border-color: var(--fork-secondary-border);
+}
+
+/* The disabled "Textured model: not produced" option reads as unavailable, not as a button */
+.model-type-selector .btn[disabled] {
+    cursor: not-allowed;
+    font-style: italic;
 }

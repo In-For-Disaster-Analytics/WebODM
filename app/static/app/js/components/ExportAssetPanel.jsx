@@ -10,6 +10,7 @@ import Workers from '../classes/Workers';
 export default class ExportAssetPanel extends React.Component {
   static defaultProps = {
       exportFormats: ["gtiff-rgb", "gtiff", "jpg", "png", "kmz"],
+      formatLabels: {},
       asset: "",
       exportParams: {},
       task: null,
@@ -18,6 +19,7 @@ export default class ExportAssetPanel extends React.Component {
   };
   static propTypes = {
       exportFormats: PropTypes.arrayOf(PropTypes.string),
+      formatLabels: PropTypes.objectOf(PropTypes.string),
       asset: PropTypes.string.isRequired,
       exportParams: PropTypes.oneOfType([
           PropTypes.func,
@@ -69,6 +71,11 @@ export default class ExportAssetPanel extends React.Component {
             icon: "fas fa-file-alt"
         }        
     };
+
+    // Fork (UX-06, view-1): a caller can rename formats, e.g. "data values" and "styled image".
+    Object.keys(props.formatLabels || {}).forEach(ef => {
+        if (this.efInfo[ef]) this.efInfo[ef].label = props.formatLabels[ef];
+    });
 
     this.state = {
         error: "",

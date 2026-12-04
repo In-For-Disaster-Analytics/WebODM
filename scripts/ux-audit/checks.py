@@ -773,6 +773,128 @@ def ws13_edit_full_restart():
               full.count() == 1 and 'btn-default' in full.get_attribute('class') and 'from the beginning' in full.inner_text(), full.count())
         shot(page, 'ws13-edit-full-restart', selector='.wizard-buttons', out=OUT_CHECKS)
         check('iterate-4 nothing was sent', not writes, writes)
+# --- WS1.4: outputs and viewers ----------------------------------------------
+
+def _layer_export_label(page, layer_name):
+    """Expand a layer in the layer panel; return (label of the main Export button, labels in its menu)."""
+    layer = page.locator('.layers-control-layer:has(a[aria-label="Show options for {}"])'.format(layer_name))
+    panel = layer.locator('.export-asset-panel')
+    if not panel.count():  # some layers start expanded
+        layer.locator('a[aria-label="Show options for {}"]'.format(layer_name)).click()
+    panel.wait_for(timeout=8000)
+    return (panel.locator('.btn-export').inner_text().strip(),
+            [panel.locator('.dropdown-menu a').nth(i).inner_text().strip()
+             for i in range(panel.locator('.dropdown-menu a').count())])
+
+
+def ws14_export_default():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.locator('.leaflet-control-layers-control-button').click()
+        page.wait_for_timeout(800)
+        for name in ('Surface Model', 'Terrain Model'):
+            main, menu = _layer_export_label(page, name)
+            check('view-1 {} exports data values first'.format(name), main == 'GeoTIFF (data values)', main)
+            check('view-1 {} also offers the styled image'.format(name), 'GeoTIFF (styled image)' in menu, menu)
+        main, _ = _layer_export_label(page, 'Orthophoto')
+        check('view-1 the orthophoto keeps its upstream default', main == 'GeoTIFF (RGB)', main)
+        shot(page, 'ws14-export', selector='.layers-control-panel', out=OUT_CHECKS)
+
+
+def ws14_measure():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1500)
+        check('view-2 the map has one measure control', page.locator('.leaflet-control-measure').count() == 1,
+              page.locator('.leaflet-control-measure').count())
+        check('view-2 the fork ruler button is gone',
+              page.locator('.map-measure-summary, .leaflet-control-measure-clear, i.fa-ruler-combined').count() == 0)
+        page.locator('.leaflet-control-measure a.js-toggle, .leaflet-control-measure a').first.click()
+        page.wait_for_timeout(500)
+        check('view-2 the plugin measure tool opens', page.get_by_text('Create a new measurement').first.is_visible())
+
+
+def ws14_fullscreen():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1500)
+        page.locator('.leaflet-control-fullscreen-button').click()
+        page.wait_for_timeout(1000)
+        inside = page.evaluate("""() => { const fs = document.fullscreenElement; const q = s => { const e = document.querySelector(s); return !!(fs && e && fs.contains(e)); };
+            return {fs: fs ? fs.className : null, share: Array.from(document.querySelectorAll('.actionButtons button, .actionButtons a')).some(e => fs && fs.contains(e)),
+                    slider: q('.opacity-slider'), container: q('.leaflet-container')}; }""")
+        check('view-10 fullscreen is the map wrapper', inside['fs'] == 'map', inside)
+        check('view-10 the action buttons and opacity slider stay visible', inside['share'] and inside['slider'], inside)
+        check('view-10 the Leaflet container is inside the fullscreen wrapper', inside['container'], inside)
+        shot(page, 'ws14-fullscreen', out=OUT_CHECKS)
+        page.locator('.leaflet-control-fullscreen-button').click()
+        page.wait_for_timeout(800)
+        check('view-10 the button exits fullscreen', page.evaluate('document.fullscreenElement') is None)
+
+
+def ws14_map_types():
+    with browser('researcher', viewport=(800, 800)) as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        buttons = page.locator('.map-type-selector button')
+        info = {buttons.nth(i).locator('i').get_attribute('class'): buttons.nth(i).inner_text().strip()
+                for i in range(buttons.count())}
+        check('view-12 every map type has its own icon', len(info) == buttons.count() and buttons.count() >= 4, info)
+        check('view-12 labels are visible on a narrow screen',
+              all(buttons.nth(i).locator('span').is_visible() for i in range(buttons.count())))
+        check('view-12 Surface and Terrain are named', 'Surface' in info.values() and 'Terrain' in info.values(), info)
+        shot(page, 'ws14-map-types', selector='.map-view-header', out=OUT_CHECKS)
+
+
+def _model_buttons(page):
+    page.wait_for_selector('.model-type-selector button', timeout=30000)
+    return page.evaluate("Array.from(document.querySelectorAll('.model-type-selector button')).map(b => [b.innerText.trim(), b.disabled])")
+
+
+def ws14_missing_mesh():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('church_no_mesh', '3d'))
+        buttons = _model_buttons(page)
+        check('view-8 a task without a mesh shows a disabled "Textured model: not produced"',
+              ['Textured model: not produced', True] in buttons, buttons)
+        shot(page, 'ws14-missing-mesh', selector='.model-view-header', out=OUT_CHECKS)
+        page.goto(base() + task_path('church_no_mesh', '3d') + '?t=mesh')
+        notice = page.locator('.view-notice')
+        notice.wait_for(timeout=30000)
+        check('view-8 a ?t=mesh link to a task without a mesh says so', 'no textured model' in notice.inner_text(),
+              notice.inner_text())
+        page.goto(base() + task_path('ridge_v1', '3d') + '?t=mesh')
+        buttons = _model_buttons(page)
+        page.wait_for_timeout(4000)
+        check('view-8 a task with a mesh has no such option or notice',
+              not any('not produced' in b[0] for b in buttons) and page.locator('.view-notice').count() == 0, buttons)
+
+
+def ws14_load_failures():
+    with browser('researcher') as page:
+        page.route('**/assets/entwine_pointcloud/ept.json',
+                   lambda r: r.fulfill(status=200, body='') if r.request.method == 'HEAD'
+                   else r.fulfill(status=500, body='nope'))
+        page.goto(base() + task_path('ridge_v1', '3d'))
+        alert = page.locator('.model-view .alert-warning')
+        alert.first.wait_for(timeout=30000)
+        check('view-14 a broken point cloud shows a message', 'point cloud could not be loaded' in alert.first.inner_text(),
+              alert.first.inner_text())
+    with browser('researcher') as page:
+        page.route('**/textured_model/**', lambda r: r.abort())
+        page.goto(base() + task_path('ridge_v1', '3d') + '?t=mesh')
+        alert = page.locator('.model-view .alert-warning')
+        alert.first.wait_for(timeout=60000)
+        check('view-14 a failed textured model shows a message', 'textured model could not be loaded' in alert.first.inner_text(),
+              alert.first.inner_text())
+        page.wait_for_timeout(1000)
+        check('view-14 the view does not crash on the error',
+              page.locator('#potree_render_area canvas').count() > 0 and not [e for e in page.errors if 'Objects are not valid' in e],
+              page.errors[:3])
+        shot(page, 'ws14-mesh-failure', out=OUT_CHECKS)
 
 
 GROUPS = {
@@ -783,6 +905,7 @@ GROUPS = {
     'ws12': [ws12_failure_advice],
     'ws11': [ws11_zoom, ws11_colours, ws11_focus_ring, ws11_icon_names],
     'ws13': [ws13_new_wizard, ws13_no_nodes, ws13_edit, ws13_edit_full_restart],
+    'ws14': [ws14_export_default, ws14_measure, ws14_fullscreen, ws14_map_types, ws14_missing_mesh, ws14_load_failures],
 }
 
 

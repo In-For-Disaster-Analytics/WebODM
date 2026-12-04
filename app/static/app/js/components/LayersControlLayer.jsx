@@ -7,6 +7,7 @@ import Utils from '../classes/Utils';
 import Workers from '../classes/Workers';
 import ErrorMessage from './ErrorMessage';
 import ExportAssetPanel from './ExportAssetPanel';
+import { exportPanelProps } from '../classes/ElevationExport';
 import ColorMaps from '../classes/ColorMaps';
 import PluginsAPI from '../classes/plugins/API';
 import $ from 'jquery';
@@ -500,6 +501,7 @@ export default class LayersControlLayer extends React.Component {
             <ExportAssetPanel task={meta.task} 
                             asset={this.asset} 
                             exportParams={this.getLayerParams} 
+                            {...exportPanelProps(this.asset, formula)} /* Fork (UX-06, view-1): raw values first for elevation and index layers */
                             dropUp />
             
             {this.props.separator ? <hr className="layer-separator" /> : ""}
