@@ -651,7 +651,8 @@ server {
     
     # Security headers
     add_header Strict-Transport-Security "max-age=63072000" always;
-    add_header X-Frame-Options DENY;
+    # WebODM frames its own pages (PDF report, plugin pages); other sites may not frame it.
+    add_header X-Frame-Options SAMEORIGIN always;
     add_header X-Content-Type-Options nosniff;
     
     # Increase client max body size for large uploads

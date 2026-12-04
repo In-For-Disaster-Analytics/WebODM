@@ -349,9 +349,43 @@ def ws02_splat_stop():
         check('view-4 "Stop training" sends one cancel', len(stops) == 1, stops)
 
 
+# --- WS0.3: frame header ---------------------------------------------------
+
+def _report_frame(frame_options):
+    """Opens a task's in-app PDF report with the given X-Frame-Options on every
+    page and download, as the host nginx adds it in production (the local stack
+    has no host nginx). Returns (frame URL, refusal messages)."""
+    def add_header(route):
+        response = route.fetch()
+        route.fulfill(response=response, headers=dict(response.headers, **{'x-frame-options': frame_options}))
+
+    with browser('researcher') as page:
+        refused = []
+        page.on('console', lambda m: refused.append(m.text[:200]) if 'X-Frame-Options' in m.text else None)
+        page.route(re.compile(r'^' + re.escape(base()) + r'/(?!static/)'), add_header)
+        row = open_task(page, 'Ridge north')
+        row.locator('.action-buttons button', has_text='Report').first.click()
+        page.wait_for_selector('.pdf-popup iframe', timeout=10000)
+        page.wait_for_timeout(3000)
+        frame = page.locator('.pdf-popup iframe').element_handle().content_frame()
+        shot(page, 'ws03-report-' + frame_options.lower(), out=OUT_CHECKS)
+        return frame.url, refused
+
+
+def ws03_report_frame():
+    """Needs a browser with a PDF viewer (full Chromium; see the README)."""
+    url, refused = _report_frame('DENY')
+    check('nav-1 reproduced: with DENY (production today) the report frame is refused',
+          refused and 'report.pdf' not in url, (url, refused))
+    url, refused = _report_frame('SAMEORIGIN')
+    check('nav-1 with SAMEORIGIN the report loads in its frame',
+          not refused and 'report.pdf' in url, (url, refused))
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
+    'ws03': [ws03_report_frame],
 }
 
 

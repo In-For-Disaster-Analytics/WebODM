@@ -24,13 +24,35 @@ NODE_HOST = os.environ.get('UX_AUDIT_NODE_HOST', 'ux-audit-nodeodm')
 now = timezone.now()
 
 # --- assets zip, built from NodeODM's test results ---------------------------
+def one_page_pdf(text):
+    """A minimal one-page PDF. NodeODM's test results ship an empty report.pdf,
+    which the in-app report viewer cannot show."""
+    stream = ('BT /F1 24 Tf 72 700 Td (%s) Tj ET' % text).encode()
+    objs = [b'<< /Type /Catalog /Pages 2 0 R >>',
+            b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] '
+            b'/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+            b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+            b'<< /Length %d >>\nstream\n' % len(stream) + stream + b'\nendstream']
+    out, offsets = b'%PDF-1.4\n', []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b'%d 0 obj\n' % i + body + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1)
+    out += b''.join(b'%010d 00000 n \n' % o for o in offsets)
+    return out + b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, xref)
+
+
 ZIP = '/tmp/ux-audit-all.zip'
 with zipfile.ZipFile(ZIP, 'w', zipfile.ZIP_DEFLATED) as z:
     for root, _, files in os.walk(RESULTS):
         for name in files:
             path = os.path.join(root, name)
             rel = os.path.relpath(path, RESULTS)
-            if rel != 'all.zip':
+            if rel == os.path.join('odm_report', 'report.pdf') and os.path.getsize(path) == 0:
+                z.writestr(rel, one_page_pdf('Processing report (seeded for the UX audit)'))
+            elif rel != 'all.zip':
                 z.write(path, rel)
 
 # --- users: one per role ----------------------------------------------------

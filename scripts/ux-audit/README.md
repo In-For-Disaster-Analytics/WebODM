@@ -46,6 +46,10 @@ export UX_AUDIT_NODE_MODULES=/path/to/WebODM/node_modules
 ./down.sh    # remove the containers, their volumes and the network
 ```
 
+`checks.py ws03` opens the in-app PDF report, so it needs a browser with a PDF
+viewer: point `UX_AUDIT_CHROME` at Playwright's full Chromium (`chromium-*`), not
+the headless shell.
+
 `up.sh` serves on `http://127.0.0.1:8792` (`UX_AUDIT_PORT`). Containers are
 named `ux-audit-*` (`UX_AUDIT_PREFIX`). Run `up.sh` again after changing code;
 it re-snapshots the working tree, including uncommitted changes.

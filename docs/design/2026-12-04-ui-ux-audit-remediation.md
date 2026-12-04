@@ -1221,6 +1221,12 @@ Deviations and choices made while building Release 1:
   longer read WebODM responses, public tiles included, unless their origin is listed in
   `WO_CORS_ALLOWED_ORIGINS`. Embedding a public map in an iframe and desktop clients such
   as QGIS are not affected.
+- **WS0.3 reproduced, so it stays.** Production still sends `X-Frame-Options: DENY`
+  (a look-only HEAD request, 2026-12-04). On the local stack, with that header added in
+  the browser, the in-app PDF report shows "127.0.0.1 refused to connect"; with
+  `SAMEORIGIN` it renders (`checks.py ws03`). `setup.sh` now sends `SAMEORIGIN always`
+  from the webodm block only. The seed writes a one-page report, because NodeODM's test
+  results ship an empty `report.pdf`.
 - **WS0.2, double-click (setup-1).** Start was already rendered only on Review. The
   double-click submitted because Next became Start in the same place. The fix that
   matters is the guard: Next, Back, Start and Save ignore clicks for 400 ms after a step
