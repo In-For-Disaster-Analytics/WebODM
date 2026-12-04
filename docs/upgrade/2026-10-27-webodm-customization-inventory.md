@@ -87,6 +87,7 @@ Navigation (stable IDs):
 - [UX-08 — New task panel: escaped GCP file errors](#ux-08)
 - [UX-09 — CORS allow-list and SameSite session cookie](#ux-09)
 - [UX-10 — Plugin API: wait for every listener's reply](#ux-10)
+- [UX-17 — Task list item: failed splat run chip](#ux-17)
 
 <a id="auth-01"></a>
 
@@ -1028,6 +1029,29 @@ the workstream's issue on the fork.
   its `ALLOWED_HOSTS` default.
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-17"></a>
+
+### UX-17 — Task list item: failed splat run chip
+
+- **State:** Present (Release 2, WS1.7). Part of the UX-03 umbrella; kept apart because it
+  also touches a fork API and a fork stylesheet.
+- **What it does:** When the newest splat training run of a task failed, the task card shows
+  an error-styled chip, "Splat training failed", until the user dismisses it. Dismissal is
+  stored in the browser's `localStorage`, one key per run id, so it survives a reload but is
+  per browser.
+- **Why:** Audit finding view-5: a failed run disappeared from the card as soon as it
+  stopped being active.
+- **How:** Upstream file. In `TaskListItem.jsx`: the `SplatFailure` import, the
+  `splatFailedRun` state, three lines in `probeSplatRun`, the `splatFailedChip()` method and
+  one call next to `splatRunChip()`, each marked `Fork (UX-17, view-5)`. The storage lives in
+  the fork module `classes/SplatFailure.js`; the styles are in `css/TaskListItem.scss` and
+  the `--fork-error*` properties in `app/static/app/css/fork.css`. The poll
+  (`GET .../splats/runs?active=1`, fork code in `app/api/splats.py`) returns `failed_run`.
+- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/SplatFailure.js](../../app/static/app/js/classes/SplatFailure.js), [app/api/splats.py](../../app/api/splats.py), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
+- **Upgrade checks:** After a failed run, the chip appears next to the task name; its X hides
+  it and a reload keeps it hidden (`TaskListItem.test.jsx`, "failed splat run").
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -1053,3 +1077,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-05 and UX-06, and region 2 of UX-03, for WS1.1 (colour, focus, zoom
   and accessible names on the core path).
 - 2026-12-04: Added region 3 of UX-03, for WS1.2 (failure advice and error details).
+- 2026-12-04: Added UX-17 for the failed splat run chip (WS1.7).

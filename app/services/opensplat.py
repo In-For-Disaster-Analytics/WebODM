@@ -392,6 +392,25 @@ def delete_run(run):
     return run, failed
 
 
+def _retention_candidates(task, active_id):
+    """
+    Trained versions retention may remove, newest first: READY with a model, not pinned, not an
+    upload and not the version `active_id` points at. One definition for apply_retention and
+    retention_preview, so the notice before Train cannot drift from what is deleted.
+    """
+    return task.splat_runs.filter(state=SplatRun.READY, pinned=False).exclude(model_path='') \
+        .exclude(backend=SplatRun.UPLOAD_BACKEND).exclude(pk=active_id).order_by('-created_at')
+
+
+def retention_preview(task, keep=KEEP_VERSIONS):
+    """
+    The runs a new run would remove once it is imported. A finished run becomes the active version
+    (finalize_model), so the version that is active now stops being exempt and competes with the
+    others for the `keep` newest slots. Returns the run ids, newest first; read-only.
+    """
+    return [run.id for run in _retention_candidates(task, None)[keep:]]
+
+
 def apply_retention(task, keep=KEEP_VERSIONS):
     """
     Keep the newest `keep` trained versions plus the active one; uploaded, pinned and still-active
@@ -402,9 +421,7 @@ def apply_retention(task, keep=KEEP_VERSIONS):
     try:
         with transaction.atomic():
             task = _locked_task(task.pk)
-            candidates = task.splat_runs.filter(state=SplatRun.READY, pinned=False).exclude(model_path='') \
-                .exclude(backend=SplatRun.UPLOAD_BACKEND).exclude(pk=task.active_splat_run_id).order_by('-created_at')
-            for run in list(candidates[keep:]):
+            for run in list(_retention_candidates(task, task.active_splat_run_id)[keep:]):
                 cleanups.append(_delete_locked(task, run))
                 removed.append(run.id)
         for cleanup in cleanups:

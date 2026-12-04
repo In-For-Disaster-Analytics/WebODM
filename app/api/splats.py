@@ -256,9 +256,15 @@ class TaskSplatsRuns(TaskNestedView):
             # Lightweight poll for the task card's training chip: the in-progress run, if any, and
             # the pointer. No adoption, no list, no file access.
             run = task.splat_runs.filter(state__in=SplatRun.ACTIVE_STATES).first()
+            # The newest run, when idle and failed, so the chip can keep saying so until dismissed
+            failed = None
+            if not run:
+                latest = task.splat_runs.exclude(state=SplatRun.REMOVED).first()
+                failed = latest if latest and latest.state == SplatRun.FAILED else None
             return Response({
                 'active_run_id': str(active_id) if active_id else None,
-                'run': opensplat.run_status(run, run.user_id == request.user.id, active_id) if run else None
+                'run': opensplat.run_status(run, run.user_id == request.user.id, active_id) if run else None,
+                'failed_run': opensplat.run_status(failed, failed.user_id == request.user.id, active_id) if failed else None
             }, status=status.HTTP_200_OK)
         # A model converted before versions existed becomes the first version the first time
         # anyone looks at the list (attributed to the project owner, never to a viewer).
@@ -278,6 +284,7 @@ class TaskSplatsRuns(TaskNestedView):
             'presets': opensplat.PRESETS,
             'max_pinned': opensplat.MAX_PINNED,
             'keep_versions': opensplat.KEEP_VERSIONS,
+            'would_remove': [str(run_id) for run_id in opensplat.retention_preview(task)],
             'runs': [opensplat.run_status(r, r.user_id == request.user.id, active_id, with_output=True) for r in task.splat_runs.all()[:50]],
             'run': opensplat.run_status(run, run.user_id == request.user.id, active_id) if run else None
         }, status=status.HTTP_200_OK)

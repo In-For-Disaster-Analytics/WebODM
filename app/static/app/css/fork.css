@@ -18,6 +18,8 @@
     --fork-secondary-border: #C5CDD3;
     --fork-secondary-text: #2C3E50;
     --fork-focus: #1F6FA8;
+    --fork-error: #A12B20;                /* failure text and border on --fork-error-bg: 6.26 */
+    --fork-error-bg: #FBEAE8;
 }
 
 /* Links */

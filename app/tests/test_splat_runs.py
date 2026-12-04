@@ -618,7 +618,26 @@ class TestSplatRuns(BootTestCase):
         self.assertEqual(res.data['run']['id'], str(run.id))
         self.assertEqual(res.data['run']['progress'], {'iteration': 10, 'total': 100})
         SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.FAILED)
-        self.assertIsNone(self.api.get(self.url("?active=1")).data['run'])
+        res = self.api.get(self.url("?active=1"))
+        self.assertIsNone(res.data['run'])
+        # ... but the newest run having failed is reported so the chip can stay until dismissed
+        self.assertEqual(res.data['failed_run']['id'], str(run.id))
+        SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.CANCELED)
+        self.assertIsNone(self.api.get(self.url("?active=1")).data['failed_run'])
+
+    def test_retention_preview_names_exactly_what_the_next_import_removes(self):
+        runs = [self.import_version(str(i).encode(), 'job-{}'.format(i)) for i in range(7)]
+        # Six versions are left (the oldest went with the seventh import). The active one stops
+        # being exempt once a new run takes over, so the oldest of the six is named.
+        predicted = self.api.get(self.url()).data['would_remove']
+        self.assertEqual(predicted, [str(runs[1].id)])
+        # Pinned versions are exempt
+        pinned = opensplat.pin_run(SplatRun.objects.get(pk=runs[1].id))
+        self.assertEqual(self.api.get(self.url()).data['would_remove'], [])
+        opensplat.pin_run(pinned, False)
+        self.import_version(b'new', 'job-new')
+        removed = [str(r.id) for r in runs[1:] if SplatRun.objects.get(pk=r.id).state == SplatRun.REMOVED]
+        self.assertEqual(removed, predicted)
 
     def test_activate_switches_the_materialized_model_under_the_pointer(self):
         first = self.import_version(b'one', 'job-1')

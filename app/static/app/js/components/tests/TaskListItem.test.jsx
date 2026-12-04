@@ -153,4 +153,42 @@ describe('<TaskListItem />', () => {
       expect(wrapper.html()).toMatch(/Resuming\.\.\./);
     });
   });
+
+  describe('failed splat run (view-5)', () => {
+    const failed = { id: 'run-1', state: 'failed', error: 'Out of memory' };
+    const probe = json => {
+      global.$ = $;
+      jest.spyOn($, 'getJSON').mockImplementation(() => {
+        const d = $.Deferred();
+        d.resolve(json);
+        return d.promise();
+      });
+    };
+    const withFailure = () => {
+      const wrapper = mount({});
+      wrapper.instance().probeSplatRun();
+      wrapper.update();
+      return wrapper;
+    };
+    beforeEach(() => window.localStorage.clear());
+
+    it('keeps an error chip until dismissed, and stays dismissed after a reload', () => {
+      probe({ run: null, failed_run: failed });
+      let wrapper = withFailure();
+      const chip = wrapper.find('.splat-failed-badge');
+      expect(chip.exists()).toBe(true);
+      expect(chip.prop('title')).toContain('Out of memory');
+
+      chip.find('button.splat-failed-dismiss').simulate('click');
+      expect(wrapper.find('.splat-failed-badge').exists()).toBe(false);
+
+      wrapper = withFailure(); // a fresh component, as after a reload
+      expect(wrapper.find('.splat-failed-badge').exists()).toBe(false);
+    });
+
+    it('shows no chip when the newest run did not fail', () => {
+      probe({ run: null, failed_run: null });
+      expect(withFailure().find('.splat-failed-badge').exists()).toBe(false);
+    });
+  });
 });

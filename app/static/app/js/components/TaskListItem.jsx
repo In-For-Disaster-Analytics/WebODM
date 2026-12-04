@@ -14,6 +14,7 @@ import TaskPluginActionButtons from './TaskPluginActionButtons';
 import MoveTaskDialog from './MoveTaskDialog';
 import ManageMediaDialog from './ManageMediaDialog';
 import SplatsDialog from './SplatsDialog';
+import SplatFailure from '../classes/SplatFailure';
 import PipelineSteps from '../classes/PipelineSteps';
 import Css from '../classes/Css';
 import Tags from '../classes/Tags';
@@ -62,6 +63,7 @@ class TaskListItem extends React.Component {
       showMediaDialog: false,
       showSplatsDialog: false,
       splatRun: null, // the in-progress LS6 training run, from a dedicated lightweight poll
+      splatFailedRun: null, // Fork (UX-17): the newest run when it failed and is not dismissed
     }
 
     for (let k in props.data){
@@ -135,7 +137,8 @@ class TaskListItem extends React.Component {
       .done(json => {
         const run = json && json.run && json.run.active ? json.run : null;
         const previous = this.state.splatRun;
-        this.setState({splatRun: run});
+        const failed = json && json.failed_run;
+        this.setState({splatRun: run, splatFailedRun: failed && !SplatFailure.isDismissed(failed.id) ? failed : null});
         if (run){
           this.splatRunTimeout = setTimeout(() => this.probeSplatRun(), 15000);
         }else if (previous){
@@ -205,6 +208,21 @@ class TaskListItem extends React.Component {
     if (this.refreshTimeout) clearTimeout(this.refreshTimeout);
     if (this.splatRunRequest) this.splatRunRequest.abort();
     if (this.splatRunTimeout) clearTimeout(this.splatRunTimeout);
+  }
+
+  // Fork (UX-17, view-5): the failure chip stays until dismissed; opening it shows the reason
+  splatFailedChip(){
+    const run = this.state.splatFailedRun;
+    if (!run) return "";
+    const dismiss = () => {
+      SplatFailure.dismiss(run.id);
+      this.setState({splatFailedRun: null});
+    };
+    const text = _("Splat training failed");
+    return <span className="splat-failed-badge label clickable" title={run.error ? `${text}: ${run.error}` : text}>
+      <a href="javascript:void(0)" onClick={() => this.setState({showSplatsDialog: true})}><i className="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i> {text}</a>
+      <button type="button" className="splat-failed-dismiss" title={_("Dismiss")} aria-label={_("Dismiss splat training failure")} onClick={dismiss}><i className="fa fa-times" aria-hidden="true"></i></button>
+    </span>;
   }
 
   splatRunChip(){
@@ -971,6 +989,8 @@ class TaskListItem extends React.Component {
           <div className="col-xs-7 col-sm-6 col-md-5 col-lg-6 name">
             <i onClick={this.toggleExpanded} className={"clickable far " + (this.state.expanded ? "fa-minus-square" : " fa-plus-square")}></i> <a href="javascript:void(0);" onClick={this.toggleExpanded} className="name-link">{name}</a>{task.version > 1 ? <span className="task-version-badge label label-default" title={task.parent_task_name || ""}> {interpolate(_("v%(version)s of %(name)s"), { version: task.version, name: task.parent_task_name || "" })}</span> : ""}
             {this.splatRunChip()}
+            {/* Fork (UX-17, view-5) */}
+            {this.splatFailedChip()}
             {userTags.length > 0 ?
               userTags.map((t, i) => <div key={i} className="tag-badge small-badge" onClick={this.handleTagClick(t)}>{t}</div>)
               : ""}

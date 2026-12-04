@@ -455,6 +455,19 @@ class SplatsDialog extends React.Component {
     return node && !node.default ? `${label}, ${node.label}` : label;
   }
 
+  // WS1.7 (view-5): which versions the next run deletes, named from the server's retention rules
+  renderRetentionNotice(runs) {
+    const { ls6 } = this.state;
+    if (!Array.isArray(ls6.would_remove)) return null;
+    const keep = ls6.keep_versions || 5;
+    const named = ls6.would_remove.map(id => (runs || []).find(r => r.id === id)).filter(r => r)
+      .map(r => `${new Date(r.created_at).toLocaleString()} (${this.versionLabel(r)})`);
+    const removes = named.length ? named.join("; ") : _("no versions");
+    return <p className="splat-retention-notice">
+      {interpolate(_("Keeps the %(count)s newest trained versions, plus pinned and uploaded ones. This run removes %(removes)s."), {count: keep, removes: removes})}
+    </p>;
+  }
+
   nodeSizes = () => {
     return (this.state.ls6 && this.state.ls6.node_sizes) || [];
   }
@@ -799,6 +812,7 @@ class SplatsDialog extends React.Component {
           {run.progress ? ` (${run.progress.iteration} / ${run.progress.total})` : ''}</p> : null}
         {!this.props.canEdit ? <p>{_("You don't have permission to train a model for this task.")}</p> : null}
         {canTrain ? this.renderTrainingSettings(active) : null}
+        {canTrain && !active ? this.renderRetentionNotice(ls6.runs) : null}
         {canTrain ? <div className="splat-train-actions">
           <button type="button" className="btn btn-primary" onClick={this.handleTrainLs6} disabled={ls6Busy || active}>
             <i className={ls6Busy ? "fa fa-circle-notch fa-spin fa-fw" : "fa fa-bolt fa-fw"}></i> {_("Train on LS6")}

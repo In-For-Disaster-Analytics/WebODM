@@ -89,4 +89,21 @@ describe('<SplatsDialog />', () => {
       expect(instance.versionLabel({backend: 'clusterodx', settings: {num_iterations: 7000}, node_profile: 'nodesplat-a100-node'})).toContain('Full A100 node');
       expect(instance.versionLabel({backend: 'clusterodx', settings: {num_iterations: 7000}, node_profile: 'nodesplat-v1'})).not.toContain('Standard');
     });
+  
+  it('names the versions the next run removes before Train (view-5)', () => {
+    global.$ = require('jquery');
+    const realInterpolate = window.interpolate;
+    window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+    jest.spyOn(global.$, 'ajax').mockImplementation(() => global.$.Deferred().promise());
+    try{
+      const wrapper = mount(<SplatsDialog task={task} projectId={1} canEdit={true} onClose={() => {}} />);
+      const old = {id: 'old', state: 'ready', backend: 'direct_tapis', preset: 'fast', settings: {num_iterations: 1000}, created_at: '2026-01-02T03:04:05Z'};
+      wrapper.setState({checkingShots: false, ls6: {enabled: true, keep_versions: 5, run: null, runs: [old], would_remove: ['old']}});
+      expect(wrapper.find('.splat-retention-notice').text()).toMatch(/^Keeps the 5 newest trained versions.*This run removes .*1000 iterations/);
+      wrapper.setState({ls6: {enabled: true, keep_versions: 5, run: null, runs: [old], would_remove: []}});
+      expect(wrapper.find('.splat-retention-notice').text()).toMatch(/removes no versions\.$/);
+    }finally{
+      window.interpolate = realInterpolate;
+    }
   });
+});
