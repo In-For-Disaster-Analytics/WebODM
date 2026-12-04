@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 from django.shortcuts import render, redirect
 from django.contrib.auth import logout
 from django.contrib import messages
@@ -6,6 +8,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 
+from app.auth.redirects import safe_redirect_target
 from app.models import TapisOAuth2Client, TapisOAuth2Token
 import logging
 
@@ -67,8 +70,9 @@ def tapis_login_redirect(request):
     try:
         default_client = TapisOAuth2Client.objects.filter(is_active=True).first()
         if default_client:
-            redirect_after = request.GET.get('next', '/dashboard/')
-            return redirect(f'/api/oauth2/tapis/authorize/{default_client.client_id}/?redirect_after={redirect_after}')
+            redirect_after = safe_redirect_target(request, request.GET.get('next'))
+            query = urlencode({'redirect_after': redirect_after})
+            return redirect(f'/api/oauth2/tapis/authorize/{default_client.client_id}/?{query}')
         else:
             messages.error(request, _('No Tapis OAuth2 clients configured.'))
             return redirect('tapis_login')

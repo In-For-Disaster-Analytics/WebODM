@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from app.models import TapisOAuth2Client, TapisOAuth2Token, TapisOAuth2State
+from app.auth.redirects import safe_redirect_target
 from app.auth.tapis_oauth2 import TapisOAuth2Backend
 from webodm import settings
 
@@ -32,7 +33,7 @@ class TapisOAuth2AuthorizeView(View):
             
             # Generate and store state for CSRF protection
             state = TapisOAuth2State.generate_state()
-            redirect_after = request.GET.get('redirect_after', '/dashboard/')
+            redirect_after = safe_redirect_target(request, request.GET.get('redirect_after'))
             
             # Create state object with 10 minute expiry
             state_obj = TapisOAuth2State.objects.create(
@@ -144,7 +145,7 @@ class TapisOAuth2CallbackView(View):
             ).start()
             
             # Cleanup state
-            redirect_url = state_obj.redirect_after_auth or '/dashboard/'
+            redirect_url = safe_redirect_target(request, state_obj.redirect_after_auth)
             state_obj.delete()
             
             logger.info(f"Successfully authenticated user {user.username} with Tapis OAuth2")

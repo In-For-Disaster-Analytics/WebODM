@@ -194,9 +194,13 @@ code, and added SEC-4 to SEC-6. Each one is reproduced before it is fixed.
   - `tapis_login.html:11`;
   - `app/views/tapis_auth.py:70-71`.
 
-  The OAuth flow then stores it and redirects to it (`app/auth/tapis_oauth2.py`). Accept
-  only same-host relative paths, using Django's `url_has_allowed_host_and_scheme`, and
-  URL-encode the value.
+  The OAuth flow then stores it and redirects to it (`app/api/tapis_oauth2.py`). A new
+  fork helper, `app/auth/redirects.py`, accepts only paths and absolute URLs on this
+  site's own host, and falls back to the dashboard. It uses Django's `is_safe_url`, which
+  is `url_has_allowed_host_and_scheme` from Django 3.0; the fork pins Django 2.2. The
+  helper runs where the target is stored and again where it is followed, and the value
+  is URL-encoded in the sign-in links. `tapis_login.html` had the same text-as-HTML
+  error display as SEC-1 and is fixed with it.
 - **Other HTML sinks (SEC-5).**
   - `Map.jsx:626` puts a layer name into popup HTML. Overlay names can come from user
     files.
