@@ -21,6 +21,12 @@ describe('<TaskListItem />', () => {
     expect(wrapper.exists()).toBe(true);
   });
 
+  it('names the icon-only task actions button (A11Y-3)', () => {
+    const button = mount({}).find('button.task-actions');
+    expect(button.prop('aria-label')).toBe('Task actions');
+    expect(button.prop('title')).toBe('Task actions');
+  });
+
   it('shows "v2 of <root>" for versions only', () => {
     const badge = mount({ version: 2, parent_task_name: 'Flight' }).find('.task-version-badge');
     expect(badge.text().trim()).toBe('v2 of Flight');

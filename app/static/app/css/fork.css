@@ -1,0 +1,115 @@
+/*
+ * Fork stylesheet (UX-05). Linked once from app/templates/app/base.html, after the
+ * theme CSS and the main bundle, so its rules win at equal specificity.
+ *
+ * Colours are CSS custom properties with hex fallbacks: the first design tokens
+ * (WS3.1 builds on them). Overrides live here, never in theme.css or main.scss.
+ * Every pair below meets 4.5:1 (WCAG AA for normal text).
+ */
+
+:root {
+    --fork-link: #1F6FA8;                 /* links on white: 5.39 (was #3498DB, 3.15) */
+    --fork-muted: #5F6B76;                /* muted text on white: 5.09 (was #8D8D8D, 3.10) */
+    --fork-warning: #9A5B00;              /* plan warnings on white: 5.06 (was #F39C12, 2.05) */
+    --fork-success: #0E7C66;              /* white on this: 5.13 (was white on #18BC9C, 2.41) */
+    --fork-success-hover: #0B6654;
+    --fork-secondary-bg: #E9EDF0;         /* secondary buttons, tags, badges: 9.33 (was white on #95A5A6, 2.56) */
+    --fork-secondary-bg-hover: #D8DEE3;
+    --fork-secondary-border: #C5CDD3;
+    --fork-secondary-text: #2C3E50;
+    --fork-focus: #1F6FA8;
+}
+
+/* Links */
+a, a:hover, a:focus {
+    color: var(--fork-link);
+}
+.leaflet-popup-content-wrapper a {
+    color: var(--fork-link) !important;
+}
+
+/* Muted text (the theme dims it with opacity, which lowers the contrast further) */
+.text-muted {
+    color: var(--fork-muted);
+    opacity: 1;
+}
+
+/* Muted wording the wizard dims with opacity (review summary labels) */
+.task-wizard .wizard-review dl dt {
+    color: var(--fork-muted);
+    opacity: 1;
+}
+
+/* The darker link blue is close to the body text colour, so links inside running
+   text need more than colour to stand out (axe: link-in-text-block). */
+p a:not(.btn), .alert a:not(.btn), .help-block a, .project-list-item .project-links a {
+    text-decoration: underline;
+}
+
+/* Plan warnings */
+.text-warning {
+    color: var(--fork-warning);
+}
+
+/* Secondary buttons, tags and version badges */
+.btn-default, .btn-default:active, .open > .dropdown-toggle.btn-default,
+.btn-default:hover, .open > .dropdown-toggle.btn-default:hover,
+.btn-default:focus, .open > .dropdown-toggle.btn-default:focus,
+.btn-default[disabled]:hover, .btn-default[disabled]:focus, .btn-default[disabled]:active,
+.label-default,
+.tag-badge,
+.pagination > .active > a, .pagination > .active > span,
+.pagination > .active > a:hover, .pagination > .active > span:hover,
+.pagination > .active > a:focus, .pagination > .active > span:focus,
+.pagination li > a:hover, .pagination li > a:focus {
+    background-color: var(--fork-secondary-bg);
+    border-color: var(--fork-secondary-border);
+    color: var(--fork-secondary-text);
+}
+.btn-default:hover, .open > .dropdown-toggle.btn-default:hover,
+.btn-default:active, .open > .dropdown-toggle.btn-default:active,
+.btn-default:focus, .open > .dropdown-toggle.btn-default:focus {
+    background-color: var(--fork-secondary-bg-hover);
+    border-color: var(--fork-secondary-border);
+}
+.tag-badge a, .tag-badge a:hover {
+    color: var(--fork-secondary-text);
+}
+.leaflet-bar a.selected {
+    background-color: var(--fork-secondary-text) !important;
+    color: #fff !important;
+}
+
+/* Success buttons and the "Recommended" badge */
+.btn-success, .btn-success:active, .btn-success.active, .open > .dropdown-toggle.btn-success,
+.label-success {
+    background-color: var(--fork-success);
+    border-color: var(--fork-success);
+    color: #fff;
+}
+.btn-success:hover, .btn-success:focus, .btn-success:active:hover,
+.open > .dropdown-toggle.btn-success:hover, .open > .dropdown-toggle.btn-success:focus {
+    background-color: var(--fork-success-hover);
+    border-color: var(--fork-success-hover);
+    color: #fff;
+}
+
+/* Progress fill (the bar already prints its percentage) */
+.progress-bar-success {
+    background-color: var(--fork-success);
+}
+
+/*
+ * Focus ring (A11Y-2). main.scss hides the outline with `a:focus{outline:none}`, so
+ * these rules use an element selector to match its specificity and win by order.
+ * Bootstrap's `.dropdown-toggle:focus{outline:0}` is more specific, so those links are listed too.
+ * :focus-visible shows the ring for the keyboard, not for mouse clicks.
+ */
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible, summary:focus-visible,
+[role="button"]:focus-visible, [tabindex]:focus-visible, .btn:focus-visible,
+a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus-visible {
+    outline: 3px solid var(--fork-focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px #fff;
+}

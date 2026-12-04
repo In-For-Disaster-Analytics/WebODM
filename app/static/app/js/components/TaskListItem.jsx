@@ -1012,8 +1012,10 @@ class TaskListItem extends React.Component {
               : statusLabel}
             {taskActions.length > 0 ? 
                 <div className="btn-group">
-                <button disabled={disabled || actionLoading} className="btn task-actions btn-secondary btn-xs dropdown-toggle" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                    <i className={"fa " + taskActionsIcon}></i>
+                {/* Fork (UX-03, A11Y-3): title and aria-label name the icon-only menu button */}
+                <button disabled={disabled || actionLoading} className="btn task-actions btn-secondary btn-xs dropdown-toggle" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false"
+                  title={_("Task actions")} aria-label={_("Task actions")}>
+                    <i className={"fa " + taskActionsIcon} aria-hidden="true"></i>
                 </button>
                 <ul className="dropdown-menu dropdown-menu-right">
                     {taskActions}

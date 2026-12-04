@@ -81,6 +81,8 @@ Navigation (stable IDs):
 - [UX-01 — Share popup: explicit public link, no embed code](#ux-01)
 - [UX-02 — Edit rights for writes on nested task routes](#ux-02)
 - [UX-04 — Edit task form (umbrella)](#ux-04)
+- [UX-05 — Base template: fork stylesheet and zoom](#ux-05)
+- [UX-06 — Layers control (umbrella)](#ux-06)
 - [UX-07 — Map component (umbrella)](#ux-07)
 - [UX-08 — New task panel: escaped GCP file errors](#ux-08)
 - [UX-09 — CORS allow-list and SameSite session cookie](#ux-09)
@@ -759,22 +761,29 @@ the workstream's issue on the fork.
 
 ### UX-03 — Task list item (umbrella)
 
-- **State:** Partly present. Release 1 region 1 is in place (WS0.2, issue #62). Later
-  regions are planned for Release 2 (WS0.5, WS0.6, WS1.2 and WS1.7).
+- **State:** Partly present. Release 1 region 1 is in place (WS0.2, issue #62). Region 2
+  is in place (Release 2, WS1.1). Later regions are planned for Release 2 (WS0.5, WS0.6,
+  WS1.2 and WS1.7).
 - **What it does:** (1) Cancel asks first and says what is lost. For a task that runs
   through Tapis (it has `tapis-*` options), it names the Lonestar6 job and the place in the
   queue. Cancel is styled as a default button, not a primary one. In the ⋯ menu it moved
   from the top, directly above Edit, to the bottom group after the divider, next to Delete.
+  (2) The ⋯ task menu button has an accessible name, "Task actions".
 - **Why:** (1) Audit finding recover-10: one click on the menu's first item cancelled a
   queued or running Lonestar6 job without asking.
+  (2) Audit finding A11Y-3: the button held only an icon, so screen readers announced an
+  unnamed button.
 - **How:** Upstream file. Fork regions: (1) the `TaskCancel` import; `confirm:
   TaskCancel.confirmText(task)` and `btn-default` on the expanded row's Cancel button; in
   the menu, the `cancelable` flag (marked with a fork comment), the divider condition
   `cancelable || hasPermission("delete")`, and the Cancel entry after the divider. The
   confirmation texts live in the fork module `classes/TaskCancel.js`.
+  (2) `title` and `aria-label` on `button.task-actions`, `aria-hidden` on its icon, and a
+  fork comment above it.
 - **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/TaskCancel.js](../../app/static/app/js/classes/TaskCancel.js), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
 - **Upgrade checks:** On a running Tapis task, Cancel in the menu sits after the divider
-  and asks before sending anything; dismissing the question sends no request.
+  and asks before sending anything; dismissing the question sends no request. The ⋯ button
+  keeps its `aria-label` (`TaskListItem.test.jsx`, "names the icon-only task actions button").
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-04"></a>
@@ -805,6 +814,50 @@ the workstream's issue on the fork.
 - **Upgrade checks:** An allocation error containing markup is shown as text. Run the
   ProcessingNodeChoice and EditTaskForm Jest tests; if upstream changes how it picks a
   node, keep the fixed order.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-05"></a>
+
+### UX-05 — Base template: fork stylesheet and zoom
+
+- **State:** Present (Release 2, WS1.1).
+- **What it does:** (1) Pages can be pinch-zoomed: the viewport meta no longer carries
+  `maximum-scale=1`. (2) Loads the fork stylesheet `app/static/app/css/fork.css` last in
+  `<head>`, after the theme CSS and the Theme record's own CSS. The stylesheet holds the five
+  contrast-safe colour pairs (as CSS custom properties with hex fallbacks) and a visible
+  `:focus-visible` ring.
+- **Why:** Audit findings A11Y-1 (zoom blocked), A11Y-2 (`a:focus{outline:none}` hides the
+  focus ring) and STYLE-1 (five colour pairs fail 4.5:1: secondary buttons, links, muted
+  text, success buttons and the Recommended badge, plan warnings).
+- **How:** Upstream file `app/templates/app/base.html`: the viewport `<meta>` line and one
+  `<link>` before `</head>`, each marked `Fork (UX-05, ...)`. All colour and focus rules live in
+  the fork file; `theme.css` and `main.scss` are untouched. The link colour also needs a
+  Theme record change on production (the `tertiary` field), made by an admin at deploy time.
+- **Source:** [app/templates/app/base.html](../../app/templates/app/base.html), [app/static/app/css/fork.css](../../app/static/app/css/fork.css), [scripts/ux-audit/checks.py](../../scripts/ux-audit/checks.py) (`ws11`).
+- **Upgrade checks:** The viewport meta has no `maximum-scale`; the stylesheet link is still
+  the last thing in `<head>`; run `checks.py ws11`. If upstream adds its own stylesheet or
+  changes the head, keep the link after it.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-06"></a>
+
+### UX-06 — Layers control (umbrella)
+
+- **State:** Partly present. Region 1 is in place (Release 2, WS1.1). Region 2 (the
+  elevation export default, WS1.4) is planned for Release 2.
+- **What it does:** (1) The map's layer list names its controls for assistive technology:
+  each layer's show/hide toggle ("Show Orthophoto on the map"), its expand toggle ("Show
+  options for Orthophoto"), and the Side By Side, stack-position and Zoom To links. Toggles
+  report their state with `aria-pressed`.
+- **Why:** (1) Audit finding A11Y-3: these icon-only links had no accessible name.
+- **How:** Upstream files. Fork regions: (1) `Toggle.jsx` takes an optional `label` prop;
+  with it, the link gets `role="button"`, `aria-label`, `aria-pressed` and `title`, without it
+  nothing changes. `LayersControlLayer.jsx` passes `label` to its `Checkbox` and
+  `ExpandButton` and adds `aria-label` to the three `layer-action` links. Each change is
+  marked `Fork (UX-06, A11Y-3)`.
+- **Source:** [app/static/app/js/components/Toggle.jsx](../../app/static/app/js/components/Toggle.jsx), [app/static/app/js/components/LayersControlLayer.jsx](../../app/static/app/js/components/LayersControlLayer.jsx), [app/static/app/js/components/tests/Toggle.test.jsx](../../app/static/app/js/components/tests/Toggle.test.jsx), [app/static/app/js/components/tests/LayersControlLayer.test.jsx](../../app/static/app/js/components/tests/LayersControlLayer.test.jsx).
+- **Upgrade checks:** Run the Toggle and LayersControlLayer Jest tests. Open the layer
+  panel on a map and confirm every toggle and action link has a name.
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-07"></a>
@@ -979,3 +1032,5 @@ the workstream's issue on the fork.
 
 - 2026-10-27: Created from local Git/source evidence at the recorded baseline. No upgrade dispositions approved yet.
 - 2026-12-04: Added the UI/UX remediation entries (UX-nn) for upstream files changed in Release 1.
+- 2026-12-04: Added UX-05 and UX-06, and region 2 of UX-03, for WS1.1 (colour, focus, zoom
+  and accessible names on the core path).

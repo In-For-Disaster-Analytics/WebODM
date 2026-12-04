@@ -15,6 +15,7 @@ class Toggle extends React.Component {
     trueIcon: PropTypes.string,
     falseIcon: PropTypes.string,
     className: PropTypes.string,
+    label: PropTypes.string, // Fork (UX-06, A11Y-3): accessible name; makes the link a named toggle button
   }
 
   constructor(props){
@@ -33,7 +34,10 @@ class Toggle extends React.Component {
       const [ctx, loadingProp] = this.props.bindLoading;
       if (ctx.state[loadingProp]) icon = "fa fa-circle-notch fa-spin fa-fw toggle-lazy-load";
     }
-    return (<a className={"toggle " + this.props.className} href="javascript:void(0);" onClick={this.handleClick}><i className={icon}></i></a>);
+    // Fork (UX-06, A11Y-3): with a label the link is announced as a button named by it
+    const a11y = this.props.label ?
+      {role: "button", "aria-label": this.props.label, "aria-pressed": !!parent.state[prop], title: this.props.label} : {};
+    return (<a className={"toggle " + this.props.className} href="javascript:void(0);" onClick={this.handleClick} {...a11y}><i className={icon} aria-hidden="true"></i></a>);
   }
 }
 

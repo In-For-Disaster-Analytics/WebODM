@@ -488,11 +488,136 @@ def ws04_default_node():
     check('setup-3 the registered ClusterODX (default) wins over the Tapis order', not any('Compute' in s for s in steps), steps)
 
 
+# --- WS1.1: colour, focus and zoom ------------------------------------------
+
+def _rgb(css):
+    """(r, g, b) from a computed `rgb(...)`/`rgba(...)` colour."""
+    return tuple(int(float(x)) for x in re.findall(r'[\d.]+', css)[:3])
+
+
+def _contrast(fg, bg):
+    def lum(c):
+        v = [x / 255 for x in c]
+        v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    hi, lo = sorted((lum(fg), lum(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+# The five STYLE-1 pairs, as markup the app produces. text_on_page: the text sits on
+# the page's white background; otherwise on the element's own background.
+STYLE1_SAMPLES = [
+    ('secondary button', '<button class="btn btn-default">Edit</button>', False),
+    ('tag', '<div class="tag-badge small-badge">tag</div>', False),
+    ('version badge', '<span class="task-version-badge label label-default">v2</span>', False),
+    ('link', '<a href="/dashboard/">link</a>', True),
+    ('muted text', '<span class="text-muted">muted</span>', True),
+    ('success button', '<button class="btn btn-success">Go</button>', False),
+    ('Recommended badge', '<span class="label label-success recommended">Recommended</span>', False),
+    ('plan warning', '<div class="plan-warning text-warning">warning</div>', True),
+]
+
+NAME_JS = """e => (e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') ||
+                    e.getAttribute('title') || e.innerText || '').trim()"""
+
+
+def ws11_zoom():
+    with browser(None) as page:
+        page.goto(base() + '/login/')
+        content = page.locator('meta[name=viewport]').get_attribute('content')
+        check('A11Y-1 the login page allows zoom', 'maximum-scale' not in content and 'user-scalable=no' not in content, content)
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        content = page.locator('meta[name=viewport]').get_attribute('content')
+        check('A11Y-1 the dashboard allows zoom', 'maximum-scale' not in content and 'user-scalable=no' not in content, content)
+
+
+def ws11_colours():
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        page.evaluate("""samples => {
+            const box = document.createElement('div');
+            box.id = 'style1-samples';
+            box.style.cssText = 'background:#fff;padding:8px';
+            box.innerHTML = samples.map((h, i) => '<div id="s' + i + '">' + h + '</div>').join('');
+            document.body.appendChild(box);
+        }""", [h for _, h, _ in STYLE1_SAMPLES])
+        for i, (name, _, on_page) in enumerate(STYLE1_SAMPLES):
+            fg, bg = page.evaluate("""n => {
+                const el = document.querySelector('#s' + n).firstElementChild;
+                const cs = getComputedStyle(el);
+                return [cs.color, cs.backgroundColor];
+            }""", i)
+            ratio = _contrast(_rgb(fg), (255, 255, 255) if on_page else _rgb(bg))
+            check('STYLE-1 {} meets 4.5:1 ({:.2f})'.format(name, ratio), ratio >= 4.5, (fg, bg))
+        fill = page.evaluate("""() => {
+            const box = document.createElement('div');
+            box.innerHTML = '<div class="progress"><div class="progress-bar progress-bar-success" style="width:50%">50%</div></div>';
+            document.body.appendChild(box);
+            const cs = getComputedStyle(box.querySelector('.progress-bar'));
+            return [cs.color, cs.backgroundColor];
+        }""")
+        ratio = _contrast(_rgb(fill[0]), _rgb(fill[1]))
+        check('STYLE-1 progress fill is #0E7C66 with 4.5:1 text ({:.2f})'.format(ratio),
+              _rgb(fill[1]) == (14, 124, 102) and ratio >= 4.5, fill)
+        # A real element, not a sample: the first project link on the dashboard.
+        link = page.locator('.project-list-item a').first
+        fg = _rgb(link.evaluate('e => getComputedStyle(e).color'))
+        check('STYLE-1 a real dashboard link is the new blue', fg == (31, 111, 168) or _contrast(fg, (255, 255, 255)) >= 4.5, fg)
+
+
+def ws11_focus_ring():
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        page.wait_for_selector('.project-list-item')
+        seen = {}
+        for _ in range(40):
+            page.keyboard.press('Tab')
+            info = page.evaluate("""() => {
+                const e = document.activeElement, cs = getComputedStyle(e);
+                return {tag: e.tagName, style: cs.outlineStyle, width: parseFloat(cs.outlineWidth),
+                        visible: e.matches(':focus-visible')};
+            }""")
+            if info['visible']:
+                seen.setdefault(info['tag'], []).append(info['style'] != 'none' and info['width'] >= 2)
+        check('A11Y-2 keyboard focus shows a ring on links', seen.get('A') and all(seen['A']), seen)
+        check('A11Y-2 keyboard focus shows a ring on buttons', seen.get('BUTTON') and all(seen['BUTTON']), seen)
+        shot(page, 'ws11-focus-ring', out=OUT_CHECKS)
+
+
+def ws11_icon_names():
+    with browser('researcher') as page:
+        open_project(page)
+        buttons = page.locator('button.task-actions')
+        names = [buttons.nth(i).evaluate(NAME_JS) for i in range(buttons.count())]
+        check('A11Y-3 every task menu button is named', names and all(names), names)
+
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1000)
+        controls = page.locator('.leaflet-control a:visible, .leaflet-control button:visible')
+        unnamed = [controls.nth(i).evaluate('e => e.outerHTML.slice(0, 120)') for i in range(controls.count())
+                   if not controls.nth(i).evaluate(NAME_JS)]
+        check('A11Y-3 every map control is named', controls.count() > 0 and not unnamed, unnamed)
+
+        page.locator('.leaflet-control-layers-control-button').click()
+        page.wait_for_timeout(800)
+        links = page.locator('.layers-control-layer .layer-control-title a:visible')
+        unnamed = [links.nth(i).evaluate('e => e.outerHTML.slice(0, 120)') for i in range(links.count())
+                   if not links.nth(i).evaluate("e => (e.getAttribute('aria-label') || e.getAttribute('title') || e.innerText || '').trim()")]
+        check('A11Y-3 every layer toggle and action is named', links.count() > 0 and not unnamed, unnamed)
+        toggles = page.locator('.layers-control-layer a.toggle:visible')
+        check('A11Y-3 layer toggles say whether they are on',
+              toggles.count() > 0 and all(toggles.nth(i).get_attribute('aria-pressed') in ('true', 'false')
+                                          for i in range(toggles.count())))
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
     'ws03': [ws03_report_frame, ws03_ckan_preview],
     'ws04': [ws04_default_node],
+    'ws11': [ws11_zoom, ws11_colours, ws11_focus_ring, ws11_icon_names],
 }
 
 

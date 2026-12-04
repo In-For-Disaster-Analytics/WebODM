@@ -29,3 +29,20 @@ describe('<ExpandButton />', () => {
       expect(wrapper.exists()).toBe(true);
     })
 });
+
+describe('toggle accessible names (A11Y-3)', () => {
+    const self = { state: { visible: true }, setState: () => {} };
+
+    it('names the link and reports its state when given a label', () => {
+      const a = mount(<Checkbox bind={[self, 'visible']} label="Show Orthophoto on the map" />).find('a');
+      expect(a.prop('aria-label')).toBe('Show Orthophoto on the map');
+      expect(a.prop('role')).toBe('button');
+      expect(a.prop('aria-pressed')).toBe(true);
+    })
+
+    it('adds no attributes without a label', () => {
+      const a = mount(<ExpandButton bind={[self, 'visible']} />).find('a');
+      expect(a.prop('aria-label')).toBeUndefined();
+      expect(a.prop('role')).toBeUndefined();
+    })
+});
