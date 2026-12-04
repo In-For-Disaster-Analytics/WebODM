@@ -40,6 +40,7 @@ docker run -d --name "$P-web" --network "$P" -p "127.0.0.1:$PORT:8000" \
   -e WO_DATABASE_HOST="$P-db" -e WO_BROKER="redis://$P-broker" -e WO_DEBUG=YES \
   -e WO_UI_TASK_WIZARD=YES -e WO_HOST=localhost -e WO_SECRET_KEY=ux-audit-local-only \
   -e UX_AUDIT_NODE_HOST="$P-nodeodm" -e UX_AUDIT_BASE="http://127.0.0.1:$PORT" \
+  -e WO_DSO_AGENT_URL="${UX_AUDIT_DSO_AGENT_URL:-http://dso-agent.invalid}" \
   --entrypoint sh "$IMAGE" /stack/start.sh >/dev/null
 
 echo "4/4 waiting for WebODM to boot (plugin builds take a few minutes)"

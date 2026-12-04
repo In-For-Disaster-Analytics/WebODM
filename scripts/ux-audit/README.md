@@ -42,12 +42,18 @@ export UX_AUDIT_NODE_MODULES=/path/to/WebODM/node_modules
 ./up.sh      # snapshot, webpack build, containers ux-audit-*, wait for boot
 ./seed.sh    # users, projects, tasks; writes .cache/seed.json
 .cache/venv/bin/python capture.py            # or: capture.py dashboard wizard
+.cache/venv/bin/python checks.py             # release checks; or: checks.py ws01
 ./down.sh    # remove the containers, their volumes and the network
 ```
 
 `up.sh` serves on `http://127.0.0.1:8792` (`UX_AUDIT_PORT`). Containers are
 named `ux-audit-*` (`UX_AUDIT_PREFIX`). Run `up.sh` again after changing code;
 it re-snapshots the working tree, including uncommitted changes.
+
+The stack sets `WO_DSO_AGENT_URL` to `http://dso-agent.invalid`, an address
+that never resolves, so the CKAN publish button appears as it does in
+production while no request can reach a real agent. Checks stub the agent's
+answers in the browser. Set `UX_AUDIT_DSO_AGENT_URL` to use a real agent.
 
 Do not set `WO_LOCAL_DEV_SKIP_AUTH`: it makes every API call run as a
 superuser, which hides what other roles see.
