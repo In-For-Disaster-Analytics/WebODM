@@ -33,8 +33,30 @@ def _now():
     return datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+def _conversation_error(task, thread_id, user):
+    """Return an error Response unless `thread_id` is this task's current
+    conversation and `user` started it; None when it is."""
+    if not thread_id:
+        return Response(
+            {'error': 'thread_id is required.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    record = ds.get_json(_status_key(task.id), {})
+    if record.get('thread_id') != thread_id or record.get('started_by') != user.id:
+        return Response(
+            {'error': 'This publishing conversation has ended or belongs to someone else. '
+                      'Close the panel and open it again to start a new one.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return None
+
+
 class ChatStartView(TaskView):
-    """Start a new agent analysis run and return the proposed metadata."""
+    """Start a new agent analysis run and return the proposed metadata.
+
+    Like every POST on a task route, the chat views need edit rights on the
+    project (app/api/task_write_access.py).
+    """
 
     def post(self, request, pk=None):
         if not _agent_available():
@@ -149,6 +171,7 @@ class ChatStartView(TaskView):
             'ckan_url': task.ckan_url or '',
             'owner_org': known_owner_org,
             'thread_id': thread_id,
+            'started_by': request.user.id,
             'error': '',
             'has_pending_interrupt': bool(requires_action),
             'timestamp': _now(),
@@ -174,11 +197,9 @@ class ChatMessageView(TaskView):
         thread_id = request.data.get('thread_id', '')
         message = request.data.get('message', '')
 
-        if not thread_id:
-            return Response(
-                {'error': 'thread_id is required.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        error = _conversation_error(task, thread_id, request.user)
+        if error:
+            return error
 
         try:
             jwt = publisher.get_user_tapis_jwt(request.user)
@@ -269,18 +290,27 @@ class ChatConfirmView(TaskView):
         task = self.get_and_check_task(request, pk)
         thread_id = request.data.get('thread_id', '')
 
-        if not thread_id:
+        error = _conversation_error(task, thread_id, request.user)
+        if error:
+            return error
+
+        # The CKAN resources link to the task's public pages and downloads, so
+        # publishing makes a private task public. The caller must say so.
+        if not task.public and request.data.get('make_public') is not True:
             return Response(
-                {'error': 'thread_id is required.'},
+                {'error': 'Publishing makes this task public. Confirm that first.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        record = ds.get_json(_status_key(task.id), {})
         ds.set_json(_status_key(task.id), {
             'status': 'publishing',
             'phase': 'queued',
             'message': 'Preparing to publish…',
             'ckan_url': '',
+            'owner_org': record.get('owner_org', ''),
             'thread_id': thread_id,
+            'started_by': request.user.id,
             'error': '',
             'timestamp': _now(),
         })

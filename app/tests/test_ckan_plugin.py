@@ -124,15 +124,29 @@ class TestBuildTags(BootTestCase):
 AGENT_URL = 'https://agent.example.com'
 
 
-def _make_completed_task(user):
+def _make_completed_task(user, **fields):
     project = Project.objects.get(owner=user)
     task = Task.objects.create(
         project=project,
         name='Test Task',
         status=status_codes.COMPLETED,
         images_count=10,
+        **fields
     )
     return task
+
+
+def _store():
+    from app.plugins.data_store import GlobalDataStore
+    return GlobalDataStore('ckan')
+
+
+def _start_conversation(task, user, thread_id='thread-abc'):
+    """Record a conversation as ChatStartView does."""
+    _store().set_json(f'task_{task.id}_ckan_publish', {
+        'status': 'idle', 'thread_id': thread_id, 'started_by': user.id,
+        'owner_org': 'my-org',
+    })
 
 
 class TestChatStartView(BootTestCase):
@@ -229,33 +243,175 @@ class TestChatConfirmView(BootTestCase):
                                    data={}, format='json')
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_202_queues_celery_task(self):
-        task = _make_completed_task(self.user)
+    def _confirm(self, task, **data):
         with override_settings(WO_DSO_AGENT_URL=AGENT_URL):
             with patch('coreplugins.ckan.api_views.run_function_async') as mock_async:
                 res = self.client.post(
                     f'/api/plugins/ckan/task/{task.id}/chat/confirm',
-                    data={'thread_id': 'thread-abc'},
-                    format='json',
+                    data=data, format='json',
                 )
+        return res, mock_async
+
+    def test_202_queues_celery_task(self):
+        task = _make_completed_task(self.user)
+        _start_conversation(task, self.user)
+        res, mock_async = self._confirm(task, thread_id='thread-abc', make_public=True)
         self.assertEqual(res.status_code, status.HTTP_202_ACCEPTED)
         mock_async.assert_called_once()
 
     def test_confirm_sets_timestamp_in_store(self):
         task = _make_completed_task(self.user)
-        from app.plugins.data_store import GlobalDataStore
-        ds = GlobalDataStore('ckan')
+        _start_conversation(task, self.user)
+        self._confirm(task, thread_id='thread-abc', make_public=True)
 
-        with override_settings(WO_DSO_AGENT_URL=AGENT_URL):
-            with patch('coreplugins.ckan.api_views.run_function_async'):
-                self.client.post(
-                    f'/api/plugins/ckan/task/{task.id}/chat/confirm',
-                    data={'thread_id': 'thread-abc'},
-                    format='json',
-                )
-
-        record = ds.get_json(f'task_{task.id}_ckan_publish', {})
+        record = _store().get_json(f'task_{task.id}_ckan_publish', {})
         self.assertIn('timestamp', record)
+        # The conversation owner and organisation survive the confirm.
+        self.assertEqual(record['started_by'], self.user.id)
+        self.assertEqual(record['owner_org'], 'my-org')
+
+    def test_private_task_needs_explicit_consent(self):
+        task = _make_completed_task(self.user)
+        _start_conversation(task, self.user)
+        res, mock_async = self._confirm(task, thread_id='thread-abc')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        mock_async.assert_not_called()
+        self.assertFalse(Task.objects.get(id=task.id).public)
+
+    def test_public_task_needs_no_consent(self):
+        task = _make_completed_task(self.user, public=True)
+        _start_conversation(task, self.user)
+        res, _ = self._confirm(task, thread_id='thread-abc')
+        self.assertEqual(res.status_code, status.HTTP_202_ACCEPTED)
+
+    def test_403_for_another_users_conversation(self):
+        task = _make_completed_task(self.user)
+        other = User.objects.get(username='testsuperuser')
+        _start_conversation(task, other)
+        res, mock_async = self._confirm(task, thread_id='thread-abc', make_public=True)
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        mock_async.assert_not_called()
+
+    def test_403_for_a_stale_thread(self):
+        task = _make_completed_task(self.user)
+        _start_conversation(task, self.user, thread_id='thread-new')
+        res, mock_async = self._confirm(task, thread_id='thread-old', make_public=True)
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        mock_async.assert_not_called()
+
+
+class TestChatMessageView(BootTestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.get(username='testuser')
+        self.client.force_authenticate(user=self.user)
+
+    def test_403_for_another_users_conversation(self):
+        task = _make_completed_task(self.user)
+        _start_conversation(task, User.objects.get(username='testsuperuser'))
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL):
+            with patch('coreplugins.ckan.api_views.requests.post') as mock_post:
+                res = self.client.post(
+                    f'/api/plugins/ckan/task/{task.id}/chat/message',
+                    data={'thread_id': 'thread-abc', 'message': 'hi'}, format='json',
+                )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        mock_post.assert_not_called()
+
+
+class TestPublishNeedsEditRights(BootTestCase):
+    """Publishing changes the task, so viewing it is not enough (Will, 2026-12-04)."""
+
+    def setUp(self):
+        from guardian.shortcuts import assign_perm
+        self.owner = User.objects.get(username='testuser')
+        self.viewer = User.objects.get(username='testuser2')
+        self.task = _make_completed_task(self.owner, public=True)
+        assign_perm('view_project', self.viewer, self.task.project)
+
+    def _post(self, client, route, data=None):
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL):
+            with patch('coreplugins.ckan.api_views.requests.post') as mock_post, \
+                 patch('coreplugins.ckan.api_views.run_function_async') as mock_async:
+                res = client.post(f'/api/plugins/ckan/task/{self.task.id}/{route}',
+                                  data=data or {}, format='json')
+        mock_post.assert_not_called()
+        mock_async.assert_not_called()
+        return res
+
+    def test_viewer_and_anonymous_get_404(self):
+        _start_conversation(self.task, self.viewer)
+        viewer = APIClient()
+        viewer.force_authenticate(user=self.viewer)
+        for client in (viewer, APIClient()):
+            for route in ('chat/start', 'chat/message', 'chat/confirm'):
+                res = self._post(client, route, {'thread_id': 'thread-abc', 'message': 'x'})
+                self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND, route)
+
+    def test_viewer_can_still_read_the_status(self):
+        viewer = APIClient()
+        viewer.force_authenticate(user=self.viewer)
+        res = viewer.get(f'/api/plugins/ckan/task/{self.task.id}/publish-status')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+
+class TestApplyCkanPublish(BootTestCase):
+    """The Celery job makes the task public only after CKAN has the dataset."""
+
+    def setUp(self):
+        self.user = User.objects.get(username='testuser')
+
+    def _apply(self, task, agent_result=None, agent_error=None):
+        from app.models.oauth2 import TapisOAuth2Client, TapisOAuth2Token
+        _start_conversation(task, self.user)
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch.object(TapisOAuth2Client, 'objects'), \
+             patch.object(TapisOAuth2Token, 'objects') as tokens, \
+             patch('requests.post') as mock_post:
+            tokens.get.return_value.get_valid_access_token.return_value = 'fake-jwt'
+            if agent_error:
+                mock_post.side_effect = agent_error
+            else:
+                mock_post.return_value.json.return_value = agent_result
+            publisher.apply_ckan_publish(str(task.id), 'thread-abc', self.user.id)
+        task.refresh_from_db()
+        return _store().get_json(f'task_{task.id}_ckan_publish', {})
+
+    def test_success_makes_a_private_task_public(self):
+        task = _make_completed_task(self.user)
+        record = self._apply(task, {'status': 'completed', 'result': {
+            'dataset_url': 'https://ckan.example.com/dataset/x', 'owner_org': 'my-org',
+            'resource_created': 2, 'resource_count': 2}})
+        self.assertTrue(task.public)
+        self.assertEqual(task.ckan_url, 'https://ckan.example.com/dataset/x')
+        self.assertEqual(record['status'], 'success')
+        self.assertFalse(record['was_public'])
+        self.assertTrue(record['made_public'])
+        self.assertEqual(record['started_by'], self.user.id)
+
+    def test_success_on_a_public_task_changes_nothing(self):
+        task = _make_completed_task(self.user, public=True)
+        record = self._apply(task, {'status': 'completed', 'result': {
+            'dataset_url': 'https://ckan.example.com/dataset/x'}})
+        self.assertTrue(task.public)
+        self.assertTrue(record['was_public'])
+        self.assertFalse(record['made_public'])
+
+    def test_failure_leaves_the_task_private(self):
+        import requests
+        task = _make_completed_task(self.user)
+        record = self._apply(task, agent_error=requests.exceptions.ConnectionError('down'))
+        self.assertFalse(task.public)
+        self.assertEqual(task.ckan_url, None)
+        self.assertEqual(record['status'], 'error')
+        self.assertEqual(record['started_by'], self.user.id)
+
+    def test_no_dataset_url_leaves_the_task_private(self):
+        task = _make_completed_task(self.user)
+        record = self._apply(task, {'status': 'failed', 'result': {'error': 'CKAN said no'}})
+        self.assertFalse(task.public)
+        self.assertEqual(record['status'], 'error')
+        self.assertIn('CKAN said no', record['error'])
 
 
 class TestPublishStatusView(BootTestCase):
