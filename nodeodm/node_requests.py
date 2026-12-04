@@ -10,7 +10,8 @@ be tested without a Django project.
 * ``NodeAuthRefused`` is raised by the node wrapper when the node answers 401, 403 or a
   404 that is not an "unknown task" answer. It is not a ``pyodx`` exception on purpose:
   the task loop holds on it and does not change the task status.
-* ``is_unknown_task_answer`` recognises the node's "no such task" answer.
+* ``is_unknown_task_answer`` and ``is_unknown_task_error`` recognise the node's "no such task"
+  answer (a 404 body, or a 200 answer with an ``error``).
 """
 
 SERVICE_HEADER = 'X-ODX-Service'
@@ -66,6 +67,17 @@ def is_unknown_task_answer(status_code, text):
         return False
     body = (text or '').lower()
     return any(marker in body for marker in UNKNOWN_TASK_MARKERS)
+
+
+def is_unknown_task_error(result):
+    """
+    True for a parsed answer whose ``error`` says the node has no such task. ClusterODX's
+    cancel and remove routes answer an unknown task this way, with HTTP 200.
+    """
+    if not isinstance(result, dict):
+        return False
+    error = result.get('error')
+    return isinstance(error, str) and any(marker in error.lower() for marker in UNKNOWN_TASK_MARKERS)
 
 
 def is_tapis_backed_node(node):

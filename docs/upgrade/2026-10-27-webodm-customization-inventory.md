@@ -1380,6 +1380,9 @@ the workstream's issue on the fork.
     carried on `pending_action`.
   - A remove deletes the WebODM record only when the node confirms it or says it has no
     such task.
+  - "No such task" is a 404 whose body says so, or an answer whose `error` says so
+    ("no task table entry", "invalid route"); ClusterODX answers an unknown task on its
+    cancel and remove routes with HTTP 200 and such an `error`.
   - The download has no token-less retry after the real tokens.
   - Nodes that are not Tapis-backed behave as before.
 - **Why:** Maintenance, 2026-12-04: a request that was not accepted should not change what
@@ -1455,3 +1458,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-22 for the HPC access status page, and pointed the sidebar's HPC access entry at it (WS1.5).
 - 2026-12-04: Added UX-31, UX-32 and UX-33 for the node request handling maintenance change.
 - 2026-12-04: Added UX-19 for the phone labels and the singular task count in the project list (WS1.8, wait-5).
+- 2026-12-04: UX-32 also counts a 200 answer whose `error` says the task is unknown as "no such task" (cancel and remove).

@@ -15,7 +15,7 @@ from pyodx import Node
 from pyodx.exceptions import NodeServerError, NodeConnectionError
 from pyodx.types import TaskStatus
 from .url_security import redact_query_params, redact_text, redact_url
-from .node_requests import (NodeAuthRefused, RETRY_STATUS_CODES, is_unknown_task_answer,  # Fork (UX-32, UX-33)
+from .node_requests import (NodeAuthRefused, RETRY_STATUS_CODES, is_unknown_task_answer, is_unknown_task_error,  # Fork (UX-32, UX-33)
                             service_headers)
 
 logger = logging.getLogger('app.logger')
@@ -854,6 +854,8 @@ class JWTNodeWrapper:
                                     result = remove_response.json()
                                     logger.info(f"Task removal response: {result}")
                                     logger.info(f"============================================")
+                                    if self._wrapper.tapis_backed and is_unknown_task_error(result):  # Fork (UX-32)
+                                        return {"success": True, "message": "Task not found on ClusterODM, removed from WebODM"}
                                     return result
                                 except ValueError:
                                     # Some removal endpoints may return plain text instead of JSON
@@ -1013,6 +1015,8 @@ class JWTNodeWrapper:
                     result = cancel_response.json()
                     logger.info(f"Task cancel response: {result}")
                     logger.info(f"============================================")
+                    if self.tapis_backed and is_unknown_task_error(result):  # Fork (UX-32)
+                        return {"success": True, "message": "Task not found on ClusterODM, considered canceled"}
                     return result
                 except ValueError:
                     logger.info(f"Task cancel response (text): {redact_text(cancel_response.text)}")
