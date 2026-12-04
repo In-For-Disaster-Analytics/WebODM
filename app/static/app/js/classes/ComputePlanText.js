@@ -68,9 +68,9 @@ const ComputePlanText = {
         return interpolate(_("The chosen quality multiplies the run time by about %(factor)s, from %(baseTime)s to %(time)s."), { factor: item.factor, baseTime: hours(item.baseMinutes), time: hours(item.maxMinutes) });
       case 'ultra_escalation':
         if (item.queue === 'development') {
-          return interpolate(_("Ultra quality needs a full node (128 cores, 256 GB); vm-small has 16 cores and 30 GB. development has a 2-hour limit and short queue waits: a good first attempt. If the run is killed for time, edit the task and move it to %(fallback)s."), { fallback: item.fallbackQueue });
+          return interpolate(_("Ultra quality needs a full node (128 cores, 256 GB); vm-small has 16 cores and 29 GB. development has a 2-hour limit and short queue waits: a good first attempt. If the run is killed for time, edit the task and move it to %(fallback)s."), { fallback: item.fallbackQueue });
         }
-        return interpolate(_("Ultra quality needs a full node (128 cores, 256 GB); vm-small has 16 cores and 30 GB, so %(queue)s is used."), { queue: item.queue });
+        return interpolate(_("Ultra quality needs a full node (128 cores, 256 GB); vm-small has 16 cores and 29 GB, so %(queue)s is used."), { queue: item.queue });
       case 'previous_run':
         return interpolate(_("Previous run: %(queue)s queue, %(nodes)s node(s), %(time)s."), {
           queue: item.queue || "—", nodes: item.nodes === null ? "—" : item.nodes, time: item.maxMinutes === null ? "—" : hours(item.maxMinutes)
@@ -97,7 +97,7 @@ const ComputePlanText = {
       case 'nodes_clamped':
         return interpolate(_("At most %(maxNodes)s node(s) can be used on %(queue)s with this processing node; reduced from %(requested)s."), item);
       case 'vm_small_slow_quality':
-        return _("High point cloud quality is slow on vm-small (16 cores, 30 GB) and may be killed for time. Consider the normal queue or a lower quality.");
+        return _("High point cloud quality is slow on vm-small (16 cores, 29 GB) and may be killed for time. Consider the normal queue or a lower quality.");
       case 'development_small_shape':
         return interpolate(_("This processing node does not offer the %(queue)s queue yet, or its job shape is not set up, so a full-node queue is used instead."), item);
       case 'queue_not_offered':

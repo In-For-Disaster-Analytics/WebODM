@@ -42,9 +42,13 @@ describe('FailureAdvice.classify (fork UX-03, recover-1/2/11)', () => {
 });
 
 describe('FailureAdvice.adviceFor', () => {
-  it('sends out-of-memory on Lonestar6 to a larger node', () => {
-    const a = adviceFor(CLASS.MEMORY, { onLs6: true });
-    expect(a.step).toMatch(/larger node/);
+  it('sends out-of-memory on Lonestar6 to the normal queue, with each queue\'s memory', () => {
+    const plain = global.interpolate;
+    global.interpolate = window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+    let a;
+    try { a = adviceFor(CLASS.MEMORY, { onLs6: true }); } finally { global.interpolate = window.interpolate = plain; }
+    expect(a.step).toMatch(/Compute step, choose the normal queue: its nodes have 256 GB of memory, against 29 GB on vm-small/);
+    expect(a.step).not.toMatch(/larger node/);
   });
   it('sends a time limit to more run time or the normal queue', () => {
     const a = adviceFor(CLASS.TIME_LIMIT, { onLs6: true });
@@ -73,8 +77,8 @@ describe('FailureAdvice.adviceFor', () => {
     expect(adviceFor(CLASS.EXIT_CODE_ONE).links).toEqual([]);
   });
   it('picks the Lonestar6 wording from the task options', () => {
-    expect(adviceForTask(task({ options: tapis }), ['Killed']).step).toMatch(/larger node/);
-    expect(adviceForTask(task(), ['Killed']).step).not.toMatch(/larger node/);
+    expect(adviceForTask(task({ options: tapis }), ['Killed']).step).toMatch(/normal queue/);
+    expect(adviceForTask(task(), ['Killed']).step).not.toMatch(/normal queue/);
   });
   it('has no user guide link until the guide exists', () => {
     expect(USER_GUIDE_FAILURES_URL).toBe('');

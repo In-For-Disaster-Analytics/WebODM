@@ -1,5 +1,6 @@
-import { _ } from './gettext';
+import { _, interpolate } from './gettext';
 import HpcAccess from './HpcAccess';
+import HpcQueueCatalog from './HpcQueueCatalog';
 import TaskCancel from './TaskCancel';
 
 // Fork (UX-03, recover-1, recover-2, recover-11): turn a failed task's error text and
@@ -90,7 +91,10 @@ export const adviceFor = (key, { onLs6 = false, optionsDocsLink = '' } = {}) => 
       return onLs6 ? {
         key,
         summary: _("The processing node ran out of memory."),
-        step: _("Edit the task, choose a larger node (more memory) in the Compute step, and restart it. Fewer or smaller images also help."),
+        // The Compute step has no memory setting: the queue decides the node, and with it the memory.
+        step: interpolate(_("Edit the task and, in the Compute step, choose the normal queue: its nodes have %(full)s GB of memory, against %(small)s GB on vm-small. Then restart it. If it already ran on normal, lower the quality or use fewer or smaller images."), {
+          full: HpcQueueCatalog.lookup('normal').memoryGB, small: HpcQueueCatalog.lookup('vm-small').memoryGB
+        }),
         links: [{href: LS6_DOCS_URL, label: _("Lonestar6 nodes and limits")}]
       } : {
         key,
