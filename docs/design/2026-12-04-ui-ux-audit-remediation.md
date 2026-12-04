@@ -161,7 +161,7 @@ production admin changes a release needs are made in the same deploy window.
 
 | Release | What the PR contains | Same deploy window | Exit criteria |
 |---|---|---|---|
-| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame header (WS0.3). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. `WO_NUM_PROXIES=2`, after a look-only check of the live proxy chain. `WO_DEFAULT_PROCESSING_NODE` set to the ClusterODM node. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
+| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame header (WS0.3). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. `WO_NUM_PROXIES=2`, after a look-only check of the live proxy chain. A look-only check that the node API marks the ClusterODX as `default`. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
 | 2 · Truthful states and quick wins | The lifecycle spec; WS0.5–WS0.6 behind a feature flag (Phase 0b); WS1.1–WS1.9 (Phase 1) | The migration. The Theme link colour. | The lifecycle spec is approved before its code is written. An axe re-scan of the 10 audited views on the local stack and of the production dashboard shows 0 `meta-viewport` violations (A11Y-1), and 0 `color-contrast` nodes whose colours are one of the five STYLE-1 pairs, compared with the baseline in the Test plan. A keyboard walk-through of the dashboard, the wizard and the 2D map shows a visible focus ring on every focusable control (A11Y-2; axe cannot test this). With the flag on for a week, no task stays in "Cancel requested" past its bound. DSO-Architecture documents the new API fields. The user guide is published. |
 | 3 · Streamline and foundation | WS2.1–WS2.5 (Phase 2). The theme token spec and WS3.1 (Phase 3), if the merge rehearsal shows an acceptable conflict cost. | — | Every remaining ID is closed, or deferred with a reason. If WS3.1 ships: the token spec is approved, plugins use the tokens, and the Theme form warns about pairs below 4.5:1. |
 
@@ -350,14 +350,17 @@ WS0.3 is dropped: nav-1 closes with the GCP Interface change, and nginx is not t
 Findings: setup-3. Will decided on 2026-12-04 to retire node-odx-1.
 
 1. **Code first.**
-   - Add a `WO_DEFAULT_PROCESSING_NODE` setting. Expose it to the client as a `default`
-     flag in the processing-node list API.
+   - Mark the registered ClusterODX, the node `WO_CLUSTERODM_URL` names
+     (`is_primary_clusterodm_node`), as `default` in the processing-node list API. (Revised
+     2026-12-04 at Will's request; the first draft added a `WO_DEFAULT_PROCESSING_NODE`
+     setting instead.)
    - `EditTaskForm.jsx:172-194` (upstream, UX-04) chooses a node in this order:
-     1. in edit mode, the task's own node or the selected node;
-     2. the default node;
-     3. nodes that pass the same Tapis check as `Task.has_tapis_node()` (`task.py:1902`,
+     1. in edit mode, the task's own node;
+     2. the registered ClusterODX, so new tasks start there;
+     3. the last node used in this browser;
+     4. nodes that pass the same Tapis check as `Task.has_tapis_node()` (`task.py:1902`,
         keyed on `tapis-allocation`);
-     4. the lowest queue, with node ID as a stable tiebreak instead of a random pick.
+     5. the lowest queue, with node ID as a stable tiebreak instead of a random pick.
    - Always show the Compute step for a Tapis node.
 2. **Read-only inventory.** Nothing hosts node-odx-1 and nothing else uses it (Will, 2026-12-04),
    so today the wizard can send a task to a node that does not exist. Find the tasks that
@@ -936,8 +939,9 @@ Findings: STYLE-2.
   umbrella entries for shared files and the fork regions of mixed files.
 - **DSO-Architecture.**
   - The WebODM service page gets the Phase 0b API fields, the nginx frame header, and the
-    `WO_CORS_ALLOWED_ORIGINS` and `WO_DEFAULT_PROCESSING_NODE` settings. It notes that a
-    cross-origin caller must be added to the CORS list and send a token.
+    `WO_CORS_ALLOWED_ORIGINS` setting, and that new tasks start on
+    the ClusterODX named by `WO_CLUSTERODM_URL`. It notes that a cross-origin caller must
+    be added to the CORS list and send a token.
   - The environment-variables page gets both new settings.
   - Nothing changes ports or URLs.
 - **Plugin READMEs.** The CKAN README covers visibility, permissions and failure behaviour.
@@ -1221,7 +1225,14 @@ Deviations and choices made while building Release 1:
   longer read WebODM responses, public tiles included, unless their origin is listed in
   `WO_CORS_ALLOWED_ORIGINS`. Embedding a public map in an iframe and desktop clients such
   as QGIS are not affected.
-- **WS0.4 default node.** The audit's reading was partly wrong. The random pick applied
+- **WS0.4 revised: new tasks start on the registered ClusterODX (Will, 2026-12-04).** No new
+  setting: the API's `default` flag marks the node `WO_CLUSTERODM_URL` names, which the
+  fork already uses to give the Default group access (`is_primary_clusterodm_node`).
+  For a new task it wins over the browser's last-used node; editing a task keeps the
+  task's own node. `WO_DEFAULT_PROCESSING_NODE` was dropped, so the deploy window sets
+  nothing for WS0.4. If `WO_CLUSTERODM_URL` matches no node (different port, say), the
+  form falls back to Tapis nodes; the deploy window checks the flag on production.
+- **WS0.4 default node (first version, superseded above).** The audit's reading was partly wrong. The random pick applied
   only when editing a task with automatic node choice. A new task started on the node
   last used in that browser or, with none, on the first node listed, because the "auto"
   it passes names no node. Both can land on node-odx-1; `checks.py ws04` reproduces the
@@ -1292,6 +1303,7 @@ Deviations and choices made while building Release 1:
 - 2026-12-04, Will: support "should go to dso@tacc.utexas.edu"; he asked whether WebODM
   should have its own documentation site, like Upstream and MINT.
 - 2026-12-04, Will: "ok i approve lets get started".
+- 2026-12-04, Will, on WS0.4: new tasks "should start on clusterODX thats registered".
 
 ## Appendix A · Finding register
 

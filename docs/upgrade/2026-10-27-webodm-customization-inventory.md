@@ -781,9 +781,10 @@ the workstream's issue on the fork.
 
 - **State:** Present (Release 1: region 1 in WS0.1, issue #61; region 2 in WS0.4, issue #64).
 - **What it does:** (1) Shows the TAS allocation service's error text as plain text.
-  (2) Starts the form on a processing node chosen in a fixed order: the task's own node
-  (or the one passed in), the default node, a Tapis node, then the shortest queue with the
-  node ID breaking ties.
+  (2) Starts the form on a processing node chosen in a fixed order: when editing, the
+  task's own node; the registered ClusterODX (`default` in the node API, UX-11); the node
+  last used in the browser; a Tapis node; then the shortest queue with the node ID
+  breaking ties.
 - **Why:** (1) Audit finding SEC-3: the service's error text reached an HTML error area
   unescaped. (2) Audit finding setup-3: upstream started a new task on the node last used
   in the browser or, with none, on the first node listed ("auto" names no node), and
@@ -891,15 +892,15 @@ the workstream's issue on the fork.
 
 - **State:** Present (Release 1, WS0.4, issue #64).
 - **What it does:** Each node in `/api/processingnodes/` carries `default`, true for the
-  node named by `WO_DEFAULT_PROCESSING_NODE` (a node ID or `hostname[:port]`; empty means
-  none). The task form starts on that node (UX-04 region 2).
-- **Why:** Audit finding setup-3; see UX-04.
-- **How:** Upstream file `app/api/processingnodes.py`. Fork region: one import and a
-  `default` method field on `ProcessingNodeSerializer`. The matching rule lives in the
-  fork module `app/api/default_node.py`. Upstream file `webodm/settings.py`: one marked
-  line, `DEFAULT_PROCESSING_NODE`, after the fork's terrain settings.
-  `docker-compose.yml` passes the variable to the web and worker containers.
-- **Source:** [app/api/processingnodes.py](../../app/api/processingnodes.py), [app/api/default_node.py](../../app/api/default_node.py), [webodm/settings.py](../../webodm/settings.py), [app/tests/test_default_node.py](../../app/tests/test_default_node.py).
+  registered ClusterODX: the node `WO_CLUSTERODM_URL` names, by hostname and port. New
+  tasks start on it (UX-04 region 2).
+- **Why:** Audit finding setup-3; see UX-04. Will asked on 2026-12-04 that new tasks start
+  on the registered ClusterODX.
+- **How:** Upstream file `app/api/processingnodes.py`. Fork region: `is_primary_clusterodm_node`
+  added to the `nodeodm.models` import, and a `default` method field on
+  `ProcessingNodeSerializer`. The rule is the fork's existing `is_primary_clusterodm_node`
+  in `nodeodm/models.py`.
+- **Source:** [app/api/processingnodes.py](../../app/api/processingnodes.py), [nodeodm/models.py](../../nodeodm/models.py), [app/tests/test_default_node.py](../../app/tests/test_default_node.py).
 - **Upgrade checks:** Run `app.tests.test_default_node`. The node list still includes
   `default` after an upstream change to the serializer.
 - **Upgrade disposition:** Unreviewed.

@@ -6,7 +6,7 @@ const node = (id, fields = {}) => ({id, key: id, enabled: true, queue_count: 0, 
 describe('ProcessingNodeChoice (fork UX-04, setup-3)', () => {
   const choose = ProcessingNodeChoice.choose;
 
-  it('starts on the default node', () => {
+  it('starts on the registered ClusterODX (the default node)', () => {
     const nodes = [node(1, {options: tapis}), node(2, {default: true, queue_count: 5})];
     expect(choose(nodes)).toBe(2);
   });
@@ -26,6 +26,11 @@ describe('ProcessingNodeChoice (fork UX-04, setup-3)', () => {
     expect(choose([node(1, {enabled: false})])).toBe(null);
   });
 
+  it("keeps a task's own node when editing, over the registered ClusterODX", () => {
+    const nodes = [node(1, {options: tapis}), node(2, {default: true})];
+    expect(choose(nodes, {task: {processing_node: 1, auto_processing_node: false}})).toBe(1);
+  });
+
   it("keeps a task's chosen node, even when it is offline", () => {
     const nodes = [node(1, {enabled: false}), node(2, {default: true})];
     expect(choose(nodes, {task: {processing_node: 1, auto_processing_node: false}})).toBe(1);
@@ -38,8 +43,13 @@ describe('ProcessingNodeChoice (fork UX-04, setup-3)', () => {
     expect(choose(nodes, {task: {processing_node: 1, auto_processing_node: true}})).toBe(2);
   });
 
-  it('uses the node the caller passed in for a new task (the last one used)', () => {
-    expect(choose([node(1, {default: true}), node(2)], {selectedNode: 2})).toBe(2);
+  it('starts a new task on the registered ClusterODX even if another node was used last', () => {
+    expect(choose([node(1, {default: true}), node(2)], {selectedNode: 2})).toBe(1);
+  });
+
+  it('uses the last-used node when no ClusterODX is registered or online', () => {
+    expect(choose([node(1), node(2)], {selectedNode: 2})).toBe(2);
+    expect(choose([node(1, {default: true, enabled: false}), node(2), node(3)], {selectedNode: 3})).toBe(3);
   });
 
   it('ignores a passed-in node that is "auto", unknown or offline', () => {

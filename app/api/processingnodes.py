@@ -6,17 +6,16 @@ from rest_framework import serializers, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from nodeodm.models import ProcessingNode
+from nodeodm.models import ProcessingNode, is_primary_clusterodm_node  # fork (UX-11)
 from webodm import settings
-from .default_node import is_default_processing_node  # fork (UX-11)
 
 class ProcessingNodeSerializer(serializers.ModelSerializer):
     online = serializers.SerializerMethodField()
     label = serializers.SerializerMethodField()
-    default = serializers.SerializerMethodField()  # fork (UX-11): WO_DEFAULT_PROCESSING_NODE
+    default = serializers.SerializerMethodField()  # fork (UX-11): the registered ClusterODX
 
     def get_default(self, obj):
-        return is_default_processing_node(obj)
+        return is_primary_clusterodm_node(obj)
 
     def get_online(self, obj):
         return obj.is_online()

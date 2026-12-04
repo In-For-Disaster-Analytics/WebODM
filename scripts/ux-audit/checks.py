@@ -409,7 +409,7 @@ def ws04_default_node():
     check('setup-3 with a plain node on a shorter queue, the wizard starts on the Tapis node (5 of 5)',
           all(any('Compute' in s for s in steps) for steps in runs), runs)
     steps = _wizard_steps_with_plain_node(plain_is_default=True)
-    check('setup-3 the default node wins over the Tapis order', not any('Compute' in s for s in steps), steps)
+    check('setup-3 the registered ClusterODX (default) wins over the Tapis order', not any('Compute' in s for s in steps), steps)
 
 
 GROUPS = {
