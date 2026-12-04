@@ -1107,6 +1107,7 @@ the workstream's issue on the fork.
 - **Upgrade checks:** With an empty node list the error area shows the support message and a
   collapsed "For administrators" section (`EditTaskForm.test.jsx`, "no usable node"). If
   upstream rewrites the error area, keep the call to `noNodesMessage`.
+- **Upgrade disposition:** Unreviewed.
 
 <a id="ux-20"></a>
 
@@ -1151,6 +1152,8 @@ the workstream's issue on the fork.
 - **Upgrade checks:** Run `checks.py ws14` (missing mesh, broken point cloud, failed mesh). There
   is no Jest test for ModelView itself (it needs THREE and Potree). If upstream
   changes `pointCloudSource` or the loaders, keep the failure paths.
+- **Upgrade disposition:** Unreviewed.
+
 <a id="ux-22"></a>
 
 ### UX-22 — HPC access status page
