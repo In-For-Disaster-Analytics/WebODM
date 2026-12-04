@@ -40,7 +40,8 @@ from worker import tasks as worker_tasks
 from .common import get_and_check_project, get_asset_download_filename, check_project_perms
 from .task_write_access import check_task_write_access  # fork (UX-02)
 from .task_node_ids import (can_see_node_ids, hide_node_ids, node_ids_of, strip_node_ids,  # fork (UX-31)
-                            uuid_input_allowed, HIDDEN_ORDERING_FIELDS)
+                            uuid_input_allowed, HIDDEN_ORDERING_FIELDS,
+                            lifecycle_enabled, add_tapis_fields)  # Fork (UX-36)
 from app.services import node_requests  # fork (UX-32)
 from .permissions import HasRequiredAllocation
 from .tags import TagsField
@@ -82,6 +83,8 @@ class TaskSerializer(serializers.ModelSerializer):
         data = super().to_representation(obj)
         if not can_see_node_ids(self.context.get('request'), obj.project):
             hide_node_ids(data, obj)
+        elif lifecycle_enabled():  # Fork (UX-36): cached Lonestar6 status, read only
+            add_tapis_fields(data, obj)
         return data
 
     def validate_uuid(self, value):
@@ -136,7 +139,9 @@ class TaskSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = models.Task
-        exclude = ('orthophoto_extent', 'dsm_extent', 'dtm_extent', )
+        # Fork (UX-36): the Tapis job ID and the create attempt counter are not serialized by
+        # default; add_tapis_fields adds the job ID when the lifecycle flag is on and the user may see it
+        exclude = ('orthophoto_extent', 'dsm_extent', 'dtm_extent', 'tapis_job_id', 'create_attempts', )
         read_only_fields = ('processing_time', 'status', 'last_error', 'created_at', 'pending_action', 'available_assets', 'size', 'ckan_url',
                             'parent_task', 'parent_task_ref', 'parent_task_uuid', 'parent_task_name', 'parent_options',
                             'version', 'images_from_parent', 'resume_info', 'active_splat_run',

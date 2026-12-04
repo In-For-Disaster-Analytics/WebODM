@@ -1505,9 +1505,19 @@ the workstream's issue on the fork.
 - **How:** Fork-only `components/TaskRunStatus.jsx` and `classes/TaskNotices.js`. Upstream
   `TaskListItem.jsx`: the two imports, `statusExtraLines()` and `statusSecondary()` (the UX-29
   hooks, now filled) and one `TaskNotices.statusChanged` call in `refresh()`, marked
-  `Fork (UX-36)`. `TaskStatus.jsx`: a comment only.
-- **Source:** [app/static/app/js/components/TaskRunStatus.jsx](../../app/static/app/js/components/TaskRunStatus.jsx), [app/static/app/js/classes/TaskNotices.js](../../app/static/app/js/classes/TaskNotices.js), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/components/tests/TaskRunStatus.test.jsx](../../app/static/app/js/components/tests/TaskRunStatus.test.jsx), [app/static/app/js/classes/tests/TaskNotices.test.js](../../app/static/app/js/classes/tests/TaskNotices.test.js)
-- **Upgrade checks:** Run the Jest suites `TaskRunStatus`, `TaskNotices` and `TaskListItem`.
+  `Fork (UX-36)`. `TaskStatus.jsx`: a comment only. Server side, upstream `app/api/tasks.py`
+  (marked `Fork (UX-36)`): `TaskSerializer` excludes the columns `tapis_job_id` and
+  `create_attempts` and, only when `WO_TASK_LIFECYCLE_V2` is on and the user may change the
+  project, `add_tapis_fields` (in the fork module `app/api/task_node_ids.py`) adds
+  `tapis_job_id` (when stored) and, from the status cache, `tapis_status`, `tapis_status_at`,
+  `tapis_queue`, `tapis_submitted_at`, `tapis_last_checked_at`, `tapis_state` and
+  `tapis_stale`. The status keys are absent, not null, when there is no cache entry or the
+  node reports no status. No node call is made. With the flag off the task JSON has none of
+  these keys.
+- **Source:** [app/static/app/js/components/TaskRunStatus.jsx](../../app/static/app/js/components/TaskRunStatus.jsx), [app/static/app/js/classes/TaskNotices.js](../../app/static/app/js/classes/TaskNotices.js), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/components/tests/TaskRunStatus.test.jsx](../../app/static/app/js/components/tests/TaskRunStatus.test.jsx), [app/static/app/js/classes/tests/TaskNotices.test.js](../../app/static/app/js/classes/tests/TaskNotices.test.js), [app/api/task_node_ids.py](../../app/api/task_node_ids.py), [app/api/tasks.py](../../app/api/tasks.py), [app/tests/test_task_tapis_fields.py](../../app/tests/test_task_tapis_fields.py)
+- **Upgrade checks:** Run the Jest suites `TaskRunStatus`, `TaskNotices` and `TaskListItem`, and
+  `app.tests.test_task_tapis_fields`. Keep `tapis_job_id` and `create_attempts` in the
+  serializer's `exclude` when merging upstream's `TaskSerializer`.
   If upstream rewrites the status area of `TaskListItem`, re-point the two methods and the one
   call.
 - **Upgrade disposition:** Unreviewed.
@@ -1549,3 +1559,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Release 2 lifecycle copy and credential panel (WP4, WP5): AUTH-02 session text, UX-03 cancel confirmation and Restart after HPC access setup, UX-22 ready codes. The UX-32 notice `cancelNotConfirmed` now reads "Cancel requested".
 - 2026-12-04: Added UX-34 (task lifecycle fields, migration 0066) and UX-35 (task lifecycle settings); UX-32 classes failed creates (WP1 to WP3).
 - 2026-12-04: UX-34 adds the write discipline in `process()` (WP7); added UX-36 for the Lonestar6 run state in the task row and the completion notice (WP15, WP16).
+- 2026-12-04: UX-36 adds the read-only Lonestar6 job and status fields to the task API (WP12); the node ID hidden set (UX-31) also strips the job ID from error text for users without access.
