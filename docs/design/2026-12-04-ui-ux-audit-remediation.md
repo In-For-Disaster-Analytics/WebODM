@@ -1195,6 +1195,15 @@ Deviations and choices made while building Release 1:
   `settings_override.py` is the file production may bind-mount and `local_settings.py` is
   not tracked. The Tapis callback is a top-level GET with its state kept server-side, so
   sign-in works with `Lax`.
+- **Added: plugin buttons dropped (UX-10).** Not an audit finding; found by the
+  Release 1 checks. The plugin API stopped listening after the first reply, so with
+  Guided GCPs enabled (as in production) "Publish to CKAN" was missing on the first task
+  opened after a page load, and share-2's consent box could not be reached. Fixed in
+  `ApiFactory.js` as its own commit, so Will can drop it from the release.
+- **Pre-existing test failures seen in Release 1:**
+  `test_tapis_oauth2_tokens.test_logout_clears_legacy_refresh_token` and the Jest test
+  "SplatsDialog offers Train on LS6 when enabled and shows run progress". Both also fail
+  on the base commit.
 - **Upstream tests need password login.** The fork removed Django's password backend,
   so upstream tests that call `client.login` run signed out. Release 1 compared them on a
   scratch copy with the backend added back; with it, the only failures are the two that

@@ -84,6 +84,7 @@ Navigation (stable IDs):
 - [UX-07 — Map component (umbrella)](#ux-07)
 - [UX-08 — New task panel: escaped GCP file errors](#ux-08)
 - [UX-09 — CORS allow-list and SameSite session cookie](#ux-09)
+- [UX-10 — Plugin API: wait for every listener's reply](#ux-10)
 
 <a id="auth-01"></a>
 
@@ -820,6 +821,27 @@ the workstream's issue on the fork.
   gets no `Access-Control-Allow-Origin`; no response carries
   `Access-Control-Allow-Credentials`. Check the cookie names if upstream moves to
   `CORS_ALLOWED_ORIGINS` (django-cors-headers 3.5 and later).
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-10"></a>
+
+### UX-10 — Plugin API: wait for every listener's reply
+
+- **State:** Present (Release 1, found while checking WS0.1; issue #61).
+- **What it does:** A plugin trigger, such as the task action buttons, now delivers one
+  reply per listener. A listener whose dependencies fail to load still replies (with
+  nothing) and logs the error.
+- **Why:** Upstream removed the reply listener right after the first reply of any trigger.
+  A plugin that loads a bundle before replying (the CKAN "Publish to CKAN" button) lost to
+  one that replies at once (Guided GCPs), so the CKAN button was missing on the first task
+  opened after a page load. A reply for one row could also end another row's wait.
+- **How:** Upstream file `app/static/app/js/classes/plugins/ApiFactory.js`. Fork regions,
+  both marked: the trigger counts the listeners when it fires and removes its reply
+  listener after that many replies with its own placeholder; the dependency branch has a
+  `.catch` that replies `undefined`.
+- **Source:** [app/static/app/js/classes/plugins/ApiFactory.js](../../app/static/app/js/classes/plugins/ApiFactory.js), [app/static/app/js/classes/plugins/tests/ApiFactory.test.js](../../app/static/app/js/classes/plugins/tests/ApiFactory.test.js).
+- **Upgrade checks:** Run the ApiFactory Jest test. With Guided GCPs and CKAN enabled,
+  open a completed task right after loading the dashboard: both buttons appear.
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision

@@ -44,6 +44,11 @@ export default class ApiFactory{
                   placeholder: args._placeholder
                 };
                 emitResponse(response);
+              })
+              .catch(e => {
+                // Fork (UX-10): still reply, so the trigger stops waiting for this listener
+                console.error(`${api.namespace}::${eventName}`, e);
+                emitResponse({result: undefined, placeholder: args._placeholder});
               });
             });
         }else{
@@ -66,17 +71,16 @@ export default class ApiFactory{
         
         preTrigger(args, responseCb);
         if (responseCb){
-          this.events.addListener(`${api.namespace}::${eventName}::Response`, response => {
-            // Give time to all listeners to receive the replies
-            // then remove the listener to avoid sending duplicate responses
-            const curSub = this.events._currentSubscription;
-
-            setTimeout(() => {
-              curSub.remove();
-            }, 0);
-
-            if (response.placeholder === args._placeholder) responseCb(response.result);
+          // Fork (UX-10): wait for one reply per listener. Upstream stopped listening
+          // after the first reply of any trigger, so a listener that loads its
+          // dependencies first (e.g. the CKAN button) was often dropped.
+          let pending = this.events.listeners(`${api.namespace}::${eventName}`).length;
+          const sub = this.events.addListener(`${api.namespace}::${eventName}::Response`, response => {
+            if (response.placeholder !== args._placeholder) return;
+            responseCb(response.result);
+            if (--pending <= 0) setTimeout(() => sub.remove(), 0);
           });
+          if (pending === 0) sub.remove();
         }
         this.events.emit(`${api.namespace}::${eventName}`, args);
       };
