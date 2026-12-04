@@ -6,11 +6,11 @@ describe('TaskNodeRequests.forTask (fork UX-32)', () => {
     expect(TaskNodeRequests.forTask({ status: 20 })).toEqual([]);
   });
 
-  it('says the cancel is not confirmed while it is only requested', () => {
+  it('says the cancel is requested, not done, while it is only requested', () => {
     const [notice] = TaskNodeRequests.forTask({ status: 20, cancel_requested_at: '2026-12-04T10:00:00Z' });
     expect(notice.key).toBe('cancelNotConfirmed');
-    expect(notice.short).toBe('Cancel not confirmed');
-    expect(notice.text).toMatch(/Lonestar6 job may still be running/);
+    expect(notice.short).toBe('Cancel requested');
+    expect(notice.text).toMatch(/Lonestar6 has not confirmed that the job stopped/);
   });
 
   it('says nothing once the task is canceled', () => {

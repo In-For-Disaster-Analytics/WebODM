@@ -10,7 +10,9 @@ import { _ } from '../classes/gettext';
 class TaskFailureAdvice extends React.Component {
   static propTypes = {
     task: PropTypes.object.isRequired,
-    optionsDocsLink: PropTypes.string
+    optionsDocsLink: PropTypes.string,
+    // Optional: restarts the task. Offered once HPC access has been set up (recover-6).
+    onRestart: PropTypes.func
   };
 
   static defaultProps = {
@@ -55,7 +57,7 @@ class TaskFailureAdvice extends React.Component {
   }
 
   render(){
-    const { task, optionsDocsLink } = this.props;
+    const { task, optionsDocsLink, onRestart } = this.props;
     const advice = adviceForTask(task, this.state.lines, optionsDocsLink);
     const details = errorDetailsText(task, this.state.lines, advice.key);
     const text = copyText(task, advice, details);
@@ -72,7 +74,7 @@ class TaskFailureAdvice extends React.Component {
             {links.length ? <div className="failure-links">
               {links.map((l, i) => <span key={l.href}>{i > 0 ? " · " : ""}<a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a></span>)}
             </div> : ""}
-            {advice.key === CLASS.CREDENTIALS ? <HpcAccessBanner compact={true} refreshOnMount={true} /> : ""}
+            {advice.key === CLASS.CREDENTIALS ? <HpcAccessBanner compact={true} refreshOnMount={true} onRestart={onRestart} /> : ""}
           </div>
         </div>
         <div className="task-error-details">

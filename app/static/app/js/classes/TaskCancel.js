@@ -14,9 +14,7 @@ export default {
       return _("Cancel this task? It will not be sent for processing.");
     }
     if (runsOnLonestar6(task)){
-      return task.status === statusCodes.QUEUED ?
-        _("Cancel this task? This stops the Lonestar6 job; its place in the queue is lost.") :
-        _("Cancel this task? This stops the Lonestar6 job; the work done so far and its place in the queue are lost.");
+      return _("Cancel this task? This asks Lonestar6 to stop the job. Its place in the queue is lost once it stops.");
     }
     return task.status === statusCodes.QUEUED ?
       _("Cancel this task? It leaves the processing queue.") :

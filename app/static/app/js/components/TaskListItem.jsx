@@ -832,7 +832,8 @@ class TaskListItem extends React.Component {
 
               {/* Fork (UX-03, WS1.2): failure advice and error details, replacing the console-only hints */}
               {task.status === statusCodes.FAILED ?
-              <TaskFailureAdvice task={task} optionsDocsLink={window.__taskOptionsDocsLink || ""} /> : ""}
+              <TaskFailureAdvice task={task} optionsDocsLink={window.__taskOptionsDocsLink || ""}
+                onRestart={isRestartable(task, this.props.hasPermission("change")) ? this.genRestartAction(null, {confirm: _("Are you sure you want to restart this task?")}) : undefined} /> : ""}
             </div>
           </div>
           <div className="row clearfix">

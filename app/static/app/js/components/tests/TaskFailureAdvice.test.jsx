@@ -27,6 +27,14 @@ describe('<TaskFailureAdvice /> (fork UX-03, WS1.2)', () => {
     expect(w.find('.failure-error-text').text()).toContain('Killed');
   });
 
+  it('passes a restart handler to the HPC access banner for a credential failure (recover-6)', () => {
+    mockTail([]);
+    const onRestart = jest.fn();
+    const credentialTask = Object.assign({}, task, { last_error: 'SYSTEMS_MISSING_CREDENTIALS' });
+    const w = shallow(<TaskFailureAdvice task={credentialTask} onRestart={onRestart} />);
+    expect(w.find('HpcAccessBanner').prop('onRestart')).toBe(onRestart);
+  });
+
   it('shows an Error details block with a Copy button and an email link', () => {
     mockTail([]);
     const w = shallow(<TaskFailureAdvice task={task} />);

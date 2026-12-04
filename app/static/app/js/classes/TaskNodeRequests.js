@@ -5,8 +5,8 @@ import statusCodes from './StatusCodes';
 // `short` is for the task row, `text` for the expanded task.
 const notices = {
   cancelNotConfirmed: {
-    short: () => _("Cancel not confirmed"),
-    text: () => _("Cancel not confirmed; the Lonestar6 job may still be running. The cancel is sent again until the processing node confirms it.")
+    short: () => _("Cancel requested"),
+    text: () => _("Cancel requested. Lonestar6 has not confirmed that the job stopped. The cancel is sent again until it does.")
   },
   needsTapisLogin: {
     short: () => _("Needs Tapis login"),

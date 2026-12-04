@@ -1,3 +1,5 @@
+import { _, interpolate } from './gettext';
+
 /**
  * TapisTokenManager - Handles automatic logout when Tapis JWT tokens expire
  */
@@ -53,8 +55,13 @@ class TapisTokenManager {
         }
     }
 
+    // Fork (AUTH-02): say what signing out does and does not do to runs on Lonestar6.
+    warningText(minutes) {
+        return interpolate(_("Your Tapis session will expire in %(minutes)s minute(s). You will be logged out when it expires. Runs already on Lonestar6 keep running after you sign out. Sign in again to restart or resume a run."), { minutes });
+    }
+
     showExpirationWarning(minutes) {
-        const message = `Your Tapis session will expire in ${minutes} minute(s). Please save your work. You will be logged out when it expires.`;
+        const message = this.warningText(minutes);
         
         // Create a prominent warning banner
         const warningBanner = $(`

@@ -3,12 +3,14 @@ import TaskCancel from '../TaskCancel';
 const tapis = [{ name: 'tapis-queue', value: 'normal' }];
 
 describe('TaskCancel.confirmText (fork UX-03, recover-10)', () => {
-  it('names the Lonestar6 queue for a queued Tapis task', () => {
-    expect(TaskCancel.confirmText({ status: 10, options: tapis })).toMatch(/Lonestar6 job; its place in the queue is lost/);
+  const approved = "Cancel this task? This asks Lonestar6 to stop the job. Its place in the queue is lost once it stops.";
+
+  it('asks Lonestar6 to stop a queued Tapis task, and does not say it has stopped', () => {
+    expect(TaskCancel.confirmText({ status: 10, options: tapis })).toBe(approved);
   });
 
-  it('names the lost work for a running Tapis task', () => {
-    expect(TaskCancel.confirmText({ status: 20, options: tapis })).toMatch(/work done so far and its place in the queue/);
+  it('uses the same wording for a running Tapis task', () => {
+    expect(TaskCancel.confirmText({ status: 20, options: tapis })).toBe(approved);
   });
 
   it('does not mention Lonestar6 for other nodes', () => {

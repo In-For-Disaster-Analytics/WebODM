@@ -39,6 +39,17 @@ describe('<TaskListItem />', () => {
     expect(ok.find(TaskFailureAdvice).exists()).toBe(false);
   });
 
+  it('lets the failure advice restart the task only when the user may restart it (recover-6)', () => {
+    const failed = { status: 30, last_error: 'SYSTEMS_MISSING_CREDENTIALS', processing_node: 1, import_url: '', compacted: false };
+    const editor = mount(failed);
+    editor.setState({ expanded: true });
+    expect(typeof editor.find(TaskFailureAdvice).prop('onRestart')).toBe('function');
+
+    const viewer = mount(failed, { hasPermission: perm => perm !== 'change' });
+    viewer.setState({ expanded: true });
+    expect(viewer.find(TaskFailureAdvice).prop('onRestart')).toBeUndefined();
+  });
+
   describe('status (WS1.8)', () => {
     it('passes real progress to the status display for a running task (wait-2)', () => {
       const status = mount({ status: 20, processing_node: 1, running_progress: 0.42 }).find(TaskStatus);
@@ -107,9 +118,9 @@ describe('<TaskListItem />', () => {
   describe('node request states (fork UX-32)', () => {
     const running = { status: 20, processing_node: 1, import_url: '', options: [] };
 
-    it('shows "Cancel not confirmed" in the row while a cancel is only requested', () => {
+    it('shows "Cancel requested" in the row while a cancel is only requested', () => {
       const wrapper = mount(Object.assign({ cancel_requested_at: '2026-12-04T10:00:00Z' }, running));
-      expect(wrapper.find(TaskStatus).prop('text')).toMatch(/Cancel not confirmed/);
+      expect(wrapper.find(TaskStatus).prop('text')).toMatch(/Cancel requested/);
     });
 
     it('shows "Needs Tapis login" in the row, whatever the status', () => {
@@ -118,14 +129,14 @@ describe('<TaskListItem />', () => {
     });
 
     it('is quiet for an ordinary running task', () => {
-      expect(mount(running).find(TaskStatus).prop('text')).not.toMatch(/Cancel not confirmed|Needs Tapis login/);
+      expect(mount(running).find(TaskStatus).prop('text')).not.toMatch(/Cancel requested|Needs Tapis login/);
       expect(mount(running).find('.node-request-notice').exists()).toBe(false);
     });
 
     it('explains the state in the expanded task', () => {
       const wrapper = mount(Object.assign({ cancel_requested_at: '2026-12-04T10:00:00Z' }, running));
       wrapper.setState({ expanded: true });
-      expect(wrapper.find('.node-request-notice').text()).toMatch(/Lonestar6 job may still be running/);
+      expect(wrapper.find('.node-request-notice').text()).toMatch(/has not confirmed that the job stopped/);
     });
   });
 
@@ -155,7 +166,7 @@ describe('<TaskListItem />', () => {
       const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
       const wrapper = mount(running);
       menuCancel(wrapper).simulate('click');
-      expect(confirm.mock.calls[0][0]).toMatch(/Lonestar6 job.*place in the queue/);
+      expect(confirm.mock.calls[0][0]).toMatch(/asks Lonestar6 to stop the job.*place in the queue is lost once it stops/);
       expect(post).not.toHaveBeenCalled();
 
       confirm.mockReturnValue(true);

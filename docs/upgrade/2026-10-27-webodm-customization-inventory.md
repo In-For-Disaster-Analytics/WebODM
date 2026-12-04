@@ -120,9 +120,9 @@ Navigation (stable IDs):
 - **State:** Present; replaces refresh behavior.
 - **What it does:** Warns users before Tapis session expiry, logs them out at expiry, and rejects expired tokens in downstream operations.
 - **Why:** Prevent requests from continuing with expired credentials and treat expiry as a fresh-login boundary (341bdf94).
-- **How:** Token helpers normalize nested access-token payloads, compute effective expiration from stored metadata/JWT claims, and apply an expiry skew. TapisTokenManager checks every 30 seconds and warns within ten minutes. August changes removed the Tapis refresh API/call sites; the legacy refresh_token field remains.
+- **How:** Token helpers normalize nested access-token payloads, compute effective expiration from stored metadata/JWT claims, and apply an expiry skew. TapisTokenManager checks every 30 seconds and warns within ten minutes. August changes removed the Tapis refresh API/call sites; the legacy refresh_token field remains. The warning text comes from `warningText()`: besides the expiry and logout, it says runs already on Lonestar6 keep running after sign-out and that signing in again is needed to restart or resume a run (Release 2, WS0.6).
 - **Commit evidence:** [`95cb7148`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/95cb714899d2f2ee4f94fa36e665819b24875e23), [`9d56fdc1`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/9d56fdc1b56408e6681ef1a0cbaaafd31416b008), [`341bdf94`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/341bdf9436c149d918465fca4733698ec25ac4b8), [`b060790e`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/b060790ef31a5f5a5396090764552b594b425288).
-- **Source:** [app/models/oauth2.py](../../app/models/oauth2.py), [app/static/app/js/classes/TapisTokenManager.js](../../app/static/app/js/classes/TapisTokenManager.js), [app/contexts/tapis.py](../../app/contexts/tapis.py), [app/api/tapis_oauth2.py](../../app/api/tapis_oauth2.py), [app/tests/test_tapis_oauth2_tokens.py](../../app/tests/test_tapis_oauth2_tokens.py).
+- **Source:** [app/models/oauth2.py](../../app/models/oauth2.py), [app/static/app/js/classes/TapisTokenManager.js](../../app/static/app/js/classes/TapisTokenManager.js), [app/contexts/tapis.py](../../app/contexts/tapis.py), [app/api/tapis_oauth2.py](../../app/api/tapis_oauth2.py), [app/tests/test_tapis_oauth2_tokens.py](../../app/tests/test_tapis_oauth2_tokens.py)., [app/static/app/js/classes/tests/TapisTokenManager.test.js](../../app/static/app/js/classes/tests/TapisTokenManager.test.js)
 - **Upgrade checks:** Check warning, logout once, malformed/expired tokens, near-expiry background requests, and absence of silent Tapis refresh. Label Studio PAT exchange is a separate mechanism.
 - **Upgrade disposition:** Unreviewed.
 
@@ -779,8 +779,8 @@ the workstream's issue on the fork.
   is in place (Release 2, WS1.1). Region 3 is in place (Release 2, WS1.2). Region 4 (WS1.8) is in
   place, see UX-29 and UX-30. Later regions are planned for Release 2 (WS0.5, WS0.6).
 - **What it does:** (1) Cancel asks first and says what is lost. For a task that runs
-  through Tapis (it has `tapis-*` options), it names the Lonestar6 job and the place in the
-  queue. Cancel is styled as a default button, not a primary one. In the ⋯ menu it moved
+  through Tapis (it has `tapis-*` options), it says the cancel asks Lonestar6 to stop the
+  job and that its place in the queue is lost once it stops (Release 2, WS0.5). Cancel is styled as a default button, not a primary one. In the ⋯ menu it moved
   from the top, directly above Edit, to the bottom group after the divider, next to Delete.
   (2) The ⋯ task menu button has an accessible name, "Task actions".
   (3) A failed task's expanded row shows what went wrong and what to do next, without the
@@ -788,7 +788,9 @@ the workstream's issue on the fork.
   Copy button and an email link to `dso@tacc.utexas.edu`. On Lonestar6, out of memory points
   to a larger node, a time limit to more run time or the normal queue, allocation problems
   to the allocation owner and missing credentials to HPC access. The ODM options reference
-  is linked for "Process exited with code 1".
+  is linked for "Process exited with code 1". For missing credentials, once HPC access is set
+  up from the advice, a Restart button restarts the task, for users who may restart it
+  (Release 2, recover-6).
 - **Why:** (1) Audit finding recover-10: one click on the menu's first item cancelled a
   queued or running Lonestar6 job without asking.
   (2) Audit finding A11Y-3: the button held only an icon, so screen readers announced an
@@ -809,7 +811,9 @@ the workstream's issue on the fork.
   `https://docs.opendronemap.org/arguments/`. The patterns and wording live in the fork
   module `classes/FailureAdvice.js`; the component fetches the console tail itself; its
   styles are in `fork.css`. `USER_GUIDE_FAILURES_URL` in `FailureAdvice.js` is empty until
-  the user guide (WS1.9) has a page for failed tasks.
+  the user guide (WS1.9) has a page for failed tasks. The expanded row passes
+  `TaskFailureAdvice` an `onRestart` handler (the row's restart, with its confirmation) when
+  `isRestartable` allows it; the advice hands it to `HpcAccessBanner`.
 - **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/TaskCancel.js](../../app/static/app/js/classes/TaskCancel.js), [app/static/app/js/classes/FailureAdvice.js](../../app/static/app/js/classes/FailureAdvice.js), [app/static/app/js/components/TaskFailureAdvice.jsx](../../app/static/app/js/components/TaskFailureAdvice.jsx), [webodm/settings.py](../../webodm/settings.py), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx), [app/static/app/js/classes/tests/FailureAdvice.test.js](../../app/static/app/js/classes/tests/FailureAdvice.test.js), [app/static/app/js/components/tests/TaskFailureAdvice.test.jsx](../../app/static/app/js/components/tests/TaskFailureAdvice.test.jsx).
 - **Upgrade checks:** On a running Tapis task, Cancel in the menu sits after the divider
   and asks before sending anything; dismissing the question sends no request. The ⋯ button
@@ -1190,8 +1194,11 @@ the workstream's issue on the fork.
   `app/static/app/js/HpcAccessStatus.jsx` (mounts itself on `[data-hpc-access-status]`) and a
   "WS1.5 — HPC access page" block in `app/static/app/css/fork.css`. Upstream call sites, each
   marked `Fork (UX-22, nav-2)`: one `url()` line and one import in `app/urls.py`, and one
-  `HpcAccessStatus` entry in `webpack.config.js`. `HpcAccessBanner.jsx` is unchanged.
-- **Source:** [app/views/fork_hpc_access.py](../../app/views/fork_hpc_access.py), [app/templates/app/fork_hpc_access.html](../../app/templates/app/fork_hpc_access.html), [app/static/app/js/HpcAccessStatus.jsx](../../app/static/app/js/HpcAccessStatus.jsx), [app/urls.py](../../app/urls.py), [webpack.config.js](../../webpack.config.js), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py), [app/static/app/js/components/tests/HpcAccessStatus.test.jsx](../../app/static/app/js/components/tests/HpcAccessStatus.test.jsx).
+  `HpcAccessStatus` entry in `webpack.config.js`. In Release 2 (recover-6) the backend codes
+  `ok` and `already_ready` count as ready everywhere (`HpcAccess.isReadyCode`), so a ready
+  account never reads "Could not confirm HPC access"; `HpcAccessBanner.jsx` takes an optional
+  `onRestart` prop that adds a Restart button after a successful setup.
+- **Source:** [app/views/fork_hpc_access.py](../../app/views/fork_hpc_access.py), [app/templates/app/fork_hpc_access.html](../../app/templates/app/fork_hpc_access.html), [app/static/app/js/HpcAccessStatus.jsx](../../app/static/app/js/HpcAccessStatus.jsx), [app/urls.py](../../app/urls.py), [webpack.config.js](../../webpack.config.js), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py), [app/static/app/js/components/tests/HpcAccessStatus.test.jsx](../../app/static/app/js/components/tests/HpcAccessStatus.test.jsx)., [app/static/app/js/classes/tests/HpcAccess.test.js](../../app/static/app/js/classes/tests/HpcAccess.test.js)
 - **Upgrade checks:** Run `app.tests.test_nav_system_pages` ("HpcAccessPage") and the
   `HpcAccessStatus` Jest test. Keep the `HpcAccessStatus` webpack entry and the `url()` line
   when merging upstream's `urls.py` and `webpack.config.js`.
@@ -1459,3 +1466,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-31, UX-32 and UX-33 for the node request handling maintenance change.
 - 2026-12-04: Added UX-19 for the phone labels and the singular task count in the project list (WS1.8, wait-5).
 - 2026-12-04: UX-32 also counts a 200 answer whose `error` says the task is unknown as "no such task" (cancel and remove).
+- 2026-12-04: Release 2 lifecycle copy and credential panel (WP4, WP5): AUTH-02 session text, UX-03 cancel confirmation and Restart after HPC access setup, UX-22 ready codes. The UX-32 notice `cancelNotConfirmed` now reads "Cancel requested".

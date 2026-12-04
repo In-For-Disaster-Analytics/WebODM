@@ -23,7 +23,9 @@ class HpcAccessBanner extends React.Component {
     compact: PropTypes.bool,
     refreshOnMount: PropTypes.bool,
     autoLoad: PropTypes.bool,
-    onStatusChange: PropTypes.func
+    onStatusChange: PropTypes.func,
+    // Optional. When given, a Restart button follows a successful setup.
+    onRestart: PropTypes.func
   };
 
   constructor(props){
@@ -108,7 +110,7 @@ class HpcAccessBanner extends React.Component {
         if (this.unmounted) return;
         if (jqXHR && jqXHR.statusText === "abort") return;
         const payload = (jqXHR && jqXHR.responseJSON) || {};
-        if (payload.code === 'already_ready'){
+        if (HpcAccess.isReadyCode(payload.code)){
           this.setState({creating: false, created: true});
           this.setStatus(payload);
           return;
@@ -151,12 +153,15 @@ class HpcAccessBanner extends React.Component {
         <div className={classes + " alert alert-success alert-dismissible"}>
           <button type="button" className="close" title={_("Close")} onClick={this.handleDismiss}><span aria-hidden="true">&times;</span></button>
           <i className="fa fa-check"></i> {_("HPC access is set up. You can now process imagery on Lonestar6.")}
+          {this.props.onRestart ?
+            <span> <button type="button" className="btn btn-sm btn-primary hpc-access-restart" onClick={this.props.onRestart}><i className="glyphicon glyphicon-repeat"></i> {_("Restart")}</button></span>
+          : ""}
         </div>
       );
     }
 
     if (loading || dismissed || !status) return null;
-    if (status.status === HpcAccess.STATUS.READY) return null;
+    if (status.status === HpcAccess.STATUS.READY || HpcAccess.isReadyCode(status.code)) return null;
     // Not a Tapis-backed account or deployment: nothing to tell this user.
     if (status.status === HpcAccess.STATUS.UNKNOWN && HpcAccess.HIDDEN_CODES.indexOf(status.code) !== -1) return null;
 
