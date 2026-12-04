@@ -91,6 +91,7 @@ Navigation (stable IDs):
 - [UX-18 — Edit task form: no-usable-nodes message](#ux-18)
 - [UX-20 — Map view: map type buttons and missing-type fallback](#ux-20)
 - [UX-21 — 3D view: missing textured model and load failures](#ux-21)
+- [UX-22 — HPC access status page](#ux-22)
 - [UX-24 — Navigation: staff-only Processing Nodes, hidden Embeddings, Help and HPC access](#ux-24)
 - [UX-25 — Error pages that say what to do](#ux-25)
 - [UX-26 — Project list item: "Hide" for a shared project](#ux-26)
@@ -1150,6 +1151,31 @@ the workstream's issue on the fork.
 - **Upgrade checks:** Run `checks.py ws14` (missing mesh, broken point cloud, failed mesh). There
   is no Jest test for ModelView itself (it needs THREE and Potree). If upstream
   changes `pointCloudSource` or the loaders, keep the failure paths.
+<a id="ux-22"></a>
+
+### UX-22 — HPC access status page
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** `/hpc-access/` tells a signed-in user, in plain language, whether their
+  account is ready to run WebODM jobs on Lonestar6: a checklist of TACC sign-in, job access on
+  each system and allocation, each with a state in words ("Ready", "Needs action", "Couldn't
+  check"). A missing system offers the same one-click "Set up HPC access" as the dashboard
+  banner. "Check again" forces a re-check. An account that does not use TACC sign-in is told so
+  and pointed to support. The page uses only the existing `/api/tapis/hpc-access/` and
+  `/api/tas/allocations/` endpoints.
+- **Why:** Audit finding nav-2: the "HPC access" sidebar entry led to the dashboard, where the
+  banner shows nothing when access works.
+- **How:** Fork-owned: `app/views/fork_hpc_access.py`, `app/templates/app/fork_hpc_access.html`,
+  `app/static/app/js/HpcAccessStatus.jsx` (mounts itself on `[data-hpc-access-status]`) and a
+  "WS1.5 — HPC access page" block in `app/static/app/css/fork.css`. Upstream call sites, each
+  marked `Fork (UX-22, nav-2)`: one `url()` line and one import in `app/urls.py`, and one
+  `HpcAccessStatus` entry in `webpack.config.js`. `HpcAccessBanner.jsx` is unchanged.
+- **Source:** [app/views/fork_hpc_access.py](../../app/views/fork_hpc_access.py), [app/templates/app/fork_hpc_access.html](../../app/templates/app/fork_hpc_access.html), [app/static/app/js/HpcAccessStatus.jsx](../../app/static/app/js/HpcAccessStatus.jsx), [app/urls.py](../../app/urls.py), [webpack.config.js](../../webpack.config.js), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py), [app/static/app/js/components/tests/HpcAccessStatus.test.jsx](../../app/static/app/js/components/tests/HpcAccessStatus.test.jsx).
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages` ("HpcAccessPage") and the
+  `HpcAccessStatus` Jest test. Keep the `HpcAccessStatus` webpack entry and the `url()` line
+  when merging upstream's `urls.py` and `webpack.config.js`.
+- **Upgrade disposition:** Unreviewed.
+
 <a id="ux-24"></a>
 
 ### UX-24 — Navigation: staff-only Processing Nodes, hidden Embeddings, Help and HPC access
@@ -1157,8 +1183,8 @@ the workstream's issue on the fork.
 - **State:** Present (Release 2, WS1.5).
 - **What it does:** The Processing Nodes menu entry and the node pages (`/processingnode/<id>/`)
   are for staff; others get a 403. The Embeddings menu entry shows only to superusers, who are
-  the only users its pages admit. The sidebar gains "HPC access" (the dashboard, where the HPC
-  access banner checks and fixes a user's credential) and "Help" (the About page's help
+  the only users its pages admit. The sidebar gains "HPC access" (the HPC access page, UX-22)
+  and "Help" (the About page's help
   section, or the user guide once `USER_GUIDE_URL` is set).
 - **Why:** Audit finding nav-2: researchers saw a node list with a ClusterODM queue count that
   is not the Lonestar6 queue, and an Embeddings entry that answered 403.
@@ -1323,3 +1349,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-20 and UX-21, extended UX-06 and UX-07, and marked MAP-01 removed, for WS1.4 (outputs and viewers).
 - 2026-12-04: Added UX-24 to UX-28 for navigation and system pages: staff-only nodes, hidden Embeddings, Help and HPC access, error pages, "Hide", the About page and the Guided GCP 404 (WS1.5).
 - 2026-12-04: Added UX-29 and UX-30 for the task status display, the single Task ID and the advice layout (WS1.8); closed two unclosed rules in `fork.css`.
+- 2026-12-04: Added UX-22 for the HPC access status page, and pointed the sidebar's HPC access entry at it (WS1.5).

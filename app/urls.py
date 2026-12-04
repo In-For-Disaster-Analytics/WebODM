@@ -3,6 +3,7 @@ from django.views.i18n import JavaScriptCatalog
 
 from .views import app as app_views, public as public_views, dev as dev_views, tapis_auth
 from .views import oidc as oidc_views
+from .views import fork_hpc_access  # Fork (UX-22, nav-2)
 from .plugins.views import app_view_handler, root_url_patterns
 
 from app.boot import boot
@@ -24,6 +25,7 @@ urlpatterns = [
     url(r'^$', app_views.index, name='index'),
     url(r'^welcome/$', app_views.welcome, name='welcome'),
     url(r'^dashboard/$', app_views.dashboard, name='dashboard'),
+    url(r'^hpc-access/$', fork_hpc_access.hpc_access, name='hpc_access'),  # Fork (UX-22, nav-2)
     url(r'^map/project/(?P<project_pk>[^/.]+)/task/(?P<task_pk>[^/.]+)/$', app_views.map, name='map'),
     url(r'^map/project/(?P<project_pk>[^/.]+)/$', app_views.map, name='map'),
     url(r'^3d/project/(?P<project_pk>[^/.]+)/task/(?P<task_pk>[^/.]+)/$', app_views.model_display, name='model_display'),

@@ -185,6 +185,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     cursor: pointer;
     color: var(--fork-muted);
 }
+
 /* WS1.4 — outputs and viewers */
 
 /* Notice over the map or the 3D view (ViewNotice.jsx, view-8) */
@@ -206,6 +207,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     cursor: not-allowed;
     font-style: italic;
 }
+
 /* WS1.5 — navigation and system pages */
 .fork-error-page {
     max-width: 640px;
@@ -304,4 +306,81 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .expanded-panel .task-failure-advice {
     clear: both;
     width: 100%;
+}
+
+/* WS1.5 — HPC access page */
+.fork-hpc-access {
+    max-width: 720px;
+    margin: 0 auto 24px;
+}
+.fork-hpc-access-help {
+    margin-top: 24px;
+    color: var(--fork-muted);
+}
+.hpc-access-checklist {
+    margin: 16px 0;
+    padding: 0;
+}
+.hpc-access-row {
+    display: flex;
+    gap: 12px;
+    padding: 12px 16px;
+    margin-bottom: 8px;
+    border: 1px solid var(--fork-secondary-border);
+    background: #fff;
+}
+.hpc-access-row-body {
+    flex: 1;
+    min-width: 0;
+}
+.hpc-access-row p {
+    margin: 0 0 6px;
+}
+.hpc-access-icon {
+    margin-top: 4px;
+    font-size: 18px;
+}
+.hpc-access-row-title {
+    margin: 0 0 6px;
+    font-size: 16px;
+    font-weight: 600;
+}
+.hpc-access-state {
+    margin-left: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fork-secondary-text);
+}
+.hpc-access-row-ready .hpc-access-icon,
+.hpc-access-system-ready i,
+.hpc-access-success {
+    color: var(--fork-success);
+}
+.hpc-access-row-action .hpc-access-icon,
+.hpc-access-system-action i {
+    color: var(--fork-warning);
+}
+.hpc-access-row-unavailable .hpc-access-icon {
+    color: var(--fork-error);
+}
+.hpc-access-row-unknown .hpc-access-icon,
+.hpc-access-system-unknown i,
+.hpc-access-row-checking .hpc-access-icon {
+    color: var(--fork-muted);
+}
+.hpc-access-systems li,
+.hpc-access-allocations li {
+    margin-bottom: 4px;
+}
+.hpc-access-error {
+    margin-left: 8px;
+}
+.hpc-access-recent {
+    margin-left: 8px;
+    color: var(--fork-muted);
+}
+.hpc-access-status .btn:focus,
+.hpc-access-status a:focus {
+    outline: 3px solid var(--fork-focus);
+    outline-offset: 2px;
 }

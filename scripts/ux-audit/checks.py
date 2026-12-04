@@ -773,6 +773,8 @@ def ws13_edit_full_restart():
               full.count() == 1 and 'btn-default' in full.get_attribute('class') and 'from the beginning' in full.inner_text(), full.count())
         shot(page, 'ws13-edit-full-restart', selector='.wizard-buttons', out=OUT_CHECKS)
         check('iterate-4 nothing was sent', not writes, writes)
+
+
 # --- WS1.4: outputs and viewers ----------------------------------------------
 
 def _layer_export_label(page, layer_name):
@@ -895,6 +897,8 @@ def ws14_load_failures():
               page.locator('#potree_render_area canvas').count() > 0 and not [e for e in page.errors if 'Objects are not valid' in e],
               page.errors[:3])
         shot(page, 'ws14-mesh-failure', out=OUT_CHECKS)
+
+
 # --- WS1.5: navigation and system pages --------------------------------------
 
 def _sidebar(page):
@@ -916,7 +920,7 @@ def ws15_menu():
             check('nav-2 {} sees Help and HPC access'.format(role), 'Help' in menu and 'HPC access' in menu, menu)
             if role == 'researcher':
                 hpc = page.locator('#side-menu a', has_text='HPC access').get_attribute('href')
-                check('nav-2 HPC access goes to the dashboard', hpc == '/dashboard/', hpc)
+                check('nav-2 HPC access goes to its own page', hpc == '/hpc-access/', hpc)
                 shot(page, 'ws15-sidebar-researcher', selector='#side-menu', out=OUT_CHECKS)
                 page.locator('#side-menu a', has_text='Help').click()
                 page.wait_for_load_state('networkidle')
@@ -1288,6 +1292,50 @@ def ws18_hpc_box():
                 shot(page, 'ws18-hpc-box', selector='.task-list-item:has(.hpc-access-banner)', out=OUT_CHECKS)
 
 
+def ws15_hpc_page():
+    with browser(None) as page:
+        page.goto(base() + '/hpc-access/', wait_until='networkidle')
+        check('nav-2 a signed-out visitor is sent to login from the HPC access page',
+              '/login' in page.url and '/hpc-access' not in page.url.split('?')[0], page.url)
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        page.locator('#side-menu a', has_text='HPC access').click()
+        page.wait_for_load_state('networkidle')
+        check('nav-2 the sidebar entry opens /hpc-access/', page.url.endswith('/hpc-access/'), page.url)
+        page.locator('.hpc-access-row').first.wait_for(timeout=8000)
+        page.locator('.hpc-access-row-ready').nth(2).wait_for(timeout=8000)
+        text = page.locator('.fork-hpc-access').inner_text()
+        check('nav-2 the page has the heading and intro',
+              'HPC access' in text and 'Lonestar6' in text, text[:200])
+        titles = page.locator('.hpc-access-row-title').all_inner_texts()
+        check('nav-2 the page shows the three rows',
+              len(titles) == 3 and 'TACC sign-in' in titles[0] and 'Job access' in titles[1] and 'Allocation' in titles[2], titles)
+        check('nav-2 every row states its state in words, not colour alone',
+              all('Ready' in t or 'Needs action' in t or "Couldn't check" in t for t in titles), titles)
+        check('nav-2 the allocation row lists the charge code', 'BCS26030' in text, text)
+        check('nav-2 the page names the support address', page.locator('a[href="mailto:dso@tacc.utexas.edu"]').count() >= 1)
+        shot(page, 'ws15-hpc-access-ready', out=OUT_CHECKS)
+        # Scoped to the page's own content: the site layout (landmarks, navbar) is upstream's
+        v = axe(page, 'ws15-hpc-access-ready', context='.fork-hpc-access', out=OUT_CHECKS)
+        check('nav-2 no axe violations in the HPC access page content', not v, v)
+        page.locator('.hpc-access-check-again').click()
+        page.wait_for_load_state('networkidle')
+        check('nav-2 Check again keeps the result on screen', page.locator('.hpc-access-row-ready').count() == 3)
+    with browser('researcher', hpc=HPC_MISSING) as page:
+        page.goto(base() + '/hpc-access/', wait_until='networkidle')
+        page.locator('.hpc-access-setup').wait_for(timeout=8000)
+        text = page.locator('.hpc-access-checklist').inner_text()
+        check('nav-2 a missing system shows Needs action with the setup button and the systems',
+              'Needs action' in text and 'ls6' in text and 'cloud.data' in text, text)
+        shot(page, 'ws15-hpc-access-missing', out=OUT_CHECKS)
+    with browser('researcher', hpc={"status": "unknown", "code": "no_tapis_token", "missing_systems": []}) as page:
+        page.goto(base() + '/hpc-access/', wait_until='networkidle')
+        page.locator('.hpc-access-row-unavailable').wait_for(timeout=8000)
+        check('nav-2 a non-Tapis account sees only the sign-in row, with support',
+              page.locator('.hpc-access-row').count() == 1 and 'does not use TACC sign-in' in page.locator('.fork-hpc-access').inner_text())
+        shot(page, 'ws15-hpc-access-not-tapis', out=OUT_CHECKS)
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
@@ -1298,7 +1346,7 @@ GROUPS = {
     'ws13': [ws13_new_wizard, ws13_no_nodes, ws13_edit, ws13_edit_full_restart],
     'ws14': [ws14_export_default, ws14_measure, ws14_fullscreen, ws14_map_types, ws14_missing_mesh, ws14_load_failures],
     'ws18': [ws18_progress, ws18_stale, ws18_phone, ws18_hpc_box],
-    'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about],
+    'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about, ws15_hpc_page],
     'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,
              ws16_viewer_focus, ws16_map_markers, ws16_names_and_polish, ws16_contrast],
 }

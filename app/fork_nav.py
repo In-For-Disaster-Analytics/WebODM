@@ -11,8 +11,8 @@ SUPPORT_EMAIL = 'dso@tacc.utexas.edu'
 USER_GUIDE_URL = ''
 ABOUT_HELP_URL = '/about/#help'
 
-# HPC access is checked and fixed by the banner on the dashboard (HpcAccessBanner.jsx).
-HPC_ACCESS_URL = '/dashboard/'
+# The HPC access status page (app/views/fork_hpc_access.py).
+HPC_ACCESS_URL = '/hpc-access/'
 
 # Source of the fork running here.
 FORK_SOURCE_URL = 'https://github.com/In-For-Disaster-Analytics/WebODM'

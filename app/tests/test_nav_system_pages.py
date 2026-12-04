@@ -1,4 +1,4 @@
-"""Navigation and system pages (fork, UX-24 to UX-27; WS1.5, nav-2, nav-4, nav-7)."""
+"""Navigation and system pages (fork, UX-22, UX-24 to UX-27; WS1.5, nav-2, nav-4, nav-7)."""
 from django.contrib.auth.models import User
 from django.test import Client
 from guardian.shortcuts import assign_perm
@@ -86,7 +86,7 @@ class TestMenus(NavTestCase):
     def test_help_and_hpc_access_entries(self):
         for user in (self.researcher, self.viewer, self.editor, self.other, self.staff):
             html = self.get(user, '/about/').content.decode()
-            self.assertIn('href="/dashboard/"><i class="fa fa-server fa-fw"></i> HPC access', html, user.username)
+            self.assertIn('href="/hpc-access/"><i class="fa fa-server fa-fw"></i> HPC access', html, user.username)
             self.assertIn('Help</a>', html, user.username)
 
     def test_help_opens_the_about_page_support_section_until_there_is_a_guide(self):
@@ -164,3 +164,27 @@ class TestAboutPage(NavTestCase):
     def test_no_ticket_queue_link(self):
         html = self.get(self.researcher, '/about/').content.decode()
         self.assertNotIn('portal.tacc', html)
+
+
+class TestHpcAccessPage(NavTestCase):
+    def test_signed_out_visitors_are_sent_to_login(self):
+        res = self.get(None, '/hpc-access/')
+        self.assertEqual(res.status_code, 302)
+        self.assertIn('/login', res['Location'])
+
+    def test_signed_in_users_get_the_page_with_the_mount_point(self):
+        for user in (self.researcher, self.viewer, self.other, self.staff):
+            res = self.get(user, '/hpc-access/')
+            self.assertEqual(res.status_code, 200, user.username)
+            html = res.content.decode()
+            self.assertIn('data-hpc-access-status', html, user.username)
+            self.assertIn('data-username="{}"'.format(user.username), html, user.username)
+            self.assertIn('Lonestar6', html)
+            self.assertIn('mailto:dso@tacc.utexas.edu', html)
+            self.assertIn('href="/about/#help"', html)
+            self.assertIn('id="side-menu"', html)
+
+    def test_the_sidebar_entry_points_at_the_page(self):
+        self.assertEqual(fork_nav.HPC_ACCESS_URL, '/hpc-access/')
+        html = self.get(self.researcher, '/hpc-access/').content.decode()
+        self.assertIn('href="/hpc-access/"><i class="fa fa-server fa-fw"></i> HPC access', html)
