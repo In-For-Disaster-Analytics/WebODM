@@ -495,7 +495,8 @@ class EditTaskForm extends React.Component {
       const response = jqXHR.responseJSON || {};
       this.setState({
         loadingTASAllocations: false,
-        error: response.error || _("Could not load TAS allocations for this Tapis processing node.")
+        // The error area renders HTML; server text is escaped first.
+        error: response.error ? Utils.escapeHtml(response.error) : _("Could not load TAS allocations for this Tapis processing node.")
       });
     });
   }

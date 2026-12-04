@@ -623,9 +623,7 @@ class Map extends React.Component {
 
             var popup = L.DomUtil.create('div', 'infoWindow');
 
-            popup.innerHTML = `<div class="title">
-                                    ${name}
-                                </div>
+            popup.innerHTML = `<div class="title"></div>
                                 <div class="popup-opacity-slider">Opacity: <input id="layerOpacity" class="opacity" type="range" value="${layer.options.opacity}" min="0" max="1" step="0.01" /></div>
                                 <div>Bounds: [${layer.options.bounds.toBBoxString().split(",").join(", ")}]</div>
                                 <div class="popup-download-assets loading">
@@ -638,6 +636,8 @@ class Map extends React.Component {
                                     class="switchModeButton btn btn-sm btn-secondary">
                                     <i class="fa fa-cube"></i> 3D
                                 </button>`;
+            // The name comes from tile metadata (it can include a task name): set it as text.
+            popup.querySelector('.title').textContent = name;
 
             layer.bindPopup(popup);
 
