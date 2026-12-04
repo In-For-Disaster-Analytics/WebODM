@@ -13,11 +13,13 @@ out.
 """
 import json
 import os
+import re
 import sys
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, unquote, urlencode
 
-from capture import open_task
-from lib import OUT, base, browser, seed, shot, task_path
+from capture import PHOTOS, open_project, open_task
+from lib import HPC_MISSING, OUT, base, browser, seed, shot, task_path
 
 OUT_CHECKS = os.path.join(OUT, 'checks')
 CSRF = 'a' * 32 + 'B' * 32  # matches the csrftoken cookie lib.browser sets
@@ -204,8 +206,152 @@ def ws01_ckan_panel():
         check('share-2 confirm sends make_public', sent.get('make_public') is True, sent)
 
 
+# --- WS0.2: no accidental starts or cancels --------------------------------
+
+TASK_CREATE = re.compile(r'/api/projects/\d+/tasks/?$')
+
+
+def _wizard(page, project='Montreal church'):
+    """Opens the new-task wizard with the test images. Task-creating POSTs are
+    aborted and recorded in the returned list, so no task is made."""
+    posts = []
+
+    def block(route):
+        if route.request.method == 'POST':
+            posts.append(route.request.url)
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route(TASK_CREATE, block)
+    page.goto(base() + '/dashboard/', wait_until='networkidle')
+    item = page.locator('.project-list-item', has_text=project)
+    with page.expect_file_chooser() as fc:
+        item.locator('button', has_text='Select Images and GCP').click()
+    fc.value.set_files(PHOTOS)
+    page.wait_for_selector('.task-wizard .output-select-step', timeout=30000)
+    page.wait_for_timeout(1500)
+    return posts
+
+
+def _to_last_step(page):
+    steps = page.locator('.wizard-steps li').all_inner_texts()
+    for _ in range(len(steps) - 2):
+        page.locator('.wizard-next').click()
+        page.wait_for_timeout(1200)
+    return steps
+
+
+def _current_step(page):
+    return page.locator('.wizard-steps li[aria-current="step"]').inner_text().strip()
+
+
+def ws02_double_click():
+    with browser('researcher') as page:
+        posts = _wizard(page)
+        steps = _to_last_step(page)
+        page.locator('.wizard-next').dblclick()
+        page.wait_for_timeout(2500)
+        check('setup-1 a double-click on Next reaches Review without starting',
+              not posts and 'Review' in _current_step(page), (posts, _current_step(page)))
+        shot(page, 'ws02-wizard-review', full=True, out=OUT_CHECKS)
+        check('setup-1 the wizard has a Compute step (Lonestar6 node)', any('Compute' in s for s in steps), steps)
+
+        page.wait_for_timeout(600)
+        page.locator('.task-wizard button', has_text='Start').first.dblclick()
+        page.wait_for_timeout(2500)
+        check('setup-1 a double-click on Start submits once', len(posts) == 1, posts)
+
+
+def ws02_hpc_missing():
+    with browser('researcher', hpc=HPC_MISSING) as page:
+        posts = _wizard(page)
+        _to_last_step(page)
+        page.locator('.wizard-next').click()
+        page.wait_for_timeout(1500)
+        start = page.locator('.task-wizard button', has_text='Start').first
+        check('setup-4 Start is disabled while HPC access is missing', start.is_disabled())
+        check('setup-4 the wizard says why', page.locator('.wizard-hpc-missing').is_visible())
+        shot(page, 'ws02-wizard-hpc-missing', full=True, out=OUT_CHECKS)
+        start.click(force=True)
+        page.wait_for_timeout(1500)
+        check('setup-4 clicking the disabled Start sends nothing', not posts, posts)
+
+
+def ws02_cancel():
+    cancels = []
+
+    def block(route):
+        cancels.append(route.request.url)
+        route.abort()
+
+    for task, words in (('Creek bed elevation', 'the work done so far'), ('South slope', 'place in the queue')):
+        with browser('researcher') as page:
+            page.route('**/cancel/', block)
+            dialogs = []
+            page.on('dialog', lambda d: (dialogs.append(d.message), d.dismiss()))
+            open_project(page)
+            row = page.locator('.task-list-item', has=page.locator('.name-link', has_text=task)).first
+            row.locator('button.task-actions').click()
+            menu = row.locator('.dropdown-menu-right')
+            items = [t.strip() for t in menu.locator('li').all_inner_texts()]
+            divider = menu.locator('li.divider').count()
+            labels = [t for t in items if t]
+            check('recover-10 Cancel is in the bottom group of the menu ({})'.format(task),
+                  divider == 1 and 'Cancel' in labels and labels.index('Cancel') >= len(labels) - 2, labels)
+            if task == 'Creek bed elevation':
+                shot(page, 'ws02-task-menu', selector='.task-list-item:has-text("Creek bed elevation") .dropdown-menu-right', out=OUT_CHECKS)
+            menu.locator('a', has_text='Cancel').click()
+            page.wait_for_timeout(1000)
+            check('recover-10 Cancel asks first and names what is lost ({})'.format(task),
+                  len(dialogs) == 1 and 'Lonestar6' in dialogs[0] and words in dialogs[0], dialogs)
+            check('recover-10 dismissing the question cancels nothing ({})'.format(task), not cancels, cancels)
+
+
+def ws02_splat_stop():
+    submitted = (datetime.now(timezone.utc) - timedelta(minutes=95)).isoformat()
+    run = {'id': 'r1', 'state': 'running', 'active': True, 'is_owner': True, 'error': '', 'phase': 'training',
+           'progress': None, 'created_at': submitted, 'owner_signed_in': True, 'settings': {}, 'pinned': False}
+    stops = []
+
+    def fulfill(route, body):
+        route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
+
+    def runs(route):
+        if route.request.method == 'GET':
+            fulfill(route, {'enabled': True, 'run': run, 'runs': [run], 'active_run_id': None})
+        else:
+            route.continue_()
+
+    def stop(route):
+        stops.append(route.request.url)
+        fulfill(route, {'run': dict(run, state='canceled', active=False)})
+
+    with browser('researcher') as page:
+        page.route(re.compile(r'/splats/runs(\?.*)?$'), runs)
+        page.route('**/splats/runs/r1/cancel', stop)
+        row = open_task(page, 'Ridge north')
+        row.locator('.action-buttons button', has_text='Splats').first.click()
+        page.wait_for_timeout(3000)
+        page.locator('.splat-tabs a', has_text='Train').first.click()
+        button = page.locator('button.splat-stop')
+        check('view-4 the button reads "Stop training…"', button.is_visible() and button.inner_text().strip() == 'Stop training…',
+              button.all_inner_texts())
+        button.click()
+        text = page.locator('.splat-stop-confirm').inner_text()
+        check('view-4 Stop asks first and names the elapsed time', 'submitted about 1 h 35 min ago' in text and not stops, text)
+        shot(page, 'ws02-splat-stop', selector='.splats-dialog .modal-dialog', out=OUT_CHECKS)
+        page.locator('button.splat-stop-no').click()
+        check('view-4 "Keep training" changes nothing', not stops and page.locator('button.splat-stop').is_visible())
+        page.locator('button.splat-stop').click()
+        page.locator('button.splat-stop-yes').click()
+        page.wait_for_timeout(1500)
+        check('view-4 "Stop training" sends one cancel', len(stops) == 1, stops)
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_ckan_panel],
+    'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
 }
 
 

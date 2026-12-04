@@ -753,6 +753,28 @@ the workstream's issue on the fork.
   that the download routes still work for public viewers.
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-03"></a>
+
+### UX-03 — Task list item (umbrella)
+
+- **State:** Partly present. Release 1 region 1 is in place (WS0.2, issue #62). Later
+  regions are planned for Release 2 (WS0.5, WS0.6, WS1.2 and WS1.7).
+- **What it does:** (1) Cancel asks first and says what is lost. For a task that runs
+  through Tapis (it has `tapis-*` options), it names the Lonestar6 job and the place in the
+  queue. Cancel is styled as a default button, not a primary one. In the ⋯ menu it moved
+  from the top, directly above Edit, to the bottom group after the divider, next to Delete.
+- **Why:** (1) Audit finding recover-10: one click on the menu's first item cancelled a
+  queued or running Lonestar6 job without asking.
+- **How:** Upstream file. Fork regions: (1) the `TaskCancel` import; `confirm:
+  TaskCancel.confirmText(task)` and `btn-default` on the expanded row's Cancel button; in
+  the menu, the `cancelable` flag (marked with a fork comment), the divider condition
+  `cancelable || hasPermission("delete")`, and the Cancel entry after the divider. The
+  confirmation texts live in the fork module `classes/TaskCancel.js`.
+- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/TaskCancel.js](../../app/static/app/js/classes/TaskCancel.js), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
+- **Upgrade checks:** On a running Tapis task, Cancel in the menu sits after the divider
+  and asks before sending anything; dismissing the question sends no request.
+- **Upgrade disposition:** Unreviewed.
+
 <a id="ux-04"></a>
 
 ### UX-04 — Edit task form (umbrella)

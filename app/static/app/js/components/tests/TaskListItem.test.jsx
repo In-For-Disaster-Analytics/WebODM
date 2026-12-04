@@ -28,6 +28,51 @@ describe('<TaskListItem />', () => {
     expect(mount({}).find('.task-version-badge').exists()).toBe(false);
   });
 
+  describe('cancel (recover-10)', () => {
+    const running = { status: 20, processing_node: 1, import_url: '', uuid: 'u1',
+                      options: [{ name: 'tapis-queue', value: 'normal' }] };
+    const menuKeys = wrapper => wrapper.find('.dropdown-menu-right li').map(li => li.key());
+    const menuCancel = wrapper => wrapper.find('.dropdown-menu-right li').filterWhere(li => li.key() === 'Cancel').find('a');
+
+    it('sits at the bottom of the menu, after the divider', () => {
+      const keys = menuKeys(mount(running));
+      expect(keys.indexOf('Cancel')).toBeGreaterThan(keys.indexOf('sep'));
+      expect(keys.indexOf('Cancel')).toBeLessThan(keys.indexOf('Delete'));
+      expect(keys[0]).not.toBe('Cancel');
+    });
+
+    it('keeps its divider when the user may cancel but not delete', () => {
+      const keys = menuKeys(mount(running, { hasPermission: p => p !== 'delete' }));
+      expect(keys).toContain('sep');
+      expect(keys).toContain('Cancel');
+      expect(keys).not.toContain('Delete');
+    });
+
+    it('asks first, naming what is lost on Lonestar6', () => {
+      global.$ = $;
+      const post = jest.spyOn($, 'post').mockImplementation(() => $.Deferred().promise());
+      const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+      const wrapper = mount(running);
+      menuCancel(wrapper).simulate('click');
+      expect(confirm.mock.calls[0][0]).toMatch(/Lonestar6 job.*place in the queue/);
+      expect(post).not.toHaveBeenCalled();
+
+      confirm.mockReturnValue(true);
+      menuCancel(wrapper).simulate('click');
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0][0]).toMatch(/\/cancel\/$/);
+    });
+
+    it('the Cancel button in the expanded task is not a primary button', () => {
+      const wrapper = mount(running);
+      wrapper.setState({ expanded: true });
+      const cancel = wrapper.find('.action-buttons button').filterWhere(b => b.text().indexOf('Cancel') !== -1);
+      expect(cancel.length).toBe(1);
+      expect(cancel.hasClass('btn-default')).toBe(true);
+      expect(cancel.hasClass('btn-primary')).toBe(false);
+    });
+  });
+
   describe('restart', () => {
     const finished = { status: 40, processing_node: 1, import_url: '', compacted: false, uuid: 'u1', options: [{ name: 'dtm', value: true }, { name: 'rerun-from', value: 'odm_report' }], can_rerun_from: ['odm_dem'] };
     let calls;

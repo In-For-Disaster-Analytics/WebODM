@@ -1203,7 +1203,24 @@ Deviations and choices made while building Release 1:
 - **Pre-existing test failures seen in Release 1:**
   `test_tapis_oauth2_tokens.test_logout_clears_legacy_refresh_token` and the Jest test
   "SplatsDialog offers Train on LS6 when enabled and shows run progress". Both also fail
-  on the base commit.
+  on the base commit. WS0.2 fixed the Jest test: its selector matched a button that no
+  longer exists.
+- **WS0.2, double-click (setup-1).** Start was already rendered only on Review. The
+  double-click submitted because Next became Start in the same place. The fix that
+  matters is the guard: Next, Back, Start and Save ignore clicks for 400 ms after a step
+  change. The separate React keys are kept as a secondary measure. Focus moves to the new
+  step's heading, which carries `aria-current="step"`. The local reproduction now reaches
+  Review without a request, and a double-click on Start sends one request (`checks.py ws02`).
+- **WS0.2, HPC access (setup-4).** Start is blocked only when the wizard has a Compute
+  step, that is, when the job goes to Lonestar6 through Tapis. The "unknown" confirmation
+  is skipped for the codes the banner already hides. Deviation: edit mode is not blocked,
+  because the edit wizard shows no HPC banner and so has no status to act on. WS0.5 can add
+  this when it reworks restarts.
+- **WS0.2, splat stop (view-4).** The elapsed time counts from submission
+  (`created_at`), so it includes queue wait; the run record has no training start time.
+  Follow-up, not changed here: like the old Cancel, "Stop training…" appears only when
+  the task can train. A running job on a task that has since lost its images or camera
+  file has no Stop button. WS1.7 changes this dialog and can move it.
 - **Upstream tests need password login.** The fork removed Django's password backend,
   so upstream tests that call `client.login` run signed out. Release 1 compared them on a
   scratch copy with the backend added back; with it, the only failures are the two that

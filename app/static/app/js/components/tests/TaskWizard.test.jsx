@@ -42,6 +42,9 @@ describe('<TaskWizard />', () => {
     global.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
     window.interpolate = global.interpolate;
     allocationsDeferred = $.Deferred();
+    // Each click is a second apart unless a test pins the clock (see the double-click tests).
+    let clock = 0;
+    jest.spyOn(TaskWizard, 'now').mockImplementation(() => (clock += 1000));
     jest.spyOn($, 'getJSON').mockImplementation(url => {
       if (url.indexOf('/api/tas/allocations/') === 0) return allocationsDeferred.promise();
       return $.Deferred().promise();
@@ -381,6 +384,111 @@ describe('<TaskWizard />', () => {
       expect(saved.selected).toEqual(['orthophoto', 'dsm', 'dtm', 'point-cloud', 'model-3d']);
       expect(saved.choices['pc-quality']).toBe('medium');
       expect(Storage.getItem('last_goal_id') == null).toBe(true);
+    });
+  });
+
+  describe('no accidental starts (WS0.2)', () => {
+    const toReview = wrapper => {
+      allocationsDeferred.resolve({ allocations: [{ chargeCode: 'BCS26030' }], preferred: 'BCS26030' });
+      wrapper.update();
+      wrapper.find('.wizard-next').simulate('click');
+      wrapper.find('.wizard-next').simulate('click');
+      wrapper.find('.wizard-next').simulate('click');
+      expect(wrapper.state('step')).toBe('review');
+    };
+
+    it('ignores the second click of a double-click on Next (setup-1)', () => {
+      const { wrapper, onSubmit } = mountWizard();
+      allocationsDeferred.resolve({ allocations: [{ chargeCode: 'BCS26030' }], preferred: 'BCS26030' });
+      wrapper.update();
+      wrapper.find('.wizard-next').simulate('click');
+      wrapper.find('.wizard-next').simulate('click');
+      expect(wrapper.state('step')).toBe('compute');
+
+      // Two clicks 150 ms apart: the first changes the step, the second lands on Start.
+      TaskWizard.now.mockReturnValue(50000);
+      wrapper.find('.wizard-next').simulate('click');
+      wrapper.update();
+      expect(wrapper.state('step')).toBe('review');
+      TaskWizard.now.mockReturnValue(50150);
+      wrapper.find('.wizard-start').simulate('click');
+      expect(onSubmit).not.toHaveBeenCalled();
+
+      // A deliberate click after the pause starts the job.
+      TaskWizard.now.mockReturnValue(51000);
+      wrapper.find('.wizard-start').simulate('click');
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+
+    it('a double-click on Next does not skip a step', () => {
+      const { wrapper } = mountWizard();
+      TaskWizard.now.mockReturnValue(50000);
+      wrapper.find('.wizard-next').simulate('click');
+      TaskWizard.now.mockReturnValue(50100);
+      wrapper.find('.wizard-next').simulate('click');
+      expect(wrapper.state('step')).toBe('options');
+    });
+
+    it('Start and Next are different elements', () => {
+      const { wrapper } = mountWizard();
+      expect(wrapper.find('.wizard-next').key()).toBe('next');
+      toReview(wrapper);
+      expect(wrapper.find('.wizard-start').key()).toBe('start');
+    });
+
+    it('marks the current step for focus and assistive technology', () => {
+      const { wrapper } = mountWizard();
+      const active = wrapper.find('.wizard-steps li.active');
+      expect(active.prop('aria-current')).toBe('step');
+      expect(active.prop('tabIndex')).toBe(-1);
+    });
+
+    it('disables Start and says why when HPC access is missing (setup-4)', () => {
+      const { wrapper, onSubmit } = mountWizard();
+      toReview(wrapper);
+      wrapper.instance().handleHpcStatus({ status: 'missing', code: 'missing_credentials', missing_systems: ['ls6'] });
+      wrapper.update();
+      expect(wrapper.find('.wizard-start').prop('disabled')).toBe(true);
+      expect(wrapper.find('.wizard-hpc-missing').text()).toMatch(/Set up HPC access/);
+      wrapper.find('.wizard-start').simulate('click');
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it('asks before starting when HPC access could not be confirmed', () => {
+      const { wrapper, onSubmit } = mountWizard();
+      toReview(wrapper);
+      wrapper.instance().handleHpcStatus({ status: 'unknown', code: 'tapis_unreachable' });
+      wrapper.update();
+      expect(wrapper.find('.wizard-start').prop('disabled')).toBe(false);
+      const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+      wrapper.find('.wizard-start').simulate('click');
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(onSubmit).not.toHaveBeenCalled();
+      confirm.mockReturnValue(true);
+      wrapper.find('.wizard-start').simulate('click');
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not ask when the check does not apply to this account', () => {
+      const { wrapper, onSubmit } = mountWizard();
+      toReview(wrapper);
+      wrapper.instance().handleHpcStatus({ status: 'unknown', code: 'no_tapis_token' });
+      const confirm = jest.spyOn(window, 'confirm');
+      wrapper.find('.wizard-start').simulate('click');
+      expect(confirm).not.toHaveBeenCalled();
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not block a node that is not a Tapis node', () => {
+      const { wrapper, onSubmit } = mountWizard({ node: localNode });
+      wrapper.find('.wizard-next').simulate('click');
+      wrapper.find('.wizard-next').simulate('click');
+      expect(wrapper.state('step')).toBe('review');
+      wrapper.instance().handleHpcStatus({ status: 'missing', code: 'missing_credentials' });
+      wrapper.update();
+      expect(wrapper.find('.wizard-start').prop('disabled')).toBe(false);
+      wrapper.find('.wizard-start').simulate('click');
+      expect(onSubmit).toHaveBeenCalledTimes(1);
     });
   });
 

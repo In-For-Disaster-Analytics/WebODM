@@ -4,6 +4,7 @@ import PropTypes from 'prop-types';
 import $ from 'jquery';
 import EditTaskForm from './EditTaskForm';
 import HpcAccessBanner from './HpcAccessBanner';
+import HpcAccess from '../classes/HpcAccess';
 import ComputePlanStep from './ComputePlanStep';
 import { OutputSelectStep, OutputOptionsStep, outputTitle } from './OutputSteps';
 import ComputePlanText from '../classes/ComputePlanText';
@@ -42,6 +43,11 @@ const optionsText = options => options
 // resume lookup is fetched once on mount. The wizard never talks to the task endpoints other
 // than that lookup: the host receives `onSubmit(taskInfo, {action, runMode, restartFrom,
 // resumeClass})` and does the saving.
+// setup-1: Next, Start and Save sit in the same place, so the second click of a
+// double-click on Next landed on Start Processing and submitted without a Review.
+// Clicks this soon after a step change are ignored.
+const STEP_CHANGE_GUARD_MS = 400;
+
 class TaskWizard extends React.Component {
   static defaultProps = {
     mode: 'new',
@@ -123,6 +129,8 @@ class TaskWizard extends React.Component {
 
   componentDidUpdate(prevProps, prevState){
     if (prevState !== this.state && this.props.onChange) this.props.onChange();
+    // Move focus to the new step's heading, off the button that was just replaced.
+    if (prevState.step !== this.state.step && this.activeStepHeading) this.activeStepHeading.focus();
   }
 
   componentWillUnmount(){
@@ -512,19 +520,48 @@ class TaskWizard extends React.Component {
     return true;
   }
 
+  static now(){ return Date.now(); }  // tests stub this
+
+  goToStep(step){
+    this.stepChangedAt = TaskWizard.now();
+    this.setState({step});
+  }
+
+  justChangedStep(){
+    return this.stepChangedAt !== undefined && TaskWizard.now() - this.stepChangedAt < STEP_CHANGE_GUARD_MS;
+  }
+
   handleNext = () => {
+    if (this.justChangedStep()) return;
     const steps = this.steps();
     const index = this.stepIndex();
     if (index < 0 || index >= steps.length - 1) return;
-    this.setState({step: steps[index + 1].id});
+    this.goToStep(steps[index + 1].id);
   };
 
   handleBack = () => {
+    if (this.justChangedStep()) return;
     const steps = this.steps();
     const index = this.stepIndex();
     if (index <= 0) return;
-    this.setState({step: steps[index - 1].id});
+    this.goToStep(steps[index - 1].id);
   };
+
+  // setup-4: the banner reports the user's HPC access; a Tapis job cannot start without it.
+  handleHpcStatus = hpcStatus => {
+    this.setState({hpcStatus});
+  };
+
+  hpcAccessMissing(){
+    const s = this.state.hpcStatus;
+    return this.hasComputeStep() && !!s && s.status === HpcAccess.STATUS.MISSING;
+  }
+
+  hpcAccessUnconfirmed(){
+    const s = this.state.hpcStatus;
+    return this.hasComputeStep() && !!s && s.status === HpcAccess.STATUS.UNKNOWN &&
+      HpcAccess.HIDDEN_CODES.indexOf(s.code) === -1;
+  }
 
   handleAdjustOptions = () => {
     if (this.taskForm) this.taskForm.handleEditPreset();
@@ -541,6 +578,9 @@ class TaskWizard extends React.Component {
 
   handleSubmit = e => {
     if (e && e.preventDefault) e.preventDefault();
+    if (this.justChangedStep() || this.state.loading || this.hpcAccessMissing()) return;
+    if (this.hpcAccessUnconfirmed() &&
+        !window.confirm(_("WebODM could not confirm your HPC access, so Lonestar6 may refuse this job. Start anyway?"))) return;
     const taskInfo = this.getTaskInfo();
     if (!taskInfo) return;
     this.saveLastOutputs();
@@ -551,6 +591,7 @@ class TaskWizard extends React.Component {
   // Edit mode: `action` is 'save' or the advice's action ({type, restartFrom, resumeClass}).
   handleEditSubmit = action => e => {
     if (e && e.preventDefault) e.preventDefault();
+    if (this.justChangedStep()) return;
     const taskInfo = this.getTaskInfo();
     if (!taskInfo) return;
     this.props.onSubmit(taskInfo, {
@@ -582,7 +623,9 @@ class TaskWizard extends React.Component {
     return (
       <ul className="wizard-steps">
         {steps.map((step, i) => (
-          <li key={step.id} className={(i === current ? "active theme-background-highlight" : "") + (i < current ? " done" : "")}>
+          <li key={step.id} className={(i === current ? "active theme-background-highlight" : "") + (i < current ? " done" : "")}
+              tabIndex={i === current ? -1 : undefined} aria-current={i === current ? "step" : undefined}
+              ref={i === current ? (el => { this.activeStepHeading = el; }) : undefined}>
             <span className="step-number">{i < current ? <i className="fa fa-check"></i> : i + 1}</span>{step.label}
           </li>
         ))}
@@ -759,7 +802,7 @@ class TaskWizard extends React.Component {
       <div className="form-group wizard-buttons">
         {this.props.showHpcBanner ?
           <div className="col-sm-offset-2 col-sm-10">
-            <HpcAccessBanner compact={true} />
+            <HpcAccessBanner compact={true} onStatusChange={this.handleHpcStatus} />
           </div> : ""}
         <div className="col-sm-offset-2 col-sm-10 text-right">
           {this.props.onCancel !== undefined && <button type="button" className="btn btn-danger wizard-cancel" onClick={this.handleCancel}><i className="glyphicon glyphicon-remove-circle"></i> {_("Cancel")}</button>}
@@ -768,10 +811,12 @@ class TaskWizard extends React.Component {
           : this.state.loading ?
             <button type="submit" className="btn btn-primary" disabled={true}><i className="fa fa-circle-notch fa-spin fa-fw"></i>{_("Loading…")}</button>
           : last ?
-            <button type="submit" className="btn btn-primary wizard-start" onClick={this.handleSubmit} disabled={this.props.imagesCount < 1 || !filesCountOk || !this.canAdvance()}><i className="glyphicon glyphicon-saved"></i> {_("Start Processing")}</button>
+            <button key="start" type="submit" className="btn btn-primary wizard-start" onClick={this.handleSubmit} disabled={this.props.imagesCount < 1 || !filesCountOk || !this.canAdvance() || this.hpcAccessMissing()}><i className="glyphicon glyphicon-saved"></i> {_("Start Processing")}</button>
           :
-            <button type="button" className="btn btn-primary wizard-next" onClick={this.handleNext} disabled={!this.canAdvance() || !filesCountOk}>{_("Next")} <i className="fa fa-arrow-right"></i></button>
+            <button key="next" type="button" className="btn btn-primary wizard-next" onClick={this.handleNext} disabled={!this.canAdvance() || !filesCountOk}>{_("Next")} <i className="fa fa-arrow-right"></i></button>
           }
+          {last && !this.isEdit() && this.hpcAccessMissing() ?
+            <p className="help-block wizard-hpc-missing">{_("Set up HPC access above first: Lonestar6 cannot run this job without it.")}</p> : ""}
         </div>
       </div>
     );
