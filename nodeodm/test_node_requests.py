@@ -5,7 +5,8 @@ import requests
 from pyodx.exceptions import NodeConnectionError, NodeServerError
 
 from .jwt_node_wrapper import JWTNodeWrapper
-from .node_requests import NodeAuthRefused
+from .node_requests import (NodeAuthRefused, CreateFailure, classify_create_failure,
+                            CREATE_CONNECTION, CREATE_REJECTED, CREATE_UNKNOWN)
 
 UUID = '2e322b13-5382-457c-a82d-9e36b145d201'
 SECRET = 'service-value-1234'
@@ -270,6 +271,23 @@ class CancelAndRemoveTests(unittest.TestCase):
         self.assertFalse(self._cancel(response=_response({'success': False, 'error': 'cancel_not_confirmed'}))['success'])
         self.assertFalse(self._cancel(response=_response({'success': False, 'cancel': 'requested'}, 202))['success'])
 
+    def test_cancel_bodies_are_returned_as_sent(self):
+        # Every ClusterODX cancel answer is HTTP 200; the cancel and reason fields reach the caller
+        requested = self._cancel(response=_response({'success': False, 'cancel': 'requested'}))
+        self.assertEqual((requested['success'], requested['cancel']), (False, 'requested'))
+        confirmed = self._cancel(response=_response({'success': True, 'cancel': 'confirmed'}))
+        self.assertEqual((confirmed['success'], confirmed['cancel']), (True, 'confirmed'))
+        failed = self._cancel(response=_response({'success': False, 'cancel': 'failed', 'reason': 'refused'}))
+        self.assertEqual((failed['success'], failed['cancel'], failed['reason']), (False, 'failed', 'refused'))
+        no_token = self._cancel(response=_response({'success': False, 'error': 'cancel_not_confirmed'}))
+        self.assertEqual((no_token['success'], no_token['error']), (False, 'cancel_not_confirmed'))
+
+    def test_cancel_success_on_a_non_200_answer_is_not_confirmed(self):
+        for code in (201, 202, 204):
+            result = self._cancel(response=_response({'success': True, 'cancel': 'confirmed'}, code))
+            self.assertFalse(result['success'], code)
+            self.assertNotIn('cancel', result)
+
     def test_cancel_not_confirmed_when_declined_or_unreachable(self):
         for code in (401, 403, 404, 500, 502):
             self.assertFalse(self._cancel(response=_response({}, code, 'nope'))['success'], code)
@@ -337,3 +355,69 @@ class HandleTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CreateFailureClassTests(unittest.TestCase):
+    """A failed create (task/new) request is classified for the task loop."""
+
+    def test_classification(self):
+        self.assertEqual(classify_create_failure(connection_error=True), CREATE_CONNECTION)
+        self.assertEqual(classify_create_failure(None, connection_error=True), CREATE_CONNECTION)
+        for code in (400, 401, 403, 404, 409, 422):
+            self.assertEqual(classify_create_failure(code), CREATE_REJECTED, code)
+        for code in (408, 425, 429, 500, 502, 503, 301, 302, None, 200, 202):
+            self.assertEqual(classify_create_failure(code), CREATE_UNKNOWN, code)
+
+    def _create_from_path(self, response=None, error=None):
+        with mock.patch('nodeodm.jwt_node_wrapper.requests.post') as post:
+            if error:
+                post.side_effect = error
+            else:
+                post.return_value = response
+            return _wrapper().create_task_from_path('/shared/images', {}, 'Flight')
+
+    def _create_upload(self, response=None, error=None):
+        with mock.patch('nodeodm.jwt_node_wrapper.requests.post') as post, \
+                mock.patch('nodeodm.jwt_node_wrapper.os.path.exists', return_value=True), \
+                mock.patch('builtins.open', mock.mock_open()):
+            if error:
+                post.side_effect = error
+            else:
+                post.return_value = response
+            return _wrapper().create_task(['/tmp/a.jpg'], {}, 'Flight')
+
+    def _failure(self, create, **kwargs):
+        with self.assertRaises(CreateFailure) as caught:
+            create(**kwargs)
+        return caught.exception
+
+    def test_both_create_paths_carry_the_class(self):
+        for create in (self._create_from_path, self._create_upload):
+            self.assertEqual(self._failure(create, error=requests.exceptions.ConnectionError('down')).failure_class,
+                             CREATE_CONNECTION)
+            self.assertEqual(self._failure(create, error=requests.exceptions.ReadTimeout('slow')).failure_class,
+                             CREATE_CONNECTION)
+            self.assertEqual(self._failure(create, error=requests.exceptions.RequestException('odd')).failure_class,
+                             CREATE_UNKNOWN)
+            rejected = self._failure(create, response=_response({}, 422, 'bad allocation'))
+            self.assertEqual((rejected.failure_class, rejected.status_code), (CREATE_REJECTED, 422))
+            self.assertIn('bad allocation', str(rejected))
+            self.assertEqual(self._failure(create, response=_response({}, 503, 'busy')).failure_class, CREATE_UNKNOWN)
+            self.assertEqual(self._failure(create, response=_response({}, 429, 'slow down')).failure_class, CREATE_UNKNOWN)
+            self.assertEqual(self._failure(create, response=_response({'name': 'no id'})).failure_class, CREATE_UNKNOWN)
+            self.assertEqual(self._failure(create, response=_response({'error': 'oops'})).failure_class, CREATE_UNKNOWN)
+            bad_json = _response(None, 200, 'not json')
+            bad_json.json.side_effect = ValueError('bad')
+            self.assertEqual(self._failure(create, response=bad_json).failure_class, CREATE_UNKNOWN)
+
+    def test_a_rejected_login_on_the_upload_path_is_a_rejection(self):
+        failure = self._failure(self._create_upload, response=_response({}, 401, 'no'))
+        self.assertEqual(failure.failure_class, CREATE_REJECTED)
+
+    def test_success_returns_the_uuid(self):
+        for create in (self._create_from_path, self._create_upload):
+            self.assertEqual(create(response=_response({'uuid': 'remote-id'})).uuid, 'remote-id')
+
+    def test_a_create_failure_is_a_plain_exception(self):
+        # Until the task loop reads the class, a failed create is handled as before
+        self.assertFalse(issubclass(CreateFailure, (NodeServerError, NodeConnectionError)))

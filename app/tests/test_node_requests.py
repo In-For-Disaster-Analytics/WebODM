@@ -351,6 +351,18 @@ class CancelTests(NodeRequestTestCase):
         self.assertEqual(self.fresh(task).status, status_codes.CANCELED)
 
 
+class CancelConfirmedTests(NodeRequestTestCase):
+    def test_only_success_true_confirms(self):
+        for body, expected in (({'success': False, 'cancel': 'requested'}, False),
+                               ({'success': True, 'cancel': 'confirmed'}, True),
+                               ({'success': False, 'cancel': 'failed', 'reason': 'x'}, False),
+                               ({'success': False, 'error': 'cancel_not_confirmed'}, False),
+                               ({'cancel': 'confirmed'}, False),
+                               ({'success': 'true'}, False),
+                               (None, False)):
+            self.assertIs(node_requests.cancel_confirmed(body), expected, body)
+
+
 class RemoveTests(NodeRequestTestCase):
     def remove(self, **post_effect):
         task = self.make_task(pending_action=pending_actions.REMOVE)

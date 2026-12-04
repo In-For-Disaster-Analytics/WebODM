@@ -12,6 +12,10 @@ be tested without a Django project.
   the task loop holds on it and does not change the task status.
 * ``is_unknown_task_answer`` and ``is_unknown_task_error`` recognise the node's "no such task"
   answer (a 404 body, or a 200 answer with an ``error``).
+* ``classify_create_failure`` and ``CreateFailure`` (Fork, UX-32): a failed create (task/new)
+  request is classified as a connection failure, a definite rejection, or an unknown outcome.
+  The task loop uses the class to decide between failing at once, failing with the reason,
+  and a bounded retry.
 """
 
 SERVICE_HEADER = 'X-ODX-Service'
@@ -59,6 +63,43 @@ def is_retryable_status(status_code):
     """True when a node answer (or no answer, None) means "try again later"."""
     return (status_code is None or status_code >= 500 or status_code in RETRY_STATUS_CODES
             or 300 <= status_code < 400)
+
+
+# Classes of a failed create (task/new) request.
+CREATE_CONNECTION = 'connection'  # no connection, or the request timed out: fail at once
+CREATE_REJECTED = 'rejected'      # the node answered with a client error: a definite rejection
+CREATE_UNKNOWN = 'unknown'        # a server error, a redirect, or no usable answer: the job may exist
+
+
+class CreateFailure(Exception):
+    """
+    A create request failed. ``failure_class`` is one of CREATE_CONNECTION, CREATE_REJECTED and
+    CREATE_UNKNOWN, and ``status_code`` is the HTTP status when there was an answer.
+
+    It is a plain ``Exception`` on purpose: until the task loop reads the class, a failed
+    create is handled as before (the task is processed again at the next tick).
+    """
+
+    def __init__(self, failure_class, message, status_code=None):
+        self.failure_class = failure_class
+        self.status_code = status_code
+        super().__init__(message)
+
+
+def classify_create_failure(status_code=None, *, connection_error=False):
+    """
+    Class of a failed create request. ``connection_error`` is true for a connection failure or
+    a timeout. ``status_code`` is the HTTP status, or None when there was no answer. An HTTP 200
+    answer that has no uuid (an error body, invalid JSON, or no uuid) is an unknown outcome.
+    Retryable statuses (408, 425, 429, 5xx, redirects) are unknown, other 4xx are rejections.
+    """
+    if connection_error:
+        return CREATE_CONNECTION
+    if status_code is None or is_retryable_status(status_code):
+        return CREATE_UNKNOWN
+    if 400 <= status_code < 500:
+        return CREATE_REJECTED
+    return CREATE_UNKNOWN
 
 
 def is_unknown_task_answer(status_code, text):

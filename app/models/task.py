@@ -292,6 +292,9 @@ class Task(models.Model):
     # Fork (UX-32): states of requests to a Tapis-backed processing node
     cancel_requested_at = models.DateTimeField(null=True, blank=True, help_text=_("When a cancel was requested. While this is set and the status is not canceled, the cancel is not yet confirmed by the processing node."), verbose_name=_("Cancel requested at"))
     needs_tapis_login = models.BooleanField(default=False, help_text=_("True when a start, restart or resume could not be sent because the user's Tapis session is missing or expired."), verbose_name=_("Needs Tapis login"))
+    # Fork (UX-34): Tapis job and create attempts
+    tapis_job_id = models.CharField(max_length=64, null=True, blank=True, db_index=True, help_text=_("The Tapis job ID of this task's run on the processing node, once known"), verbose_name=_("Tapis job ID"))
+    create_attempts = models.IntegerField(null=True, blank=True, help_text=_("Number of times creating the task on the processing node was attempted"), verbose_name=_("Create attempts"))
     active_splat_run = models.ForeignKey('app.SplatRun', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
                                          help_text=_("The splat version shown for this task; its model is materialized at splats/model.rad"))
     partial = models.BooleanField(default=False, help_text=_("A flag indicating whether this task is currently waiting for information or files to be uploaded before being considered for processing."), verbose_name=_("Partial"))

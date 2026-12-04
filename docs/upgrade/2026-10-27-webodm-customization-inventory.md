@@ -1402,7 +1402,13 @@ the workstream's issue on the fork.
   (a fork file) and `nodeodm/node_requests.py`. `nodeodm/models.py` (upstream) changes in
   `api_client`, `_task_handle` and the resume answer. The serializer adds the read-only
   `node_notice`. The UI is `app/static/app/js/classes/TaskNodeRequests.js`, with a call
-  site in `TaskListItem.jsx`.
+  site in `TaskListItem.jsx`. Release 2 (WS0.5): `classify_create_failure` and
+  `CreateFailure` in `nodeodm/node_requests.py` class a failed create (task/new) as a
+  connection failure, a definite rejection or an unknown outcome; both wrapper create paths
+  (`create_task` and `create_task_from_path`) raise `CreateFailure`, a plain `Exception`, so
+  the task loop handles a failed create as before until it reads the class. Cancel and
+  remove answers still pass through as they are; a cancel counts as confirmed only for
+  `success: true`.
 - **Source:** [app/models/task.py](../../app/models/task.py), [app/services/node_requests.py](../../app/services/node_requests.py), [nodeodm/node_requests.py](../../nodeodm/node_requests.py), [nodeodm/jwt_node_wrapper.py](../../nodeodm/jwt_node_wrapper.py), [nodeodm/models.py](../../nodeodm/models.py), [app/migrations/0065_task_node_request_states.py](../../app/migrations/0065_task_node_request_states.py), [app/static/app/js/classes/TaskNodeRequests.js](../../app/static/app/js/classes/TaskNodeRequests.js), [app/tests/test_node_requests.py](../../app/tests/test_node_requests.py), [nodeodm/test_node_requests.py](../../nodeodm/test_node_requests.py).
 - **Upgrade checks:** Run `app.tests.test_node_requests`, `app.tests.test_task_versions`,
   `python -m unittest nodeodm.test_node_requests` and the Jest suites `TaskNodeRequests`
@@ -1430,6 +1436,41 @@ the workstream's issue on the fork.
 - **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [nodeodm/node_requests.py](../../nodeodm/node_requests.py), [nodeodm/models.py](../../nodeodm/models.py), [app/tests/test_node_requests.py](../../app/tests/test_node_requests.py).
 - **Upgrade checks:** Run `app.tests.test_node_requests` (`ServiceHeaderTests`). A new
   worker call to the node should send `service_headers(...)` and not follow redirects.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-34 — Task lifecycle fields
+
+- **State:** Present (Release 2, WS0.5). Nothing reads or writes the new fields yet; the
+  task lifecycle work that uses them is behind `WO_TASK_LIFECYCLE_V2` (UX-35).
+- **What it does:** Adds `Task.tapis_job_id` (the Tapis job of the task's run, once known)
+  and `Task.create_attempts` (how many times creating the task on the node was tried), both
+  nullable, and `SplatRun.make_active` (whether a new splat version becomes the active one,
+  default true; WS1.7).
+- **Why:** Release 2 plan, WS0.5 and WS1.7: the task row shows the Lonestar6 job and its
+  state, create retries are bounded, and a splat re-run can leave the current version active.
+- **How:** Upstream file `app/models/task.py`: two fields marked `Fork (UX-34)`. The fork
+  model `app/models/splat_run.py` gets `make_active`. Migration `0066_task_lifecycle` adds
+  the three columns and keeps a database default of `true` on `make_active`, so rows
+  written by the previous release still insert.
+- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py)
+- **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema`. The migration number may
+  collide with upstream's at upgrade time; renumber per UPGRADE-01.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-35 — Task lifecycle settings
+
+- **State:** Present (Release 2, WS0.5 and WS0.6). The flag is off by default.
+- **What it does:** `WO_TASK_LIFECYCLE_V2` (default `NO`; `YES`, `TRUE`, `1` or `ON` turn
+  it on) switches on the task lifecycle behaviour. `WO_TASK_CANCEL_BOUND_MINUTES` (15),
+  `WO_TASK_CREATE_MAX_ATTEMPTS` (5), `WO_TASK_CREATE_RETRY_SECONDS` (60) and
+  `WO_TASK_STATUS_TTL_SECONDS` (600) set its limits. A value that is not a positive integer
+  falls back to the default.
+- **Why:** Release 2 plan, WS0.5 and WS0.6: the new behaviour ships off and is turned on
+  after the processing node supports it.
+- **How:** Upstream file `webodm/settings.py`: one block marked `Fork (UX-35)`.
+- **Source:** [webodm/settings.py](../../webodm/settings.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py)
+- **Upgrade checks:** Keep the block when merging upstream's `settings.py`; run
+  `app.tests.test_task_lifecycle_schema`.
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision
@@ -1467,3 +1508,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-19 for the phone labels and the singular task count in the project list (WS1.8, wait-5).
 - 2026-12-04: UX-32 also counts a 200 answer whose `error` says the task is unknown as "no such task" (cancel and remove).
 - 2026-12-04: Release 2 lifecycle copy and credential panel (WP4, WP5): AUTH-02 session text, UX-03 cancel confirmation and Restart after HPC access setup, UX-22 ready codes. The UX-32 notice `cancelNotConfirmed` now reads "Cancel requested".
+- 2026-12-04: Added UX-34 (task lifecycle fields, migration 0066) and UX-35 (task lifecycle settings); UX-32 classes failed creates (WP1 to WP3).
