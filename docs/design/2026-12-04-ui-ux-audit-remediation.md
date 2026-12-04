@@ -2,7 +2,7 @@
 
 ## Status
 
-**Approved** by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
+**Implementing** (Release 1). Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
 review (architect, skeptic, security) of revision 1. Revision 3 regroups the work into as
 few PRs and deploys as possible, at Will's request: three releases, each one PR and one
 deploy. The changes are summarised under Decisions.
@@ -1146,6 +1146,23 @@ approval:
 - this spec is the first commit of the Release 1 branch, `ux/release-1-safety`;
 - one issue per workstream: 21 issues, including WS1.9;
 - the WS0.1 issue lists finding IDs only, because the issue tracker is public.
+
+### 2026-12-04 · Release 1 implementation notes
+
+Deviations and choices made while building Release 1:
+- **SEC-4 uses `is_safe_url`.** The spec first named `url_has_allowed_host_and_scheme`,
+  which needs Django 3.0. The fork pins Django 2.2, so `app/auth/redirects.py` imports
+  `is_safe_url` and falls back to it only when the newer name is missing.
+- **share-1 has no separate Copy button.** The share link field (`ClipboardInput`) already
+  copies on click, so the popup says "Click the link to copy it." instead of adding a
+  second control.
+- **share-1 stays in the upstream file.** The change is mostly a removal (the auto-enable
+  on open) plus one short block, so no fork component was split out. The fork regions are
+  listed in inventory entry UX-01.
+- **Inventory IDs.** The provisional IDs are kept: UX-01 (`SharePopup.jsx`), UX-04
+  (`EditTaskForm.jsx`, umbrella for SEC-3 and WS0.4) and UX-07 (`Map.jsx`, umbrella for
+  SEC-5 and the Release 2 fullscreen change). `NewTaskPanel.jsx` (SEC-3) gets the next
+  free ID, UX-08.
 
 ## User feedback / decisions
 

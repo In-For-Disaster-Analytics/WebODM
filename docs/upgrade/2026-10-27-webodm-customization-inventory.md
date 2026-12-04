@@ -78,6 +78,10 @@ Navigation (stable IDs):
 - [OPS-05 — Restore missing application logo after media loss](#ops-05)
 - [UI-01 — Theme color normalization and invalid-value handling](#ui-01)
 - [UI-02 — Processing UUID visibility and console diagnostics](#ui-02)
+- [UX-01 — Share popup: explicit public link, no embed code](#ux-01)
+- [UX-04 — Edit task form (umbrella)](#ux-04)
+- [UX-07 — Map component (umbrella)](#ux-07)
+- [UX-08 — New task panel: escaped GCP file errors](#ux-08)
 
 <a id="auth-01"></a>
 
@@ -690,6 +694,83 @@ Navigation (stable IDs):
 - **Upgrade checks:** Verify WebODM ID versus remote UUID display and console correlation; retain useful diagnostics without exposing tokens or sensitive paths in logs.
 - **Upgrade disposition:** Unreviewed.
 
+## UI/UX remediation entries (December 2026)
+
+These entries record changes to upstream WebODM files made under the
+[UI/UX audit remediation plan](../design/2026-12-04-ui-ux-audit-remediation.md). IDs are
+assigned when the change is made; gaps in the numbering are IDs the plan reserved for a
+later release. Each entry names the fork regions inside the upstream file, so an upstream
+merge can keep them. Evidence is the plan's workstream commits on the release branch and
+the workstream's issue on the fork.
+
+<a id="ux-01"></a>
+
+### UX-01 — Share popup: explicit public link, no embed code
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** Opening Share no longer makes a task or project public. A private item
+  says who can see it and what a public link exposes, with a "Create public link" button.
+  The option labels explain "Public link" and "Allow edits". The HTML embed code is hidden.
+  Failed share requests now show an error.
+- **Why:** Audit finding share-1: opening the popup sent `public: true` without asking. The
+  embed code stays hidden until framed views render read-only (plan, Open question 1).
+- **How:** Upstream file. Fork regions: the `SHOW_EMBED_CODE` constant (marked with a fork
+  comment) and its use on the iframe field; the removed auto-enable block in
+  `componentDidMount`; the `.share-private` block and help text in `render`;
+  `.fail(this.handleApiFail)` in both toggles (upstream passed a function that never
+  called the handler).
+- **Source:** [app/static/app/js/components/SharePopup.jsx](../../app/static/app/js/components/SharePopup.jsx), [app/static/app/js/components/tests/SharePopup.test.jsx](../../app/static/app/js/components/tests/SharePopup.test.jsx).
+- **Upgrade checks:** Opening Share on a private item sends no request and leaves it
+  private; "Create public link" makes it public; the embed field stays hidden while
+  `SHOW_EMBED_CODE` is false. If upstream stops auto-enabling sharing, drop that region.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-04"></a>
+
+### UX-04 — Edit task form (umbrella)
+
+- **State:** Partly present. Release 1 region 1 is in place; region 2 (WS0.4, issue #64)
+  is planned.
+- **What it does:** (1) Shows the TAS allocation service's error text as plain text.
+  (2) Planned: picks the default processing node in a fixed order.
+- **Why:** (1) Audit finding SEC-3: the service's error text reached an HTML error area
+  unescaped. (2) Audit node findings; see WS0.4 in the plan.
+- **How:** Upstream file, already carrying the fork's allocation controls (HPC-01). Fork
+  regions: (1) `Utils.escapeHtml(response.error)` in the allocation lookup's failure path.
+- **Source:** [app/static/app/js/components/EditTaskForm.jsx](../../app/static/app/js/components/EditTaskForm.jsx).
+- **Upgrade checks:** An allocation error containing markup is shown as text.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-07"></a>
+
+### UX-07 — Map component (umbrella)
+
+- **State:** Partly present. Release 1 region 1 is in place; region 2 (fullscreen, WS1.4)
+  is planned for Release 2.
+- **What it does:** (1) Sets the layer popup's title as text.
+- **Why:** (1) Audit finding SEC-5: the title comes from tile metadata, which can include a
+  task name, and was inserted as HTML.
+- **How:** Upstream file. Fork regions: (1) the popup template has an empty `.title`
+  element, filled with `textContent` after the popup is created.
+- **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx).
+- **Upgrade checks:** A task named with markup shows that markup as text in the layer popup.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-08"></a>
+
+### UX-08 — New task panel: escaped GCP file errors
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** Escapes the errors from parsing a GCP file before listing them, and
+  joins them without stray commas.
+- **Why:** Audit finding SEC-3: parse errors can repeat text from the uploaded file and were
+  inserted as HTML.
+- **How:** Upstream file. Fork region: the error list is built with the escaping
+  `Utils.html` template tag (one import added).
+- **Source:** [app/static/app/js/components/NewTaskPanel.jsx](../../app/static/app/js/components/NewTaskPanel.jsx).
+- **Upgrade checks:** A GCP file whose errors contain markup lists them as text.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -711,3 +792,4 @@ Navigation (stable IDs):
 ## Review record
 
 - 2026-10-27: Created from local Git/source evidence at the recorded baseline. No upgrade dispositions approved yet.
+- 2026-12-04: Added the UI/UX remediation entries (UX-nn) for upstream files changed in Release 1.

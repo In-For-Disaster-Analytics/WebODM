@@ -11,6 +11,10 @@ import PluginsAPI from '../classes/plugins/API';
 import { _, interpolate } from '../classes/gettext';
 import Storage from '../classes/Storage';
 
+// Fork (UX-01): the embed code stays hidden until framed views render as
+// anonymous and read-only (UI/UX remediation plan, WS0.3 / open question 1).
+const SHOW_EMBED_CODE = false;
+
 class SharePopup extends React.Component{
   static propTypes = {
     task: PropTypes.object,
@@ -65,11 +69,6 @@ class SharePopup extends React.Component{
   }
 
   componentDidMount(){
-    if ((this.state.task && !this.state.task.public) ||
-        (this.state.project && !this.state.project.public)){
-      this.handleEnableSharing();
-    }
-
     PluginsAPI.SharePopup.triggerAddLinkControl({
             sharePopup: this
         }, (ctrl) => {
@@ -123,7 +122,7 @@ class SharePopup extends React.Component{
         type: 'PATCH'
       })
       .done(this.handleApiResult)
-      .fail(() => this.handleApiFail)
+      .fail(this.handleApiFail)
       .always(() => {
         this.setState({togglingShare: false});
       });
@@ -144,7 +143,7 @@ class SharePopup extends React.Component{
         type: 'PATCH'
       })
       .done(this.handleApiResult)
-      .fail(() => this.handleApiFail)
+      .fail(this.handleApiFail)
       .always(() => {
         this.setState({togglingEdits: false});
       });
@@ -194,7 +193,15 @@ class SharePopup extends React.Component{
         <div className="popover-content theme-secondary">
           <ErrorMessage bind={[this, 'error']} />
             
-          <div className="checkboxes">
+          {!isPublic ? <div className="share-private">
+            <p>{this.state.task ? _("This task is private: only people with access to its project can see it.") :
+                                  _("This project is private: only people with access to it can see it.")}</p>
+            <p>{_("A public link lets anyone who has it view the maps and 3D models and download the outputs, without signing in.")}</p>
+            <button type="button" className="btn btn-primary btn-sm" disabled={this.state.togglingShare} onClick={this.handleEnableSharing}>
+              {this.state.togglingShare ? <i className="fa fa-sync fa-spin fa-fw"></i> : <i className="fa fa-link fa-fw"></i>} {_("Create public link")}
+            </button>
+          </div> : ""}
+          <div className={"checkboxes " + (isPublic ? "" : "hide")}>
             <div className="checkbox">
               <label onClick={this.handleEnableSharing}>
                 {this.state.togglingShare ? 
@@ -206,8 +213,9 @@ class SharePopup extends React.Component{
                   type="checkbox" 
                   checked={isPublic}
                   onChange={() => {}}
-                  /> {_("Enabled")}
+                  /> {_("Public link")}
               </label>
+              <p className="help-block">{_("Anyone with the link can view the maps and 3D models and download the outputs. Untick to turn the link off.")}</p>
             </div>
             {isPublic ? <div className="checkbox last">
               <label onClick={this.handleAllowEdits}>
@@ -220,8 +228,9 @@ class SharePopup extends React.Component{
                   type="checkbox" 
                   checked={this.getObjProp('public_edit')}
                   onChange={() => {}}
-                  /> {_("Allow Edits")}
+                  /> {_("Allow edits")}
               </label>
+              <p className="help-block">{_("Anyone with the link can also change map overlays and the saved 3D view.")}</p>
             </div> : ""}
           </div>
           <div className={"share-links " + (isPublic ? "show" : "")}>
@@ -243,6 +252,7 @@ class SharePopup extends React.Component{
                   readOnly={true} 
                   />
               </label>
+              <p className="help-block">{_("Click the link to copy it.")}</p>
             </div>
             <div className={"form-group " + (this.state.showQR || this.state.linkControls.length === 0 ? "hide" : "")}>
             {this.state.linkControls.map((Ctrl, i) => 
@@ -250,7 +260,7 @@ class SharePopup extends React.Component{
                         sharePopup={this}
                       />)}
             </div>
-            <div className={"form-group " + (this.state.showQR ? "hide" : "")}>
+            <div className={"form-group " + (this.state.showQR || !SHOW_EMBED_CODE ? "hide" : "")}>
               <label>
                 {_("HTML iframe:")}
                 <ClipboardInput 
