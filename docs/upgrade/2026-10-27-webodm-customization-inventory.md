@@ -1451,9 +1451,14 @@ the workstream's issue on the fork.
 - **How:** Upstream file `app/models/task.py`: two fields marked `Fork (UX-34)`. The fork
   model `app/models/splat_run.py` gets `make_active`. Migration `0066_task_lifecycle` adds
   the three columns and keeps a database default of `true` on `make_active`, so rows
-  written by the previous release still insert.
-- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py)
-- **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema`. The migration number may
+  written by the previous release still insert. The fork module `app/services/tapis_jobs.py`
+  stores the job ID (written once, with `update_fields`), maps the Tapis status the node
+  reports to display states (FINISHED, CANCELLED and FAILED are final; BLOCKED is active; an
+  unknown status keeps its text; no status field means "status not available"), caches it
+  for `WO_TASK_STATUS_TTL_SECONDS`, and counts create attempts under a row lock. It reads
+  only the node's answers and never calls Tapis.
+- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py)
+- **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema` and `app.tests.test_tapis_jobs`. The migration number may
   collide with upstream's at upgrade time; renumber per UPGRADE-01.
 - **Upgrade disposition:** Unreviewed.
 
