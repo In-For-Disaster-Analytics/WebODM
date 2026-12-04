@@ -41,7 +41,7 @@ from .common import get_and_check_project, get_asset_download_filename, check_pr
 from .task_write_access import check_task_write_access  # fork (UX-02)
 from .task_node_ids import (can_see_node_ids, hide_node_ids, node_ids_of, strip_node_ids,  # fork (UX-31)
                             uuid_input_allowed, HIDDEN_ORDERING_FIELDS,
-                            lifecycle_enabled, add_tapis_fields)  # Fork (UX-36)
+                            lifecycle_enabled, add_tapis_fields, add_cancel_state)  # Fork (UX-36)
 from app.services import node_requests  # fork (UX-32)
 from .permissions import HasRequiredAllocation
 from .tags import TagsField
@@ -81,10 +81,13 @@ class TaskSerializer(serializers.ModelSerializer):
     def to_representation(self, obj):
         # Fork (UX-31): node identifiers only for users who can change the task
         data = super().to_representation(obj)
-        if not can_see_node_ids(self.context.get('request'), obj.project):
+        sees_ids = can_see_node_ids(self.context.get('request'), obj.project)
+        if not sees_ids:
             hide_node_ids(data, obj)
         elif lifecycle_enabled():  # Fork (UX-36): cached Lonestar6 status, read only
             add_tapis_fields(data, obj)
+        if lifecycle_enabled():  # Fork (UX-36): the state of a pending cancel, shown to every viewer
+            add_cancel_state(data, obj, sees_ids)
         return data
 
     def validate_uuid(self, value):
@@ -191,20 +194,27 @@ class TaskViewSet(viewsets.ViewSet):
         return [permission() for permission in permission_classes]
 
     def set_pending_action(self, pending_action, request, pk=None, project_pk=None, perms=('change_project', )):
-        try:
-            task = self.queryset.get(pk=pk, project=project_pk)
-            check_project_perms(request, task.project, perms)
-        except (ObjectDoesNotExist, ValidationError):
-            raise exceptions.NotFound()
+        # Fork (UX-34): the row is read under a lock, so a REMOVE that is pending cannot be
+        # replaced by another action that read the row before it (REMOVE wins over CANCEL)
+        with transaction.atomic():
+            try:
+                task = self.queryset.select_for_update(of=('self', )).get(pk=pk, project=project_pk)
+                check_project_perms(request, task.project, perms)
+            except (ObjectDoesNotExist, ValidationError):
+                raise exceptions.NotFound()
 
-        task.pending_action = pending_action
-        task.partial = False # Otherwise this will not be processed
-        if pending_action == pending_actions.RESTART:
-            # Whoever restarts a task runs it under their own Tapis identity
-            task.submitted_by = request.user
-        task.last_error = None
-        # update_fields: do not overwrite the request states the worker writes
-        task.save(update_fields=['pending_action', 'partial', 'submitted_by', 'last_error'])
+            if task.pending_action == pending_actions.REMOVE and pending_action != pending_actions.REMOVE:
+                return Response({'error': _("This task is being removed, so the request was not accepted.")},
+                                status=status.HTTP_409_CONFLICT)
+
+            task.pending_action = pending_action
+            task.partial = False # Otherwise this will not be processed
+            if pending_action == pending_actions.RESTART:
+                # Whoever restarts a task runs it under their own Tapis identity
+                task.submitted_by = request.user
+            task.last_error = None
+            # update_fields: do not overwrite the request states the worker writes
+            task.save(update_fields=['pending_action', 'partial', 'submitted_by', 'last_error'])
 
         # Process task right away
         worker_tasks.process_task.delay(task.id)
@@ -451,17 +461,25 @@ class TaskViewSet(viewsets.ViewSet):
         except (ObjectDoesNotExist, ValidationError):
             raise exceptions.NotFound()
 
+        data = self.resume_check(task)
+        if lifecycle_enabled():
+            # Fork (UX-34): true when POST would refuse, so the row can say why instead of offering it
+            data = dict(data, gated=self.resume_refused(task, data))
+        return Response(data)
+
+    def resume_check(self, task):
+        """What the node says about resuming this task, as the GET answers it (cached)."""
         if not task.has_tapis_node():
-            return Response({'resumable': False, 'reason': 'not_tapis'})
+            return {'resumable': False, 'reason': 'not_tapis'}
         if not task.uuid:
-            return Response({'resumable': False, 'reason': 'no_node_task'})
+            return {'resumable': False, 'reason': 'no_node_task'}
 
         cache_key = 'task-resume:{}:{}'.format(task.id, task.uuid)
         data = cache.get(cache_key)
         if data is None:
             info = task.processing_node.get_task_resume_info(task.uuid, task._get_tapis_jwt_token())
             if info is None:
-                return Response({'resumable': False, 'reason': 'unavailable'})
+                return {'resumable': False, 'reason': 'unavailable'}
 
             data = {
                 'resumable': bool(info.get('resumable')),
@@ -475,7 +493,17 @@ class TaskViewSet(viewsets.ViewSet):
             }
             cache.set(cache_key, data, self.RESUME_CACHE_SECONDS)
 
-        return Response(data)
+        return data
+
+    @staticmethod
+    def resume_refused(task, data):
+        """
+        Fork (UX-34): True when the node itself answered that the task cannot be resumed.
+        A task that is not on a Tapis node, has no node task, or whose check could not be
+        answered ('unavailable') is not refused here: the node and the task loop decide.
+        """
+        return bool(task.uuid and task.has_tapis_node() and
+                    data.get('resumable') is False and data.get('reason') != 'unavailable')
 
     def post_resume(self, request, pk, project_pk):
         try:
@@ -499,6 +527,12 @@ class TaskViewSet(viewsets.ViewSet):
         # id has nothing to restart, so it resumes from its parent's checkpoint instead.
         changed = []
         if task.uuid:
+            # Fork (UX-34): ask the node before any action is set; refuse with its reason
+            if lifecycle_enabled():
+                check = self.resume_check(task)
+                if self.resume_refused(task, check):
+                    return Response({'error': _("This task cannot be resumed."), 'reason': check.get('reason') or 'unknown'},
+                                    status=status.HTTP_409_CONFLICT)
             pending_action = pending_actions.RESTART
         elif task.parent_task_uuid:
             pending_action = pending_actions.RESUME

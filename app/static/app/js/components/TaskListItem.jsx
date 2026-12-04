@@ -28,6 +28,7 @@ import TaskRunStatus from './TaskRunStatus'; // fork (UX-36)
 import TaskNotices from '../classes/TaskNotices'; // fork (UX-36)
 import { unitSystem } from '../classes/Units';
 import { _, interpolate } from '../classes/gettext';
+import { reasonText } from '../classes/RestartAdvice'; // Fork (UX-34)
 
 class TaskListItem extends React.Component {
   static propTypes = {
@@ -68,6 +69,7 @@ class TaskListItem extends React.Component {
       showSplatsDialog: false,
       splatRun: null, // the in-progress LS6 training run, from a dedicated lightweight poll
       splatFailedRun: null, // Fork (UX-17): the newest run when it failed and is not dismissed
+      resumeCheck: null, // Fork (UX-34): the node's answer on resuming this task, read when the Restart menu opens
       lastUpdated: Date.now(), // Fork (UX-29, wait-4): when the row last refreshed successfully
       refreshFailures: 0, // Fork (UX-29, wait-4): consecutive failed refreshes
     }
@@ -165,11 +167,13 @@ class TaskListItem extends React.Component {
   // `statusExtraLines` and an optional block for `statusSecondary`; TaskStatus renders them
   // under the status.
   // Fork (UX-36): the Lonestar6 run state. Both render nothing unless the task JSON carries
-  // `tapis_state`, so a row without the new fields is unchanged. `cancelBoundExceeded` and
-  // `canceledByStaff` are not wired: no task field carries them yet (WP8/WP12/WP14).
+  // `tapis_state`, so a row without the new fields is unchanged. `cancelBoundExceeded` comes
+  // from `cancel_state`; `canceledByStaff` is not wired (WP14).
   statusExtraLines(){
     const task = this.state.task;
-    return TaskRunStatus.stateText(task) ? [<TaskRunStatus key="run-state" task={task} part="state" />] : [];
+    const cancelBoundExceeded = task.cancel_state === 'not_confirmed';
+    return TaskRunStatus.stateText(task, {cancelBoundExceeded}) ?
+      [<TaskRunStatus key="run-state" task={task} part="state" cancelBoundExceeded={cancelBoundExceeded} />] : [];
   }
 
   statusSecondary(){
@@ -346,9 +350,11 @@ class TaskListItem extends React.Component {
               });
             }
         })
-        .fail(() => {
+        .fail(jqXHR => {
+            // Fork (UX-34): a refused request (409) says why
+            const refusal = jqXHR && jqXHR.status === 409 && jqXHR.responseJSON && jqXHR.responseJSON.error;
             this.setState({
-              actionError: options.defaultError || _("Cannot complete operation."),
+              actionError: refusal || options.defaultError || _("Cannot complete operation."),
               actionButtonsDisabled: false
             });
         })
@@ -474,6 +480,16 @@ class TaskListItem extends React.Component {
         }})();
   }
 
+  // Fork (UX-34): read what the node says about resuming, for the Resume Processing item.
+  // The answer carries `gated` only when the server enforces it (flag on).
+  loadResumeCheck = () => {
+    const { task } = this.state;
+    if (!task.uuid || [statusCodes.CANCELED, statusCodes.FAILED].indexOf(task.status) === -1) return;
+    $.getJSON(`/api/projects/${task.project}/tasks/${task.id}/resume/`)
+      .done(json => this.setState({resumeCheck: json && typeof json === 'object' ? json : null}))
+      .fail(() => this.setState({resumeCheck: null}));
+  }
+
   getRestartSubmenuItems(){
     const { task } = this.state;
 
@@ -494,9 +510,14 @@ class TaskListItem extends React.Component {
     if (items.length > 0 && [statusCodes.CANCELED, statusCodes.FAILED].indexOf(task.status) !== -1){
         // Add resume "pseudo button" to help users understand
         // how to resume a task that failed for memory/disk issues.
+        // Fork (UX-34): when the server will refuse a resume (`gated`, flag on), say why instead
+        const check = this.state.resumeCheck;
+        const refused = !!(check && check.gated);
         items.unshift({
             label: _("Resume Processing"),
             icon: "fa fa-bolt",
+            disabled: refused,
+            note: refused ? interpolate(_("Not available: %(reason)s."), { reason: reasonText(check.reason) }) : null,
             onClick: this.genRestartAction(task.can_rerun_from[task.can_rerun_from.length - 1])
         });
     }
@@ -681,6 +702,7 @@ class TaskListItem extends React.Component {
 
           addActionButton(_("Restart"), "btn-primary", "glyphicon glyphicon-repeat", this.genRestartAction(rerunFrom, {confirm: _("Are you sure you want to restart this task?")}), {
             subItems: this.getRestartSubmenuItems(),
+            onOpen: this.loadResumeCheck, // Fork (UX-34)
             className: "pull-right"
           });
       }
@@ -717,7 +739,7 @@ class TaskListItem extends React.Component {
                             </button>);
               if (subItems.length > 0){
                   // The button expands sub items
-                  buttonHtml = (<button title={button.label} type="button" className={"btn btn-sm " + button.className} data-toggle="dropdown" disabled={disabled}>
+                  buttonHtml = (<button title={button.label} type="button" className={"btn btn-sm " + button.className} data-toggle="dropdown" disabled={disabled} onClick={button.options.onOpen}>
                         <i className={button.icon}></i>
                         <span className="hidden-xs hidden-sm">{button.label}</span>
                     </button>);
@@ -733,10 +755,11 @@ class TaskListItem extends React.Component {
                               disabled={disabled}
                               type="button"
                               className={"btn btn-sm dropdown-toggle "  + button.className}
+                              onClick={button.options.onOpen}
                               data-toggle="dropdown"><span className="caret"></span></button>,
                       <ul key="dropdown-menu" className="dropdown-menu">
-                        {subItems.map(subItem => <li key={subItem.label}>
-                            <a href="javascript:void(0);" onClick={subItem.onClick}><i className={subItem.icon + ' fa-fw '}></i>{subItem.label}</a>
+                        {subItems.map(subItem => <li key={subItem.label} className={subItem.disabled ? "disabled" : ""}>
+                            <a href="javascript:void(0);" onClick={subItem.disabled ? undefined : subItem.onClick} title={subItem.note || undefined}><i className={subItem.icon + ' fa-fw '}></i>{subItem.label}{subItem.note ? <small className="resume-note"> {subItem.note}</small> : null}</a>
                           </li>)}
                       </ul>]}
                   </div>);

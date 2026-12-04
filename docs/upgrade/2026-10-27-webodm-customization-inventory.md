@@ -1474,8 +1474,14 @@ the workstream's issue on the fork.
   normal completion; failed, declined, unknown → stays requested and is sent again);
   `cancel_view` gives the cancel state for display (requested, declined, failed, or not
   confirmed after `WO_TASK_CANCEL_BOUND_MINUTES`). Restart and resume forget the cached
-  status of the old job. With the flag off nothing changes.
-- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py), [app/services/node_requests.py](../../app/services/node_requests.py), [app/tests/test_task_cancel_lifecycle.py](../../app/tests/test_task_cancel_lifecycle.py)
+  status of the old job. With the flag off nothing changes. Task API (upstream
+  `app/api/tasks.py`, marked `Fork (UX-34)`): `set_pending_action` reads the row under
+  `select_for_update` and answers 409 to any other action while a REMOVE is pending (not
+  flag-gated: it stops a request from replacing a pending removal). With the flag on, POST
+  `/resume/` runs the same node check as GET `/resume/` (`resume_check`, one cache key) and
+  answers 409 with the node's reason when the task is not resumable; the GET answer then
+  carries `gated`, and the row's "Resume Processing" is disabled with the reason.
+- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py), [app/services/node_requests.py](../../app/services/node_requests.py), [app/tests/test_task_cancel_lifecycle.py](../../app/tests/test_task_cancel_lifecycle.py), [app/tests/test_task_lifecycle_api.py](../../app/tests/test_task_lifecycle_api.py)
 - **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema`, `app.tests.test_tapis_jobs` and
   `app.tests.test_task_process_writes`. When merging upstream's `process()`, every `self.save()`
   there must become a `save_worker_fields(...)` call again; a plain `save()` brings back lost cancels. The migration number may
@@ -1524,7 +1530,11 @@ the workstream's issue on the fork.
   `tapis_queue`, `tapis_submitted_at`, `tapis_last_checked_at`, `tapis_state` and
   `tapis_stale`. The status keys are absent, not null, when there is no cache entry or the
   node reports no status. No node call is made. With the flag off the task JSON has none of
-  these keys.
+  these keys. With the flag on, every viewer also gets `cancel_state` (requested, declined,
+  failed or not_confirmed) and `cancel_reason` (node IDs removed for users who cannot see
+  them) while a cancel is pending (`add_cancel_state`); the row then shows "Sign in to finish
+  cancel" or "Cancel did not go through: <reason>. Retrying." instead of "Cancel requested",
+  and "Could not confirm that the job stopped." after the bound.
 - **Source:** [app/static/app/js/components/TaskRunStatus.jsx](../../app/static/app/js/components/TaskRunStatus.jsx), [app/static/app/js/classes/TaskNotices.js](../../app/static/app/js/classes/TaskNotices.js), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/components/tests/TaskRunStatus.test.jsx](../../app/static/app/js/components/tests/TaskRunStatus.test.jsx), [app/static/app/js/classes/tests/TaskNotices.test.js](../../app/static/app/js/classes/tests/TaskNotices.test.js), [app/api/task_node_ids.py](../../app/api/task_node_ids.py), [app/api/tasks.py](../../app/api/tasks.py), [app/tests/test_task_tapis_fields.py](../../app/tests/test_task_tapis_fields.py)
 - **Upgrade checks:** Run the Jest suites `TaskRunStatus`, `TaskNotices` and `TaskListItem`, and
   `app.tests.test_task_tapis_fields`. Keep `tapis_job_id` and `create_attempts` in the
@@ -1572,3 +1582,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-34 adds the write discipline in `process()` (WP7); added UX-36 for the Lonestar6 run state in the task row and the completion notice (WP15, WP16).
 - 2026-12-04: UX-36 adds the read-only Lonestar6 job and status fields to the task API (WP12); the node ID hidden set (UX-31) also strips the job ID from error text for users without access.
 - 2026-12-04: UX-34 adds cancel reconciliation and status polling behind the lifecycle flag (WP8); UX-32 exposes the raw `/info` answer.
+- 2026-12-04: UX-34 adds the REMOVE guard and the resume gate (WP13, WP11 API and UI); UX-36 adds the cancel state to the task API and the row.

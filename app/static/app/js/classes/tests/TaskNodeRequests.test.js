@@ -30,4 +30,30 @@ describe('TaskNodeRequests.forTask (fork UX-32)', () => {
     expect(TaskNodeRequests.forTask({ status: 20, node_notice: 'request_declined' })[0].key).toBe('request_declined');
     expect(TaskNodeRequests.forTask({ status: 20, node_notice: 'other' })).toEqual([]);
   });
+
+  describe('cancel state (fork UX-36)', () => {
+    const base = { status: 20, cancel_requested_at: '2026-12-04T10:00:00Z' };
+    beforeEach(() => {
+      global.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+      window.interpolate = global.interpolate;
+    });
+
+    it('tells the user to sign in when the node declined the cancel', () => {
+      const [notice] = TaskNodeRequests.forTask(Object.assign({ cancel_state: 'declined' }, base));
+      expect(notice.key).toBe('cancelDeclined');
+      expect(notice.text).toBe('Sign in to Tapis to finish the cancel. The cancel stays requested.');
+    });
+
+    it('gives the node reason when the cancel failed, and says it is retried', () => {
+      const [notice] = TaskNodeRequests.forTask(Object.assign({ cancel_state: 'failed', cancel_reason: 'Tapis refused' }, base));
+      expect(notice.key).toBe('cancelFailed');
+      expect(notice.short).toBe('Cancel did not go through: Tapis refused. Retrying.');
+    });
+
+    it('keeps "Cancel requested" for a failure with no reason, requested and not confirmed', () => {
+      expect(TaskNodeRequests.forTask(Object.assign({ cancel_state: 'failed', cancel_reason: null }, base))[0].short).toBe('Cancel requested');
+      expect(TaskNodeRequests.forTask(Object.assign({ cancel_state: 'requested' }, base))[0].key).toBe('cancelNotConfirmed');
+      expect(TaskNodeRequests.forTask(Object.assign({ cancel_state: 'not_confirmed' }, base))[0].key).toBe('cancelNotConfirmed');
+    });
+  });
 });

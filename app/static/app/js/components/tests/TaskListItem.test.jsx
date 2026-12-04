@@ -309,4 +309,53 @@ describe('<TaskListItem />', () => {
       expect(status.prop('extraLines')).toEqual([]);
     });
   });
+
+  describe('cancel state and resume gate (fork UX-34, UX-36)', () => {
+    const running = { status: 20, processing_node: 1, import_url: '', options: [], cancel_requested_at: '2026-12-04T10:00:00Z' };
+    const stateTask = { tapis_state: 'queued', tapis_status: 'QUEUED' };
+
+    it('shows the declined and failed cancel in the row', () => {
+      expect(mount(Object.assign({ cancel_state: 'declined' }, running)).find(TaskStatus).prop('text')).toMatch(/Sign in to finish cancel/);
+      expect(mount(Object.assign({ cancel_state: 'failed', cancel_reason: 'no' }, running)).find(TaskStatus).prop('text'))
+        .toMatch(/Cancel did not go through: no\. Retrying\./);
+    });
+
+    it('passes cancelBoundExceeded to the run state when the cancel is not confirmed', () => {
+      const lines = mount(Object.assign({ cancel_state: 'not_confirmed' }, running, stateTask)).find(TaskStatus).prop('extraLines');
+      expect(lines.length).toBe(1);
+      expect(lines[0].props.cancelBoundExceeded).toBe(true);
+      const other = mount(Object.assign({ cancel_state: 'requested' }, running, stateTask)).find(TaskStatus).prop('extraLines');
+      expect(other.length).toBe(0);
+    });
+
+    const failed = { status: 30, processing_node: 1, import_url: '', compacted: false, uuid: 'u1', can_rerun_from: ['dataset', 'odm_dem'], options: [] };
+    const resumeItem = w => w.instance().getRestartSubmenuItems().find(i => i.label === 'Resume Processing');
+
+    it('offers Resume Processing as before until the server says it will refuse', () => {
+      const w = mount(failed);
+      expect(resumeItem(w).disabled).toBe(false);
+      w.setState({ resumeCheck: { resumable: false, reason: 'expired' } }); // no `gated`: flag off
+      expect(resumeItem(w).disabled).toBe(false);
+    });
+
+    it('disables Resume Processing with the reason when the check is gated', () => {
+      const w = mount(failed);
+      w.setState({ resumeCheck: { resumable: false, reason: 'expired', gated: true } });
+      const item = resumeItem(w);
+      expect(item.disabled).toBe(true);
+      expect(item.note).toBe('Not available: its checkpoint has expired.');
+    });
+
+    it('reads the check when the menu opens, only for a failed or canceled task with a node task', () => {
+      const getJSON = jest.spyOn($, 'getJSON').mockReturnValue({ done(f){ f({ resumable: false, reason: 'expired', gated: true }); return this; }, fail(){ return this; } });
+      const w = mount(failed);
+      w.instance().loadResumeCheck();
+      expect(getJSON).toHaveBeenCalledTimes(1);
+      expect(w.state('resumeCheck').gated).toBe(true);
+      getJSON.mockClear();
+      mount({ status: 40, uuid: 'u1' }).instance().loadResumeCheck();
+      mount({ status: 30, uuid: '' }).instance().loadResumeCheck();
+      expect(getJSON).not.toHaveBeenCalled();
+    });
+  });
 });

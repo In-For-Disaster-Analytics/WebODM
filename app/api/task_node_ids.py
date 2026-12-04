@@ -106,3 +106,21 @@ def add_tapis_fields(data, task):
         data[name] = entry.get(name)
     data['tapis_stale'] = bool(entry.get('stale'))
     return data
+
+
+def add_cancel_state(data, task, sees_ids):
+    """Fork (UX-36): add the state of a pending cancel to a serialized task (read only).
+
+    `cancel_state` is requested, declined, failed or not_confirmed; `cancel_reason` is the
+    node's reason for a failed cancel (None otherwise). Both are absent when no cancel is
+    pending. Every viewer gets them; users who cannot see node IDs get the reason with the
+    node IDs removed. The state is read from the database and the outcome cache, never from a node.
+    """
+    from app.services import node_requests
+    view = node_requests.cancel_view(task)
+    if view is None:
+        return data
+    data['cancel_state'] = view['state']
+    reason = view['reason']
+    data['cancel_reason'] = reason if sees_ids else strip_node_ids(reason, node_ids_of(task))
+    return data
