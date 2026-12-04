@@ -1366,8 +1366,8 @@ Deviations and choices made while building Release 1:
     `default: false` for it.
   - **Port 8000:** Compose publishes it on all interfaces, but it gave no answer from
     outside TACC, so `WO_NUM_PROXIES=2` went ahead. Binding it to 127.0.0.1
-    (`WO_PORT=127.0.0.1:8000`) would make that certain. Not done: it is a follow-up for
-    Will to decide.
+    (`WO_PORT=127.0.0.1:8000`) would make that certain. Not done. Will (2026-12-04): leave
+    it as it is, because the site works through nginx.
   - **Plugins:** GCP Interface and Diagnostic were turned off by setting
     `app_plugin.enabled` to false before the restart.
   - **Host nginx:** the live site file differs from `setup.sh`: it has extra `robots.txt`
@@ -1450,6 +1450,8 @@ Deviations and choices made while building Release 1:
   - "Textured model: not produced" on every 3D view without a mesh: "yes";
   - quality run time suggestion: "Soften the wording and cap it.";
   - create the user guide repo and turn on GitHub Pages: "yes".
+  - bind port 8000 to the host only: "we have access to webodm.tacc.utexas.edu and it
+    works why would i change anything?" (left as it is).
 
 ## Appendix A · Finding register
 
