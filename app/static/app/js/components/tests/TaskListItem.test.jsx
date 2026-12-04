@@ -3,6 +3,7 @@ import { shallow } from 'enzyme';
 import $ from 'jquery';
 import TaskListItem from '../TaskListItem';
 import TaskFailureAdvice from '../TaskFailureAdvice';
+import TaskStatus from '../TaskStatus';
 import createHistory from 'history/createBrowserHistory';
 const taskMock = require('../../tests/utils/MockLoader').load("task.json");
 
@@ -36,6 +37,47 @@ describe('<TaskListItem />', () => {
     const ok = mount({ status: 40 });
     ok.setState({ expanded: true });
     expect(ok.find(TaskFailureAdvice).exists()).toBe(false);
+  });
+
+  describe('status (WS1.8)', () => {
+    it('passes real progress to the status display for a running task (wait-2)', () => {
+      const status = mount({ status: 20, processing_node: 1, running_progress: 0.42 }).find(TaskStatus);
+      expect(status.prop('progress')).toBe(42);
+      expect(status.prop('shortText')).toBe('Processing');
+    });
+
+    it('passes no progress for a completed task and no refresh time (wait-2, wait-4)', () => {
+      const status = mount({ status: 40, processing_node: 1 }).find(TaskStatus);
+      expect(status.prop('progress')).toBeUndefined();
+      expect(status.prop('updatedAt')).toBeUndefined();
+    });
+
+    it('tracks the last refresh for a task that is still refreshing (wait-4)', () => {
+      const w = mount({ status: 20, processing_node: 1, running_progress: 0.1 });
+      expect(typeof w.find(TaskStatus).prop('updatedAt')).toBe('number');
+      expect(w.find(TaskStatus).prop('refreshFailures')).toBe(0);
+      w.setState({ refreshFailures: 2 });
+      expect(w.find(TaskStatus).prop('refreshFailures')).toBe(2);
+    });
+
+    it('gives phones a short word for a failed task (wait-5)', () => {
+      const status = mount({ status: 30, last_error: 'Tapis job failed: a very long error', processing_node: 1 }).find(TaskStatus);
+      expect(status.prop('shortText')).toBe('Failed');
+      expect(status.prop('type')).toBe('error');
+    });
+
+    it('lists Task ID once in the expanded row (recover-8)', () => {
+      const w = mount({ status: 40, processing_node: 1 });
+      w.setState({ expanded: true });
+      const labels = w.find('.info-table td strong').map(n => n.text());
+      expect(labels.filter(t => t === 'Task ID:')).toHaveLength(1);
+    });
+
+    it('has lifecycle extension points that add nothing yet', () => {
+      const w = mount({ status: 20, processing_node: 1 });
+      expect(w.find(TaskStatus).prop('extraLines')).toEqual([]);
+      expect(w.find(TaskStatus).prop('secondary')).toBeNull();
+    });
   });
 
   it('shows "v2 of <root>" for versions only', () => {

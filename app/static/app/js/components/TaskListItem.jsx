@@ -22,6 +22,7 @@ import Utils from '../classes/Utils';
 import PdfPopup from './PdfPopup';
 import TaskCancel from '../classes/TaskCancel'; // fork (UX-03)
 import TaskFailureAdvice from './TaskFailureAdvice'; // fork (UX-03)
+import TaskStatus from './TaskStatus'; // fork (UX-29)
 import { unitSystem } from '../classes/Units';
 import { _, interpolate } from '../classes/gettext';
 
@@ -64,6 +65,8 @@ class TaskListItem extends React.Component {
       showSplatsDialog: false,
       splatRun: null, // the in-progress LS6 training run, from a dedicated lightweight poll
       splatFailedRun: null, // Fork (UX-17): the newest run when it failed and is not dismissed
+      lastUpdated: Date.now(), // Fork (UX-29, wait-4): when the row last refreshed successfully
+      refreshFailures: 0, // Fork (UX-29, wait-4): consecutive failed refreshes
     }
 
     for (let k in props.data){
@@ -154,13 +157,25 @@ class TaskListItem extends React.Component {
       });
   }
 
+  // Fork (UX-29): extension points for the Lonestar6 job lifecycle (WS0.5/WS0.6): queue,
+  // submitted-at, "Cancel requested" and "needs Tapis login". Return lines (nodes) for
+  // `statusExtraLines` and an optional block for `statusSecondary`; TaskStatus renders them
+  // under the status.
+  statusExtraLines(){
+    return [];
+  }
+
+  statusSecondary(){
+    return null;
+  }
+
   refresh(){
     // Fetch
     this.refreshRequest = $.getJSON(`/api/projects/${this.state.task.project}/tasks/${this.state.task.id}/`, json => {
       if (json.id){
         let oldStatus = this.state.task.status;
 
-        this.setState({task: json, actionButtonsDisabled: false});
+        this.setState({task: json, actionButtonsDisabled: false, lastUpdated: Date.now(), refreshFailures: 0}); // Fork (UX-29, wait-4)
 
         // Update timer if we switched to running
         if (oldStatus !== this.state.task.status){
@@ -193,6 +208,7 @@ class TaskListItem extends React.Component {
         // Assume this has been deleted
         if (this.props.onDelete) this.props.onDelete(this.state.task.id);
       }else{
+        this.setState(s => ({refreshFailures: s.refreshFailures + 1})); // Fork (UX-29, wait-4)
         this.setAutoRefresh();
       }
     });
@@ -774,10 +790,7 @@ class TaskListItem extends React.Component {
                       <td><strong>{_("Disk Usage:")}</strong></td>
                       <td>{Utils.bytesToSize(task.size * 1024 * 1024)}</td>
                     </tr>}
-                    <tr>
-                      <td><strong>{_("Task ID:")}</strong></td>
-                      <td>{task.id}</td>
-                    </tr>
+                    {/* Fork (UX-30, recover-8): Task ID is listed once, at the top, with the copy link */}
                     {task.uuid ?
                     <tr>
                       <td><strong>{_("Processing UUID:")}</strong></td>
@@ -848,30 +861,39 @@ class TaskListItem extends React.Component {
     let statusIcon = statusCodes.icon(task.status);
 
     // @param type {String} one of: ['neutral', 'done', 'error']
-    const getStatusLabel = (text, type = 'neutral', progress = 100) => {
-      let color = 'rgba(255, 255, 255, 0.0)';
-      if (type === 'done') color = this.backgroundSuccessColor;
-      else if (type === 'error') color = this.backgroundFailedColor;
-      return (<div 
-            className={"status-label theme-border-primary " + type} 
-            style={{background: `linear-gradient(90deg, ${color} ${progress}%, rgba(255, 255, 255, 0) ${progress}%)`}}
-            title={text}><i className={statusIcon}></i><span> {text}</span></div>);
+    // @param progress {Number} 0-100 for a determinate bar, or undefined for none
+    // Fork (UX-29, wait-2, wait-4, wait-5): TaskStatus draws the label
+    const getStatusLabel = (text, type = 'neutral', progress, shortText) => {
+      let fillColor;
+      if (type === 'done') fillColor = this.backgroundSuccessColor;
+      else if (type === 'error') fillColor = this.backgroundFailedColor;
+      return (<TaskStatus
+            text={text}
+            shortText={shortText}
+            type={type}
+            icon={statusIcon}
+            fillColor={fillColor}
+            progress={progress}
+            updatedAt={this.shouldRefresh() ? this.state.lastUpdated : undefined}
+            refreshFailures={this.state.refreshFailures}
+            extraLines={this.statusExtraLines()}
+            secondary={this.statusSecondary()} />);
     }
 
     let statusLabel = "";
     let showEditLink = false;
 
     if (task.last_error){
-      statusLabel = getStatusLabel(task.last_error, 'error');
+      statusLabel = getStatusLabel(task.last_error, 'error', undefined, _("Failed"));
     }else if (!task.processing_node && !imported && this.props.hasPermission("change") && task.status !== statusCodes.COMPLETED){
-      statusLabel = getStatusLabel(_("Set a processing node"));
+      statusLabel = getStatusLabel(_("Set a processing node"), 'neutral', undefined, _("Set node"));
       statusIcon = "far fa-hourglass";
       showEditLink = true;
     }else if (task.partial && (!task.pending_action || (task.pending_action === pendingActions.RESIZE && !task.resize_progress))){
       statusIcon = "far fa-hourglass";
-      statusLabel = getStatusLabel(_("Waiting to start processing..."));
+      statusLabel = getStatusLabel(_("Waiting to start processing..."), 'neutral', undefined, _("Waiting"));
     }else{
-      let progress = 100;
+      let progress; // Fork (UX-29): only set while there is real progress to show
       let type = 'done';
 
       if (task.pending_action === pendingActions.RESIZE){
@@ -890,7 +912,9 @@ class TaskListItem extends React.Component {
         statusIcon = 'fa fa-cog fa-spin fa-fw';
       }
 
-      statusLabel = getStatusLabel(status, type, progress);
+      // Fork (UX-29, wait-5): one word for phones
+      const shortText = task.pending_action !== null ? _("Working") : (task.status === null ? _("Sending") : status);
+      statusLabel = getStatusLabel(status, type, progress, shortText);
     }
 
     const taskActions = [];

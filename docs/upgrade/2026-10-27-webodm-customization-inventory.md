@@ -96,6 +96,8 @@ Navigation (stable IDs):
 - [UX-26 — Project list item: "Hide" for a shared project](#ux-26)
 - [UX-27 — About page: TACC/DSO identity, help and source links](#ux-27)
 - [UX-28 — Guided GCP workspace: 404 without access](#ux-28)
+- [UX-29 — Task status display: progress, freshness, phones](#ux-29)
+- [UX-30 — Task row: Task ID once, advice below the details](#ux-30)
 
 <a id="auth-01"></a>
 
@@ -773,8 +775,8 @@ the workstream's issue on the fork.
 ### UX-03 — Task list item (umbrella)
 
 - **State:** Partly present. Release 1 region 1 is in place (WS0.2, issue #62). Region 2
-  is in place (Release 2, WS1.1). Region 3 is in place (Release 2, WS1.2). Later regions
-  are planned for Release 2 (WS0.5, WS0.6 and WS1.7).
+  is in place (Release 2, WS1.1). Region 3 is in place (Release 2, WS1.2). Region 4 (WS1.8) is in
+  place, see UX-29 and UX-30. Later regions are planned for Release 2 (WS0.5, WS0.6).
 - **What it does:** (1) Cancel asks first and says what is lost. For a task that runs
   through Tapis (it has `tapis-*` options), it names the Lonestar6 job and the place in the
   queue. Cancel is styled as a default button, not a primary one. In the ⋯ menu it moved
@@ -1242,6 +1244,55 @@ the workstream's issue on the fork.
 - **Upgrade checks:** Run the Guided GCP tests ("without access").
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-29"></a>
+
+### UX-29 — Task status display: progress, freshness, phones
+
+- **State:** Present (Release 2, WS1.8). Part of the UX-03 umbrella (region 4); kept apart
+  because the display is a new fork component.
+- **What it does:** The status label of a task row shows the % as text and a progress bar
+  with `role="progressbar"`, `aria-valuenow` and a name. A polite live region announces
+  status changes. A row that still refreshes says "Updated 2 min ago"; after two failed
+  refreshes, or when the last good refresh is over a minute old, it says "Not updating.
+  Last updated ..." and announces it. On phones (576 px and below) the label keeps a short
+  status word ("Processing", "Failed", "Waiting") plus the %. The component takes optional
+  `extraLines` and `secondary` props, for the Lonestar6 job lifecycle work (queue,
+  submitted-at, "Cancel requested", "needs Tapis login") to plug into.
+- **Why:** Audit findings wait-2 (progress was a pale fill with no text or ARIA), wait-4
+  (a row looked live when it was stale) and wait-5 (an icon only on phones).
+- **How:** Upstream file `TaskListItem.jsx`, each change marked `Fork (UX-29, ...)`: the
+  `TaskStatus` import; `lastUpdated` and `refreshFailures` state, set in `refresh()`;
+  `getStatusLabel` now returns `<TaskStatus>`; the progress is passed only while it is real;
+  and the empty `statusExtraLines()` and `statusSecondary()` methods, which are the plug-in
+  points. The component is `components/TaskStatus.jsx`. Its text sits in a wrapper div so
+  upstream's `.status-label > span {display: none}` phone rule in `css/TaskListItem.scss`
+  does not hide it; that file is unchanged. Styles are in `fork.css` under "WS1.8".
+- **Source:** [app/static/app/js/components/TaskStatus.jsx](../../app/static/app/js/components/TaskStatus.jsx), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/css/fork.css](../../app/static/app/css/fork.css), [app/static/app/js/components/tests/TaskStatus.test.jsx](../../app/static/app/js/components/tests/TaskStatus.test.jsx), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
+- **Upgrade checks:** If upstream changes `getStatusLabel` or the status label markup,
+  re-point the call. `TaskStatus.test.jsx`, the "status (WS1.8)" tests in
+  `TaskListItem.test.jsx` and browser check group `ws18`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-30"></a>
+
+### UX-30 — Task row: Task ID once, advice below the details
+
+- **State:** Present (Release 2, WS1.8). Part of the UX-03 umbrella (region 4).
+- **What it does:** The expanded row lists Task ID once, with the copy link. The failure
+  advice, and the HPC access box in it, sits below the task details in normal flow instead
+  of beside them.
+- **Why:** Audit finding recover-8: the box was squeezed beside, and on narrow screens over,
+  the details, and Task ID was listed twice.
+- **How:** Upstream file `TaskListItem.jsx`: the second Task ID row is removed, replaced by
+  a `Fork (UX-30, recover-8)` comment. `fork.css` ("WS1.8") sets `clear: both` and
+  `width: 100%` on `.expanded-panel .task-failure-advice`. The same commit closes two
+  unclosed rules in `fork.css` (WS1.3 and WS1.4 blocks), which had swallowed the later rules
+  in the browser.
+- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/css/fork.css](../../app/static/app/css/fork.css).
+- **Upgrade checks:** Browser check group `ws18` ("recover-8"), and the "lists Task ID once"
+  test in `TaskListItem.test.jsx`.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -1271,3 +1322,4 @@ the workstream's issue on the fork.
 - 2026-12-04: Added UX-18 for the no-usable-nodes message in the edit task form (WS1.3).
 - 2026-12-04: Added UX-20 and UX-21, extended UX-06 and UX-07, and marked MAP-01 removed, for WS1.4 (outputs and viewers).
 - 2026-12-04: Added UX-24 to UX-28 for navigation and system pages: staff-only nodes, hidden Embeddings, Help and HPC access, error pages, "Hide", the About page and the Guided GCP 404 (WS1.5).
+- 2026-12-04: Added UX-29 and UX-30 for the task status display, the single Task ID and the advice layout (WS1.8); closed two unclosed rules in `fork.css`.

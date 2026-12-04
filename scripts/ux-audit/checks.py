@@ -1198,6 +1198,81 @@ def ws16_contrast():
         check('gcp-7 axe finds no unlabelled field or empty listbox', not ids & {'label', 'aria-required-children'}, sorted(ids))
 
 
+# --- WS1.8: status you can see ------------------------------------------------
+
+def ws18_progress():
+    with browser('researcher') as page:
+        row = open_task(page, 'Creek bed elevation')
+        bar = row.locator('[role="progressbar"]').first
+        bar.wait_for(timeout=8000)
+        check('wait-2 a running task has a progressbar with aria-valuenow',
+              bar.get_attribute('aria-valuenow') == '42' and bar.get_attribute('aria-valuemin') == '0'
+              and bar.get_attribute('aria-valuemax') == '100', bar.evaluate('e => e.outerHTML'))
+        check('wait-2 the progressbar has a name', bool(bar.get_attribute('aria-label')))
+        check('wait-2 the % is shown as text', '42%' in row.locator('.fork-status-percent').inner_text())
+        live = row.locator('.fork-task-status [aria-live="polite"]')
+        check('wait-2 a polite live region carries the status', live.count() == 1 and 'Processing' in live.inner_text())
+        violations = [v for v in axe(page, 'ws18-status', '.task-list-item', out=OUT_CHECKS)
+                      if v['id'].startswith('aria-') or v['id'] in ('color-contrast', 'role-img-alt')
+                      if any('fork-task-status' in smp['target'] or 'status-label' in smp['target'] for smp in v['samples'])]
+        check('wait-2 axe finds no ARIA or contrast problem in the status', not violations, violations)
+        fill = bar.locator('span').bounding_box()
+        track = bar.bounding_box()
+        check('wait-2 the bar fill is about 42% of the track',
+              fill and track and abs(fill['width'] / track['width'] - 0.42) < 0.03, (fill, track))
+        shot(page, 'ws18-progress', selector='.task-list-item:has(.fork-status-bar)', out=OUT_CHECKS)
+
+
+def ws18_stale():
+    with browser('researcher') as page:
+        ref = seed()['tasks']['running']
+        page.route('**/api/projects/{}/tasks/{}/'.format(ref['project'], ref['task']), lambda r: r.abort())
+        row = open_task(page, 'Creek bed elevation')
+        updated = row.locator('.fork-status-updated')
+        check('wait-4 a refreshing row says when it was updated', 'Updated' in updated.inner_text(), updated.inner_text())
+        page.wait_for_timeout(9000)
+        check('wait-4 a row whose refreshes keep failing says it is not updating',
+              'Not updating' in updated.inner_text() and 'stale' in (updated.get_attribute('class') or ''),
+              updated.inner_text())
+        check('wait-4 the stale state is announced', 'Not updating' in row.locator('[aria-live="polite"]').inner_text())
+        shot(page, 'ws18-stale', selector='.task-list-item:has(.fork-status-updated.stale)', out=OUT_CHECKS)
+    with browser('researcher') as page:
+        row = open_task(page, 'Ridge north')
+        check('wait-4 a completed row shows no refresh time', row.locator('.fork-status-updated').count() == 0)
+
+
+def ws18_phone():
+    with browser('researcher', viewport=(400, 900), mobile=True) as page:
+        open_project(page)
+        for task, word in (('Creek bed elevation', 'Processing'), ('South slope', 'Queued'),
+                           ('East burn scar', 'Failed'), ('Ridge north', 'Completed')):
+            row = page.locator('.task-list-item', has=page.locator('.name-link', has_text=task)).first
+            label = row.locator('.status-label').first
+            text = label.inner_text().strip()
+            check('wait-5 on a phone ' + task + ' keeps a status word', word in text, text)
+        row = page.locator('.task-list-item', has=page.locator('.name-link', has_text='Creek bed elevation')).first
+        check('wait-5 on a phone the % is still shown', '42%' in row.locator('.status-label').inner_text())
+        box = row.locator('.fork-task-status').bounding_box()
+        check('wait-5 on a phone the status fits its column', box and box['x'] >= 0 and box['x'] + box['width'] <= 400, box)
+        shot(page, 'ws18-phone', selector='.task-list-item:has(.fork-status-bar)', out=OUT_CHECKS)
+
+
+def ws18_hpc_box():
+    for width in (1440, 1000, 400):
+        with browser('researcher', viewport=(width, 900), hpc=HPC_MISSING) as page:
+            row = open_task(page, 'West plots')
+            box = row.locator('.hpc-access-banner')
+            box.wait_for(timeout=8000)
+            table = row.locator('.info-table').bounding_box()
+            b = box.bounding_box()
+            check('recover-8 at {}px the HPC box is below the task details, not beside or over them'.format(width),
+                  b['y'] >= table['y'] + table['height'] - 1, (b, table))
+            labels = row.locator('.info-table td strong').all_inner_texts()
+            check('recover-8 at {}px Task ID is listed once'.format(width), labels.count('Task ID:') == 1, labels)
+            if width == 1000:
+                shot(page, 'ws18-hpc-box', selector='.task-list-item:has(.hpc-access-banner)', out=OUT_CHECKS)
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
@@ -1207,6 +1282,7 @@ GROUPS = {
     'ws11': [ws11_zoom, ws11_colours, ws11_focus_ring, ws11_icon_names],
     'ws13': [ws13_new_wizard, ws13_no_nodes, ws13_edit, ws13_edit_full_restart],
     'ws14': [ws14_export_default, ws14_measure, ws14_fullscreen, ws14_map_types, ws14_missing_mesh, ws14_load_failures],
+    'ws18': [ws18_progress, ws18_stale, ws18_phone, ws18_hpc_box],
     'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about],
     'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,
              ws16_viewer_focus, ws16_map_markers, ws16_names_and_polish, ws16_contrast],

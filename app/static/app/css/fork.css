@@ -183,6 +183,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .alert .no-nodes-admin summary {
     cursor: pointer;
     color: var(--fork-muted);
+}
 /* WS1.4 — outputs and viewers */
 
 /* Notice over the map or the 3D view (ViewNotice.jsx, view-8) */
@@ -203,6 +204,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .model-type-selector .btn[disabled] {
     cursor: not-allowed;
     font-style: italic;
+}
 /* WS1.5 — navigation and system pages */
 .fork-error-page {
     max-width: 640px;
@@ -236,4 +238,69 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .fork-about-help li {
     margin-bottom: 4px;
+}
+
+/* WS1.8 — status you can see */
+/*
+ * Task status (wait-2, wait-4, wait-5). The component is TaskStatus.jsx. The text sits in a
+ * wrapper div so upstream's phone rule `.status-label > span {display: none}` does not hide
+ * it; phones get the short word instead of the full text.
+ */
+.fork-task-status {
+    flex: 1;
+    min-width: 0;
+    margin-right: 16px;
+}
+.fork-task-status .status-label {
+    margin-right: 0;
+    overflow-wrap: anywhere;
+}
+.fork-task-status .fork-status-text {
+    display: inline;
+}
+.fork-task-status .fork-status-short {
+    display: none;
+}
+.fork-status-bar {
+    height: 6px;
+    margin-top: 2px;
+    border-radius: 3px;
+    background: var(--fork-secondary-bg);
+    overflow: hidden;
+}
+.fork-status-bar > span {
+    display: block;
+    height: 100%;
+    background: var(--fork-success);
+}
+.fork-status-updated,
+.fork-status-line {
+    margin-top: 2px;
+    font-size: 80%;
+    color: var(--fork-muted);
+}
+.fork-status-updated.stale {
+    color: var(--fork-warning);
+    font-weight: bold;
+}
+.fork-status-secondary {
+    margin-top: 4px;
+    font-size: 85%;
+}
+@media screen and (max-width: 576px) {
+    .fork-task-status {
+        margin-right: 4px;
+    }
+    .fork-task-status .fork-status-full {
+        display: none;
+    }
+    .fork-task-status .fork-status-short {
+        display: inline;
+    }
+}
+/* The failure advice (and the HPC access box in it) sits below the task details in normal
+   flow instead of floating beside them (recover-8) */
+.expanded-panel .task-failure-advice {
+    clear: both;
+    width: 100%;
 }
