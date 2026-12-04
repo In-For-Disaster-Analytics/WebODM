@@ -478,9 +478,19 @@ def build_remote_resources(task, request=None):
     return resources
 
 
+# One publish per task at a time: Confirm takes this lock in the cache and the
+# apply job releases it. The timeout outlasts the job's agent request (120 s),
+# so a lost worker frees the task by itself.
+PUBLISH_LOCK_SECONDS = 15 * 60
+
+
+def publish_lock_key(task_id):
+    return f'ckan_publish_lock_{task_id}'
+
+
 # ── Celery task (must be fully self-contained) ────────────────────────────────
 
-def apply_ckan_publish(task_id, thread_id, user_id):
+def apply_ckan_publish(task_id, thread_id, user_id, lock_key=None):
     """
     Called by Celery via run_function_async. Must be fully self-contained —
     run_function_async serialises only this function's source via eval_async.
@@ -492,6 +502,9 @@ def apply_ckan_publish(task_id, thread_id, user_id):
     pages; the agent registers them without fetching them. So the task is made
     public only once CKAN has the dataset, and a failed publish leaves the
     task's visibility as it was.
+
+    `lock_key` is the cache lock Confirm took (publish_lock_key); it is
+    released when the job ends.
     """
     from app.plugins.data_store import GlobalDataStore
     from app.models import Task
@@ -604,11 +617,20 @@ def apply_ckan_publish(task_id, thread_id, user_id):
 
     except Exception as e:
         _logger.exception('CKAN apply failed for task %s', task_id)
+        if isinstance(e, requests.exceptions.RequestException):
+            # Its text names the agent's internal address; the log keeps it.
+            error = 'The publishing agent could not be reached or returned an error. Try again later.'
+        else:
+            error = str(e)
         _set_status({
             'status': 'error',
             'phase': 'failed',
             'message': '',
             'ckan_url': '',
             'thread_id': thread_id,
-            'error': str(e),
+            'error': error,
         })
+    finally:
+        if lock_key:
+            from django.core.cache import cache
+            cache.delete(lock_key)

@@ -161,7 +161,7 @@ production admin changes a release needs are made in the same deploy window.
 
 | Release | What the PR contains | Same deploy window | Exit criteria |
 |---|---|---|---|
-| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame header (WS0.3). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
+| 1 · Safety | This spec; the audit harness; WS0.1–WS0.4 (Phase 0) | The nginx frame header (WS0.3). node-odx-1 taken out of service (WS0.4). GCP Interface and Diagnostic disabled (nav-6), using the webapp restart the deploy already does. `WO_NUM_PROXIES=2`, after a look-only check of the live proxy chain. | The security review signs off. Per-role checks pass (owner, editor, viewer, other signed-in user, anonymous). The changed screens pass a look-only production check. The merge rehearsal runs afterwards. |
 | 2 · Truthful states and quick wins | The lifecycle spec; WS0.5–WS0.6 behind a feature flag (Phase 0b); WS1.1–WS1.9 (Phase 1) | The migration. The Theme link colour. | The lifecycle spec is approved before its code is written. An axe re-scan of the 10 audited views on the local stack and of the production dashboard shows 0 `meta-viewport` violations (A11Y-1), and 0 `color-contrast` nodes whose colours are one of the five STYLE-1 pairs, compared with the baseline in the Test plan. A keyboard walk-through of the dashboard, the wizard and the 2D map shows a visible focus ring on every focusable control (A11Y-2; axe cannot test this). With the flag on for a week, no task stays in "Cancel requested" past its bound. DSO-Architecture documents the new API fields. The user guide is published. |
 | 3 · Streamline and foundation | WS2.1–WS2.5 (Phase 2). The theme token spec and WS3.1 (Phase 3), if the merge rehearsal shows an acceptable conflict cost. | — | Every remaining ID is closed, or deferred with a reason. If WS3.1 ships: the token spec is approved, plugins use the tokens, and the Theme form warns about pairs below 4.5:1. |
 
@@ -1205,6 +1205,22 @@ Deviations and choices made while building Release 1:
   "SplatsDialog offers Train on LS6 when enabled and shows run progress". Both also fail
   on the base commit. WS0.2 fixed the Jest test: its selector matched a button that no
   longer exists.
+- **Security review of WS0.1 (2026-12-04).** No critical or high findings. Fixed on the
+  branch, in a separate commit:
+  - signed-out rate limits now use the address the nearest trusted proxy saw
+    (`WO_NUM_PROXIES`, default 1; production needs 2, set in the deploy window);
+  - `publish-status` no longer returns the conversation's identifiers, and only editors
+    get the error text;
+  - a task is published once at a time (a cache lock from Confirm to the end of the job;
+    409 while held);
+  - errors from requests to the publishing agent no longer show its address;
+  - a plugin listener that throws still replies (UX-10).
+
+  The other findings were reported to Will outside the repo, because the fork is public.
+- **Behaviour change to announce with Release 1 (SEC-6).** Other websites' scripts can no
+  longer read WebODM responses, public tiles included, unless their origin is listed in
+  `WO_CORS_ALLOWED_ORIGINS`. Embedding a public map in an iframe and desktop clients such
+  as QGIS are not affected.
 - **WS0.2, double-click (setup-1).** Start was already rendered only on Review. The
   double-click submitted because Next became Start in the same place. The fix that
   matters is the guard: Next, Back, Start and Save ignore clicks for 400 ms after a step

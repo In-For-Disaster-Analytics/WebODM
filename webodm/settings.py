@@ -376,6 +376,13 @@ REST_FRAMEWORK = {
   'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
 }
 
+# Fork (UX-09): rate limits identify signed-out callers by address. Unless DRF knows
+# how many proxies append to X-Forwarded-For, it uses the whole header, which the
+# caller can change on every request. WO_NUM_PROXIES is that number: 1 for WebODM's
+# own nginx (the default), 2 behind a host nginx as on webodm.tacc.utexas.edu. Too
+# low is safe (signed-out callers then share one limit); too high trusts the caller.
+REST_FRAMEWORK['NUM_PROXIES'] = int(os.environ.get('WO_NUM_PROXIES') or 1)
+
 # Project list: "failed" task counts and the "active work" filter only include
 # failed tasks created within this many days (Task has no failure timestamp)
 PROJECT_LIST_FAILED_WINDOW_DAYS = 7

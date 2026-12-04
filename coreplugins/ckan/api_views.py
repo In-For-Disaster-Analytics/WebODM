@@ -3,6 +3,7 @@ from datetime import datetime
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -15,6 +16,13 @@ from . import publisher
 
 logger = logging.getLogger('app.logger')
 ds = GlobalDataStore('ckan')
+
+# Request errors name the agent's internal address, so callers get this; the log has the detail.
+AGENT_UNAVAILABLE = 'The publishing agent is unavailable. Try again later.'
+# Fields of the status record that anyone who can view the task may read.
+STATUS_FIELDS = ('status', 'phase', 'message', 'ckan_url', 'error', 'timestamp')
+# Editors also see how the last publish changed the task.
+EDITOR_STATUS_FIELDS = STATUS_FIELDS + ('owner_org', 'was_public', 'made_public')
 
 
 def _status_key(task_id):
@@ -31,6 +39,18 @@ def _agent_available():
 
 def _now():
     return datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _publishing(task):
+    """True while a confirmed publish of this task is running."""
+    return cache.get(publisher.publish_lock_key(task.id)) is not None
+
+
+def _busy():
+    return Response(
+        {'error': 'This task is being published. Wait for that to finish, then try again.'},
+        status=status.HTTP_409_CONFLICT,
+    )
 
 
 def _conversation_error(task, thread_id, user):
@@ -72,6 +92,10 @@ class ChatStartView(TaskView):
                 {'error': 'Only completed tasks can be published to CKAN.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        # A new conversation would replace the one whose publish is running.
+        if _publishing(task):
+            return _busy()
 
         try:
             jwt = publisher.get_user_tapis_jwt(request.user)
@@ -149,7 +173,7 @@ class ChatStartView(TaskView):
                     pass
             logger.exception('CKAN: agent start request failed (body: %s)', _body)
             return Response(
-                {'error': f'Agent unavailable: {e}'},
+                {'error': AGENT_UNAVAILABLE},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -200,6 +224,8 @@ class ChatMessageView(TaskView):
         error = _conversation_error(task, thread_id, request.user)
         if error:
             return error
+        if _publishing(task):
+            return _busy()
 
         try:
             jwt = publisher.get_user_tapis_jwt(request.user)
@@ -252,7 +278,7 @@ class ChatMessageView(TaskView):
                 current_record['timestamp'] = _now()
                 ds.set_json(_status_key(task.id), current_record)
             return Response(
-                {'error': f'Agent unavailable: {e}'},
+                {'error': AGENT_UNAVAILABLE},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -302,6 +328,11 @@ class ChatConfirmView(TaskView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Taken atomically, so a double click or a second editor cannot publish twice.
+        lock_key = publisher.publish_lock_key(task.id)
+        if not cache.add(lock_key, request.user.id, timeout=publisher.PUBLISH_LOCK_SECONDS):
+            return _busy()
+
         record = ds.get_json(_status_key(task.id), {})
         ds.set_json(_status_key(task.id), {
             'status': 'publishing',
@@ -315,7 +346,11 @@ class ChatConfirmView(TaskView):
             'timestamp': _now(),
         })
 
-        run_function_async(publisher.apply_ckan_publish, str(task.id), thread_id, request.user.id)
+        try:
+            run_function_async(publisher.apply_ckan_publish, str(task.id), thread_id, request.user.id, lock_key)
+        except Exception:
+            cache.delete(lock_key)
+            raise
 
         return Response(
             {'status': 'publishing', 'message': 'Publishing to CKAN…'},
@@ -324,7 +359,11 @@ class ChatConfirmView(TaskView):
 
 
 class PublishStatusView(TaskView):
-    """Return the current publish state for this task."""
+    """Return the current publish state for this task.
+
+    Anyone who can view the task may read it, so the conversation's identifiers
+    are never returned, and the error text only to editors.
+    """
 
     def get(self, request, pk=None):
         task = self.get_and_check_task(request, pk)
@@ -332,7 +371,6 @@ class PublishStatusView(TaskView):
         record = ds.get_json(_status_key(task.id), {
             'status': 'idle',
             'ckan_url': task.ckan_url or '',
-            'thread_id': '',
             'error': '',
         })
 
@@ -340,4 +378,9 @@ class PublishStatusView(TaskView):
         if task.ckan_url and not record.get('ckan_url'):
             record['ckan_url'] = task.ckan_url
 
-        return Response(record)
+        editor = request.user.has_perm('change_project', task.project)
+        fields = EDITOR_STATUS_FIELDS if editor else STATUS_FIELDS
+        result = {k: record[k] for k in fields if k in record}
+        if not editor and result.get('error'):
+            result['error'] = 'Publishing failed.'
+        return Response(result)

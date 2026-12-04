@@ -54,11 +54,15 @@ export default class ApiFactory{
         }else{
           // Callback
           this.events.addListener(`${api.namespace}::${eventName}`, args => {
-            const response = {
-              result: callbackOrDeps(args),
-              placeholder: args._placeholder
-            };
-            emitResponse(response);
+            // Fork (UX-10): a listener that throws still replies, like one whose
+            // dependency fails to load, and does not stop the other listeners
+            let result;
+            try{
+              result = callbackOrDeps(args);
+            }catch(e){
+              console.error(`${api.namespace}::${eventName}`, e);
+            }
+            emitResponse({result, placeholder: args._placeholder});
           });
         }
       }

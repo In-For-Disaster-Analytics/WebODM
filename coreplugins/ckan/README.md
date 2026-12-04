@@ -34,6 +34,10 @@ All configuration is via environment variables in `.env` or your Docker Compose 
 
 A conversation belongs to the user who started it. `chat/message` and `chat/confirm` answer 403 for another user's `thread_id`, or for an older one after the panel was reopened.
 
+A task is published once at a time. `chat/confirm` takes a lock that the Celery task releases when it ends (or after 15 minutes, if a worker is lost). While it is held, `chat/start`, `chat/message` and `chat/confirm` answer 409.
+
+Errors from requests to the agent are reported as "The publishing agent is unavailable"; the WebODM log has the details, which include the agent's address.
+
 On re-publish, the previously used CKAN `owner_org` is remembered in the plugin data store so the agent skips the org-selection step.
 
 ## Assets registered in CKAN
@@ -46,7 +50,9 @@ The CKAN links only work for people who are not signed in if the task is public.
 
 - For a private task, `chat/confirm` needs `make_public: true` in its body; the panel sends it when the user ticks the box. Without it the call answers 400.
 - The task is made public only after CKAN returns the dataset URL. If publishing fails, the task keeps the visibility it had.
-- The publish status record (`publish-status`) notes `was_public` and `made_public`, so you can tell whether this publish changed the task.
+- `publish-status` tells users with edit rights `was_public` and `made_public`, so they can tell whether this publish changed the task.
+
+`publish-status` can be read by anyone who can view the task, including visitors to a public task. They get the state, message and dataset URL; the error text (only "Publishing failed.") and the organisation are for users with edit rights. The conversation's `thread_id` and its owner are never returned.
 - Unpublishing does not exist yet; to take the links down, turn off the task's public link in Share.
 
 Publishable asset types: orthophoto, DSM, DTM, point cloud (LAZ/LAS/PLY), textured model (ZIP), processing report (PDF), and all-outputs archive. Intermediate files (cameras.json, shots.geojson, etc.) are excluded. Two HTML viewer links (Web Map Viewer, 3D Model Viewer) are also registered.

@@ -244,6 +244,8 @@ class TestChatConfirmView(BootTestCase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
     def _confirm(self, task, **data):
+        from django.core.cache import cache
+        self.addCleanup(cache.delete, publisher.publish_lock_key(task.id))
         with override_settings(WO_DSO_AGENT_URL=AGENT_URL):
             with patch('coreplugins.ckan.api_views.run_function_async') as mock_async:
                 res = self.client.post(
@@ -465,3 +467,130 @@ class TestCkanUrlReadOnly(BootTestCase):
         )
         task.refresh_from_db()
         self.assertNotEqual(task.ckan_url, 'https://attacker.com/fake')
+
+
+class TestOnePublishAtATime(BootTestCase):
+    """Confirm takes a lock that the apply job releases, so a double click or a
+    second editor cannot publish twice or replace the running conversation."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        self.cache = cache
+        self.client = APIClient()
+        self.user = User.objects.get(username='testuser')
+        self.client.force_authenticate(user=self.user)
+        self.task = _make_completed_task(self.user, public=True)
+        self.lock = publisher.publish_lock_key(self.task.id)
+        self.addCleanup(cache.delete, self.lock)
+        _start_conversation(self.task, self.user)
+
+    def _post(self, route, **data):
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.requests.post') as mock_post, \
+             patch('coreplugins.ckan.api_views.publisher.get_user_tapis_jwt', return_value='fake-jwt'), \
+             patch('coreplugins.ckan.api_views.run_function_async') as mock_async:
+            res = self.client.post(f'/api/plugins/ckan/task/{self.task.id}/{route}',
+                                   data=data, format='json')
+        return res, mock_post, mock_async
+
+    def test_a_second_confirm_is_refused_while_publishing(self):
+        res, _, mock_async = self._post('chat/confirm', thread_id='thread-abc')
+        self.assertEqual(res.status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(mock_async.call_args[0][-1], self.lock)
+
+        res, _, mock_async = self._post('chat/confirm', thread_id='thread-abc')
+        self.assertEqual(res.status_code, status.HTTP_409_CONFLICT)
+        mock_async.assert_not_called()
+
+    def test_start_and_message_are_refused_while_publishing(self):
+        self.cache.add(self.lock, self.user.id, timeout=60)
+        for route in ('chat/start', 'chat/message'):
+            res, mock_post, _ = self._post(route, thread_id='thread-abc', message='x')
+            self.assertEqual(res.status_code, status.HTTP_409_CONFLICT, route)
+            mock_post.assert_not_called()
+        record = _store().get_json(f'task_{self.task.id}_ckan_publish', {})
+        self.assertEqual(record['thread_id'], 'thread-abc')
+
+    def test_confirm_works_again_once_the_job_released_the_lock(self):
+        self._post('chat/confirm', thread_id='thread-abc')
+        self.cache.delete(self.lock)
+        res, _, _ = self._post('chat/confirm', thread_id='thread-abc')
+        self.assertEqual(res.status_code, status.HTTP_202_ACCEPTED)
+
+    def test_agent_errors_do_not_reveal_its_address(self):
+        import requests
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.requests.post',
+                   side_effect=requests.exceptions.ConnectionError(f'{AGENT_URL}/v1 refused')), \
+             patch('coreplugins.ckan.api_views.publisher.get_user_tapis_jwt', return_value='fake-jwt'):
+            res = self.client.post(f'/api/plugins/ckan/task/{self.task.id}/chat/start')
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertNotIn('agent.example.com', res.json()['error'])
+
+
+class TestApplyReleasesTheLock(BootTestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        self.cache = cache
+        self.user = User.objects.get(username='testuser')
+
+    def _apply(self, task, **post):
+        from app.models.oauth2 import TapisOAuth2Client, TapisOAuth2Token
+        _start_conversation(task, self.user)
+        lock = publisher.publish_lock_key(task.id)
+        self.cache.add(lock, self.user.id, timeout=60)
+        self.addCleanup(self.cache.delete, lock)
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch.object(TapisOAuth2Client, 'objects'), \
+             patch.object(TapisOAuth2Token, 'objects') as tokens, \
+             patch('requests.post', **post):
+            tokens.get.return_value.get_valid_access_token.return_value = 'fake-jwt'
+            publisher.apply_ckan_publish(str(task.id), 'thread-abc', self.user.id, lock)
+        return self.cache.get(lock), _store().get_json(f'task_{task.id}_ckan_publish', {})
+
+    def test_released_after_success(self):
+        result = MagicMock()
+        result.json.return_value = {'status': 'completed', 'result': {'dataset_url': 'https://ckan.example.com/dataset/x'}}
+        lock, record = self._apply(_make_completed_task(self.user, public=True), return_value=result)
+        self.assertIsNone(lock)
+        self.assertEqual(record['status'], 'success')
+
+    def test_released_after_failure_and_the_error_hides_the_agent_address(self):
+        import requests
+        lock, record = self._apply(_make_completed_task(self.user), side_effect=requests.exceptions.ConnectionError(
+            f'{AGENT_URL}/v1/ckan-registration/runs refused'))
+        self.assertIsNone(lock)
+        self.assertEqual(record['status'], 'error')
+        self.assertNotIn('agent.example.com', record['error'])
+
+
+class TestPublishStatusPrivacy(BootTestCase):
+    """Anyone who can view a public task may read its publish status."""
+
+    def setUp(self):
+        self.owner = User.objects.get(username='testuser')
+        self.task = _make_completed_task(self.owner, public=True)
+        _store().set_json(f'task_{self.task.id}_ckan_publish', {
+            'status': 'error', 'phase': 'failed', 'message': '', 'ckan_url': '',
+            'thread_id': 'thread-abc', 'started_by': self.owner.id, 'owner_org': 'my-org',
+            'error': 'No Tapis token found for user testuser.', 'has_pending_interrupt': False,
+            'was_public': True, 'made_public': False, 'timestamp': '2026-12-04T00:00:00Z',
+        })
+        self.url = f'/api/plugins/ckan/task/{self.task.id}/publish-status'
+
+    def test_signed_out_visitors_see_the_state_only(self):
+        data = APIClient().get(self.url).json()
+        self.assertEqual(data['status'], 'error')
+        self.assertEqual(data['error'], 'Publishing failed.')
+        for hidden in ('thread_id', 'started_by', 'owner_org', 'has_pending_interrupt', 'made_public'):
+            self.assertNotIn(hidden, data)
+
+    def test_editors_see_the_error_but_not_the_conversation(self):
+        client = APIClient()
+        client.force_authenticate(user=self.owner)
+        data = client.get(self.url).json()
+        self.assertIn('No Tapis token', data['error'])
+        self.assertEqual(data['owner_org'], 'my-org')
+        self.assertTrue(data['was_public'])
+        self.assertNotIn('thread_id', data)
+        self.assertNotIn('started_by', data)

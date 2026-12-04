@@ -57,6 +57,21 @@ describe('ApiFactory triggers (fork UX-10)', () => {
     error.mockRestore();
   });
 
+  it('carries on past a listener that throws', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { events, api } = makeApi();
+    api.addButton(() => { throw new Error('broken plugin'); });
+    api.addButton(() => 'ok');
+
+    const replies = [];
+    api.triggerAddButton({}, r => replies.push(r));
+    await flush();
+    expect(replies).toEqual([undefined, 'ok']);
+    expect(error).toHaveBeenCalled();
+    expect(events.listeners('Test::addButton::Response').length).toBe(0);
+    error.mockRestore();
+  });
+
   it('does not wait when nothing listens', () => {
     const { events, api } = makeApi();
     api.triggerAddButton({}, () => {});

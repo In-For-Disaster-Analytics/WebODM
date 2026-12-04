@@ -177,6 +177,14 @@ class TestCheckTaskWriteAccess(BootTestCase):
         finally:
             cache.delete(key)
 
+    def test_signed_out_address_ignores_a_forged_forwarded_for(self):
+        # With WO_NUM_PROXIES=1 (the default) only the address WebODM's nginx
+        # appended counts; whatever the caller sent before it does not.
+        throttle = twa.TaskViewWriteThrottle()
+        idents = {throttle.get_ident(Request(self.factory.post('/', HTTP_X_FORWARDED_FOR=forged + ', 10.0.0.5')))
+                  for forged in ('1.1.1.1', '2.2.2.2, 3.3.3.3')}
+        self.assertEqual(idents, {'10.0.0.5'})
+
 
 class TestNestedRouteWiring(BootTestCase):
     """The check runs inside TaskNestedView.get_and_check_task. (The CKAN

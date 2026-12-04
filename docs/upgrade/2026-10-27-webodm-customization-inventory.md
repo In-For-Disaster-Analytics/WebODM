@@ -829,7 +829,8 @@ the workstream's issue on the fork.
 - **What it does:** Other sites can no longer make requests with a signed-in user's cookie
   and read the answers. Cross-origin callers must be listed in `WO_CORS_ALLOWED_ORIGINS`
   (comma-separated `scheme://host[:port]`, empty by default) and authenticate with a token.
-  The session cookie is `SameSite=Lax`.
+  The session cookie is `SameSite=Lax`. Rate limits identify signed-out callers by the
+  address the nearest trusted proxy saw (`WO_NUM_PROXIES`, default 1).
 - **Why:** Audit finding SEC-6: upstream allows every origin with credentials and leaves
   the cookie's SameSite attribute unset.
 - **How:** Upstream file `webodm/settings.py`. Fork region: a block right after upstream's
@@ -837,9 +838,13 @@ the workstream's issue on the fork.
   environment, `CORS_ALLOW_CREDENTIALS = False` and `SESSION_COOKIE_SAMESITE = 'Lax'`. It
   sits before the `local_settings` and `settings_override` imports, so those still win.
   `docker-compose.yml` passes the variable to the web and worker containers. A malformed
-  origin stops startup (`corsheaders.E013`).
-- **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [app/tests/test_cors_settings.py](../../app/tests/test_cors_settings.py).
-- **Upgrade checks:** Run `app.tests.test_cors_settings`. A request from an unlisted origin
+  origin stops startup (`corsheaders.E013`). A second block, right after the
+  `REST_FRAMEWORK` dict, sets `REST_FRAMEWORK['NUM_PROXIES']` from `WO_NUM_PROXIES`
+  (also passed by `docker-compose.yml`). Without it DRF reads the whole
+  `X-Forwarded-For` header, which a caller can change on every request (security review
+  of UX-02). 1 fits WebODM's own nginx; production, behind a host nginx, needs 2.
+- **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [app/tests/test_cors_settings.py](../../app/tests/test_cors_settings.py), [app/tests/test_task_write_access.py](../../app/tests/test_task_write_access.py).
+- **Upgrade checks:** Run `app.tests.test_cors_settings` and `app.tests.test_task_write_access`. A request from an unlisted origin
   gets no `Access-Control-Allow-Origin`; no response carries
   `Access-Control-Allow-Credentials`. Check the cookie names if upstream moves to
   `CORS_ALLOWED_ORIGINS` (django-cors-headers 3.5 and later).
@@ -851,8 +856,8 @@ the workstream's issue on the fork.
 
 - **State:** Present (Release 1, found while checking WS0.1; issue #61).
 - **What it does:** A plugin trigger, such as the task action buttons, now delivers one
-  reply per listener. A listener whose dependencies fail to load still replies (with
-  nothing) and logs the error.
+  reply per listener. A listener whose dependencies fail to load, or that throws, still
+  replies (with nothing) and logs the error; the other listeners still run.
 - **Why:** Upstream removed the reply listener right after the first reply of any trigger.
   A plugin that loads a bundle before replying (the CKAN "Publish to CKAN" button) lost to
   one that replies at once (Guided GCPs), so the CKAN button was missing on the first task
@@ -860,7 +865,8 @@ the workstream's issue on the fork.
 - **How:** Upstream file `app/static/app/js/classes/plugins/ApiFactory.js`. Fork regions,
   both marked: the trigger counts the listeners when it fires and removes its reply
   listener after that many replies with its own placeholder; the dependency branch has a
-  `.catch` that replies `undefined`.
+  `.catch` that replies `undefined`, and the plain-callback branch a `try`/`catch` that
+  does the same.
 - **Source:** [app/static/app/js/classes/plugins/ApiFactory.js](../../app/static/app/js/classes/plugins/ApiFactory.js), [app/static/app/js/classes/plugins/tests/ApiFactory.test.js](../../app/static/app/js/classes/plugins/tests/ApiFactory.test.js).
 - **Upgrade checks:** Run the ApiFactory Jest test. With Guided GCPs and CKAN enabled,
   open a completed task right after loading the dashboard: both buttons appear.
