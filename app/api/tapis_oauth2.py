@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 from django.contrib.auth import login
 from django.http import JsonResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
+from django.utils.crypto import constant_time_compare
 from django.utils import timezone
 from django.views import View
 
@@ -20,6 +21,26 @@ from webodm import settings
 import logging
 
 logger = logging.getLogger('app.logger')
+
+# The browser that finishes a sign-in must be the one that started it (login CSRF).
+# Each state is also kept in the session; the callback accepts only a state from
+# its own session. A few are kept so sign-ins started in several tabs all work.
+SESSION_STATES = 'tapis_oauth2_states'
+MAX_SESSION_STATES = 5
+
+
+def remember_state(request, state):
+    states = request.session.get(SESSION_STATES, [])[-(MAX_SESSION_STATES - 1):]
+    request.session[SESSION_STATES] = states + [state]
+
+
+def take_state(request, state):
+    """True, and the state is forgotten, if this session started the sign-in."""
+    states = request.session.get(SESSION_STATES, [])
+    if not any(constant_time_compare(state, s) for s in states):
+        return False
+    request.session[SESSION_STATES] = [s for s in states if s != state]
+    return True
 
 
 class TapisOAuth2AuthorizeView(View):
@@ -43,6 +64,7 @@ class TapisOAuth2AuthorizeView(View):
                 redirect_after_auth=redirect_after,
                 expires_at=timezone.now() + timedelta(minutes=10)
             )
+            remember_state(request, state)
             
             # Build authorization URL
             auth_params = {
@@ -86,6 +108,15 @@ class TapisOAuth2CallbackView(View):
             
             if not code or not state:
                 return JsonResponse({'error': 'Missing code or state parameter'}, status=400)
+
+            if not take_state(request, state):
+                # Also what a browser that blocks cookies, or a callback host other than
+                # the one the sign-in started on, gets: send it back to start again.
+                logger.warning('OAuth2 callback: state was not started by this browser session')
+                return HttpResponseRedirect('/login/?' + urlencode({
+                    'oauth_error': 'Sign-in not completed',
+                    'oauth_error_description': 'Sign in again from this page, in the same browser.',
+                }))
             
             # Validate state
             try:

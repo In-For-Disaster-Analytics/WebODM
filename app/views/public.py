@@ -8,6 +8,7 @@ from django.shortcuts import render
 from app.api.tasks import TaskSerializer
 from app.models import Basemap
 from app.views.utils import get_permissions, get_task_or_raise, get_project_or_raise, handle_302, csrf_samesite_none_if_secure
+from app.views.framed import page_user  # fork (UX-13)
 from django.views.decorators.csrf import ensure_csrf_cookie
 from webodm import settings
 
@@ -34,7 +35,7 @@ def handle_map(request, template, uuid_type=None, uuid=None, hide_title=False):
         title = task.name or task.id
         mapItems = [task.get_map_items()]
         public_edit = task.public_edit
-        permissions = get_permissions(request.user, task.project)
+        permissions = get_permissions(page_user(request), task.project)  # fork (UX-13)
         projectInfo = None
         thumb = f'/api/projects/{task.project.id}/tasks/{task.id}/thumbnail?size=630'
     else:
@@ -42,7 +43,7 @@ def handle_map(request, template, uuid_type=None, uuid=None, hide_title=False):
         title = project.name or project.id
         mapItems = project.get_map_items()
         public_edit = project.public_edit
-        permissions = get_permissions(request.user, project)
+        permissions = get_permissions(page_user(request), project)  # fork (UX-13)
         projectInfo = project.get_public_info()
         thumb = ''
 

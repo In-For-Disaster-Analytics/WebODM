@@ -49,7 +49,7 @@ EXPECTED = {
     'coreplugins.ckan.api_views.ChatConfirmView': twa.EDIT,
     'coreplugins.ckan.api_views.ChatMessageView': twa.EDIT,
     'coreplugins.ckan.api_views.ChatStartView': twa.EDIT,
-    'coreplugins.contours.api.TaskContoursGenerate': twa.VIEW,
+    'coreplugins.contours.api.TaskContoursGenerate': twa.SIGNED_IN,
     'coreplugins.dronedb.api_views.CheckCredentialsTaskView': twa.EDIT,
     'coreplugins.dronedb.api_views.ImportDatasetTaskView': twa.EDIT,
     'coreplugins.dronedb.api_views.ShareTaskView': twa.EDIT,
@@ -67,7 +67,7 @@ EXPECTED = {
     'coreplugins.lightning.api.GetTaskSize': twa.VIEW,
     'coreplugins.lightning.api.ShareTask': twa.EDIT,
     'coreplugins.measure.api.TaskVolume': twa.VIEW,
-    'coreplugins.objdetect.api.TaskObjDetect': twa.VIEW,
+    'coreplugins.objdetect.api.TaskObjDetect': twa.SIGNED_IN,
     'coreplugins.shortlinks.api.GetShortLink': twa.VIEW,
 }
 
@@ -116,7 +116,7 @@ class TestRouteInventory(BootTestCase):
 
     def test_tables_name_real_routes(self):
         routes = _write_routes()
-        for name in twa.VIEW_ROUTES | twa.PUBLIC_EDIT_ROUTES:
+        for name in twa.VIEW_ROUTES | twa.SIGNED_IN_ROUTES | twa.PUBLIC_EDIT_ROUTES:
             self.assertIn(name, routes)
 
     def test_write_methods_load_the_task_through_the_check(self):
@@ -152,7 +152,7 @@ class TestCheckTaskWriteAccess(BootTestCase):
         twa.check_task_write_access(_View(access), self._request(method, user), self.task)
 
     def test_reads_are_never_checked(self):
-        for access in (twa.EDIT, twa.VIEW, twa.PUBLIC_EDIT):
+        for access in (twa.EDIT, twa.VIEW, twa.SIGNED_IN, twa.PUBLIC_EDIT):
             self._check(access, 'get', AnonymousUser())
 
     def test_edit_needs_change_project(self):
@@ -181,6 +181,23 @@ class TestCheckTaskWriteAccess(BootTestCase):
             with self.assertRaises(exceptions.Throttled):
                 twa.check_task_write_access(view, self._request('post', self.viewer), self.task)
             # Editors are not limited.
+            twa.check_task_write_access(view, self._request('post', self.owner), self.task)
+        finally:
+            cache.delete(key)
+
+    def test_signed_in_routes_refuse_signed_out_callers(self):
+        with self.assertRaises(exceptions.NotAuthenticated):
+            self._check(twa.SIGNED_IN, 'post', AnonymousUser())
+
+    def test_signed_in_routes_rate_limit_non_editors(self):
+        view = _View(twa.SIGNED_IN)
+        key = twa.TaskViewWriteThrottle().get_cache_key(self._request('post', self.viewer), view)
+        cache.delete(key)
+        try:
+            for _ in range(30):
+                twa.check_task_write_access(view, self._request('post', self.viewer), self.task)
+            with self.assertRaises(exceptions.Throttled):
+                twa.check_task_write_access(view, self._request('post', self.viewer), self.task)
             twa.check_task_write_access(view, self._request('post', self.owner), self.task)
         finally:
             cache.delete(key)
@@ -217,3 +234,29 @@ class TestNestedRouteWiring(BootTestCase):
             # Past the access check: rejected only for the missing file.
             self.assertEqual(client.post(url).status_code, 400)
         self.assertEqual(client.post(url).status_code, 429)
+
+    def test_signed_out_visitors_cannot_start_contours_or_detection(self):
+        project = Project.objects.get(owner=User.objects.get(username='testuser'))
+        task = Task.objects.create(project=project, name='Public task', public=True)
+        client = APIClient()
+        for route in ('contours/generate', 'detect'):
+            plugin = 'contours' if route.startswith('contours') else 'objdetect'
+            url = '/api/plugins/{}/task/{}/{}'.format(plugin, task.id, route)
+            res = client.post(url, {'layer': 'DSM'})
+            self.assertIn(res.status_code, (401, 403), url)
+            self.assertEqual(res.data['detail'], 'Sign in to use this tool.', url)
+
+
+class TestSignedInPluginAssets(BootTestCase):
+    """Contours and object detection are not offered to signed-out visitors."""
+
+    def test_tool_scripts_are_served_only_when_signed_in(self):
+        from app.plugins import get_plugin_by_name
+        from django.test import RequestFactory
+        for name in ('contours', 'objdetect'):
+            plugin = get_plugin_by_name(name, only_active=False)
+            request = RequestFactory().get('/plugins/{}/main.js'.format(name))
+            request.user = AnonymousUser()
+            self.assertFalse(plugin.serve_public_assets(request), name)
+            request.user = User.objects.get(username='testuser2')
+            self.assertTrue(plugin.serve_public_assets(request), name)

@@ -16,7 +16,7 @@ import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import quote, unquote, urlencode, urlparse
 
 from capture import PHOTOS, open_project, open_task
 from lib import HPC_MISSING, OUT, base, browser, seed, shot, task_path
@@ -171,6 +171,34 @@ def ws01_write_access():
             passed = tuple(code != 404 for code in got)
             check('SEC-2 write access as {}'.format(role or 'signed out'), passed == want,
                   'status codes {} expected past-check {}'.format(got, want))
+
+
+def ws01_signed_out_tools():
+    """Contours and object detection need sign-in (Will, 2026-12-04). On a public
+    task's map a signed-out visitor gets neither tool, and the API refuses; a signed-in
+    user without access to the project gets both. The API call uses an invalid layer,
+    so no job runs."""
+    _, public_id = task_api('public')
+    tools = '.leaflet-control-contours, .leaflet-control-objdetect'
+    generate = '/api/plugins/contours/task/{}/contours/generate'.format(public_id)
+    for role in (None, 'other'):
+        with browser(role) as page:
+            if role is None:
+                host = base().split('//', 1)[1].split(':')[0]
+                page.context.add_cookies([{'name': 'csrftoken', 'value': CSRF, 'domain': host, 'path': '/'}])
+            page.goto(base() + '/public/task/{}/map/'.format(public_id))
+            page.wait_for_selector('.leaflet-container', timeout=15000)
+            page.wait_for_timeout(4000)
+            shown = page.locator(tools).count()
+            code, body = api(page, 'POST', generate, {'layer': 'none'})
+            shot(page, 'ws01-tools-' + (role or 'signed-out'), out=OUT_CHECKS)
+        if role is None:
+            check('signed out: no contours or detection tool on a public map', shown == 0, shown)
+            check('signed out: the contours API asks to sign in', code in (401, 403) and
+                  (body or {}).get('detail') == 'Sign in to use this tool.', (code, body))
+        else:
+            check('signed in: both tools on a public map', shown == 2, shown)
+            check('signed in: the contours API gets past the check', code == 200, (code, body))
 
 
 def ws01_ckan_panel():
@@ -382,6 +410,54 @@ def ws03_report_frame():
           not refused and 'report.pdf' in url, (url, refused))
 
 
+CKAN_ORIGIN = 'https://ckan.tacc.utexas.edu'
+
+
+def _framed_public_map(parent_origin):
+    """Shows the public task's map in an iframe on a page at parent_origin, with the
+    frame headers the host nginx sends (setup.sh: the public map and 3D pages name the
+    CKAN portal and send no X-Frame-Options; everything else is SAMEORIGIN). Returns
+    (whether the map loaded in the frame, refusal messages)."""
+    _, public_id = task_api('public')
+    url = base() + '/public/task/{}/map/'.format(public_id)
+    public_page = re.compile(r'^/public/task/[0-9a-f-]+/(map|3d)/$')
+
+    def nginx_headers(route):
+        response = route.fetch()
+        headers = {k: v for k, v in response.headers.items()
+                   if k.lower() not in ('x-frame-options', 'content-security-policy')}
+        if public_page.match(urlparse(route.request.url).path):
+            headers['content-security-policy'] = "frame-ancestors 'self' " + CKAN_ORIGIN
+        else:
+            headers['x-frame-options'] = 'SAMEORIGIN'
+            headers['content-security-policy'] = "frame-ancestors 'self'"
+        route.fulfill(response=response, headers=headers)
+
+    # The local stack is plain http inside this https page, so the browser logs mixed-content
+    # warnings for the map's images; production is https throughout. Only refusals count.
+    preview = '<html><body><iframe id="preview" src="{}" width="1200" height="760"></iframe></body></html>'
+    with browser(None) as page:
+        refused = []
+        page.on('console', lambda m: refused.append(m.text[:200])
+                if 'frame-ancestors' in m.text or 'X-Frame-Options' in m.text else None)
+        page.route(re.compile(r'^' + re.escape(base()) + r'/(?!static/)'), nginx_headers)
+        page.route(parent_origin + '/preview', lambda route: route.fulfill(
+            status=200, content_type='text/html', body=preview.format(url)))
+        page.goto(parent_origin + '/preview')
+        page.wait_for_timeout(8000)
+        loaded = page.frame_locator('#preview').locator('.leaflet-container').count() > 0
+        shot(page, 'ws03-preview-' + urlparse(parent_origin).hostname.split('.')[0], out=OUT_CHECKS)
+        return loaded, refused
+
+
+def ws03_ckan_preview():
+    """CKAN resource previews may show the public map and 3D pages (Will, 2026-12-04)."""
+    loaded, refused = _framed_public_map(CKAN_ORIGIN)
+    check('CKAN preview shows the public map in its frame', loaded and not refused, refused)
+    loaded, refused = _framed_public_map('https://other.example.org')
+    check('another site cannot frame the public map', not loaded and refused, refused)
+
+
 # --- WS0.4: default processing node ----------------------------------------
 
 def _wizard_steps_with_plain_node(plain_is_default=False):
@@ -413,9 +489,9 @@ def ws04_default_node():
 
 
 GROUPS = {
-    'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_ckan_panel],
+    'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
-    'ws03': [ws03_report_frame],
+    'ws03': [ws03_report_frame, ws03_ckan_preview],
     'ws04': [ws04_default_node],
 }
 

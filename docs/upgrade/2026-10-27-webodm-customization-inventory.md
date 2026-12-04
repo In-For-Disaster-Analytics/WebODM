@@ -737,6 +737,8 @@ the workstream's issue on the fork.
   plugin) needs edit rights (`change_project`), even on a public task. Two kinds of route
   are exceptions. Routes that only produce a download or a preview stay open to anyone who
   can view the task, with a limit of 30 requests a minute for callers without edit rights.
+  Routes that start server jobs (contours, object detection) are the same, but only for
+  signed-in users (SEC-8; the tools are hidden from signed-out visitors by UX-12).
   Overlay and saved-3D-view edits follow the task's "Allow edits" setting.
 - **Why:** Audit finding SEC-2: `get_and_check_task` skips the permission check for public
   tasks, so routes without their own check (CKAN publishing, plugin exports) were writable
@@ -904,6 +906,40 @@ the workstream's issue on the fork.
 - **Source:** [app/api/processingnodes.py](../../app/api/processingnodes.py), [nodeodm/models.py](../../nodeodm/models.py), [app/tests/test_default_node.py](../../app/tests/test_default_node.py).
 - **Upgrade checks:** Run `app.tests.test_default_node`. The node list still includes
   `default` after an upstream change to the serializer.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-12 — Contours and object detection only for signed-in users
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** The contours and object-detection plugins serve their scripts only to
+  signed-in users, so signed-out visitors of a public task's map do not see either tool.
+  Their API routes refuse signed-out callers (UX-02, SIGNED_IN level).
+- **Why:** Audit finding SEC-8: both tools start server jobs, and a public task let anyone
+  start them. Will decided on 2026-12-04 that they need sign-in.
+- **How:** Upstream files `coreplugins/contours/plugin.py` and `coreplugins/objdetect/plugin.py`.
+  Fork region in each: a `serve_public_assets(self, request)` override, the upstream plugin
+  hook for this, returning `request.user.is_authenticated`. Plugin scripts are included on
+  every page, so signed-out pages get a 404 for those two script files.
+- **Source:** [coreplugins/contours/plugin.py](../../coreplugins/contours/plugin.py), [coreplugins/objdetect/plugin.py](../../coreplugins/objdetect/plugin.py), [app/api/task_write_access.py](../../app/api/task_write_access.py), [app/tests/test_task_write_access.py](../../app/tests/test_task_write_access.py).
+- **Upgrade checks:** Run `app.tests.test_task_write_access` and the `ws01` group of
+  `scripts/ux-audit/checks.py`. Keep the override if upstream reworks either plugin.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-13 — Public pages in a frame render as for a signed-out visitor
+
+- **State:** Present (Release 1, WS0.3, issue #63).
+- **What it does:** A public map requested inside a frame (`Sec-Fetch-Dest: iframe`) gets
+  the permissions a signed-out visitor would, so it offers no edit controls there, even to
+  the task's editors.
+- **Why:** Will allowed the DSO CKAN portal to frame the public map and 3D pages
+  (2026-12-04). CKAN is on the same site as WebODM, so an editor's session cookie reaches
+  the framed page. This is also the condition for showing the Share embed code again.
+- **How:** Upstream file `app/views/public.py`. Fork region: one import and two calls, in
+  `handle_map`, that pass `page_user(request)` instead of `request.user` to
+  `get_permissions`. The rule lives in the fork module `app/views/framed.py`.
+- **Source:** [app/views/public.py](../../app/views/public.py), [app/views/framed.py](../../app/views/framed.py), [app/tests/test_framed_public_pages.py](../../app/tests/test_framed_public_pages.py), [setup.sh](../../setup.sh).
+- **Upgrade checks:** Run `app.tests.test_framed_public_pages`. If upstream adds a public
+  view that passes the viewer's permissions, route it through `page_user` too.
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision

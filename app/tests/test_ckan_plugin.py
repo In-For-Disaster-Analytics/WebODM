@@ -691,3 +691,132 @@ class TestPublishFailuresAndStaleness(BootTestCase):
             res = self.client.post(f'/api/plugins/ckan/task/{task.id}/chat/start')
         self.assertEqual(res.status_code, 409)
         self.assertEqual(_store().get_json(f'task_{task.id}_ckan_publish', {})['thread_id'], 'thread-abc')
+
+
+class TestChatCannotPublish(BootTestCase):
+    """Publishing goes through Confirm & Publish only: the chat forwards no message
+    the agent would take as approval."""
+
+    APPROVAL_PAUSE = {'type': 'ckan_apply_approval_required',
+                      'message': 'Review the dry-run output and resume with approval exactly equal to REGISTER.',
+                      'required_approval': 'REGISTER'}
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.get(username='testuser')
+        self.client.force_authenticate(user=self.user)
+        self.task = _make_completed_task(self.user, public=True)
+        _start_conversation(self.task, self.user)
+
+    def _message(self, message, agent_reply=None):
+        reply = MagicMock()
+        reply.json.return_value = agent_reply or {'status': 'proposed', 'result': {'review_markdown': 'ok'}}
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.requests.post', return_value=reply) as mock_post, \
+             patch('coreplugins.ckan.api_views.publisher.get_user_tapis_jwt', return_value='fake-jwt'):
+            res = self.client.post(f'/api/plugins/ckan/task/{self.task.id}/chat/message',
+                                   data={'thread_id': 'thread-abc', 'message': message}, format='json')
+        return res, mock_post
+
+    def test_the_approval_word_is_not_forwarded(self):
+        for word in ('REGISTER', ' register ', 'Register'):
+            res, mock_post = self._message(word)
+            self.assertEqual(res.status_code, status.HTTP_409_CONFLICT, word)
+            self.assertIn('Confirm & Publish', res.json()['error'])
+            mock_post.assert_not_called()
+
+    def test_other_messages_are_forwarded(self):
+        res, mock_post = self._message('Please register the orthophoto too')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(mock_post.call_args[1]['json']['message'], 'Please register the orthophoto too')
+        self.assertNotIn('approval', mock_post.call_args[1]['json'])
+
+    def test_no_reply_is_forwarded_while_the_agent_waits_for_approval(self):
+        res, _ = self._message('looks good', agent_reply={'status': 'interrupted',
+                                                          'requires_action': self.APPROVAL_PAUSE})
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        # The agent's "resume with REGISTER" text is replaced by the Confirm instruction.
+        self.assertNotIn('REGISTER', res.json()['message'])
+        self.assertIn('Confirm & Publish', res.json()['message'])
+
+        for reply in ('no, cancel', 'yes'):
+            res, mock_post = self._message(reply)
+            self.assertEqual(res.status_code, status.HTTP_409_CONFLICT, reply)
+            mock_post.assert_not_called()
+
+    def test_confirm_still_publishes_while_the_agent_waits(self):
+        from django.core.cache import cache
+        self._message('looks good', agent_reply={'status': 'interrupted', 'requires_action': self.APPROVAL_PAUSE})
+        self.addCleanup(cache.delete, publisher.publish_lock_key(self.task.id))
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.run_function_async') as mock_async:
+            res = self.client.post(f'/api/plugins/ckan/task/{self.task.id}/chat/confirm',
+                                   data={'thread_id': 'thread-abc'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_202_ACCEPTED)
+        mock_async.assert_called_once()
+
+    def test_a_new_conversation_clears_the_wait(self):
+        self._message('looks good', agent_reply={'status': 'interrupted', 'requires_action': self.APPROVAL_PAUSE})
+        reply = MagicMock()
+        reply.json.return_value = {'thread_id': 'thread-new', 'status': 'proposed', 'result': {'review_markdown': 'ok'}}
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.requests.post', return_value=reply), \
+             patch('coreplugins.ckan.api_views.publisher.get_user_tapis_jwt', return_value='fake-jwt'):
+            res = self.client.post(f'/api/plugins/ckan/task/{self.task.id}/chat/start')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(_store().get_json(f'task_{self.task.id}_ckan_publish', {}).get('approval_pause'))
+
+    def test_one_message_at_a_time(self):
+        from django.core.cache import cache
+        from coreplugins.ckan.api_views import _chat_lock_key
+        cache.add(_chat_lock_key(self.task.id), self.user.id, timeout=60)
+        self.addCleanup(cache.delete, _chat_lock_key(self.task.id))
+        res, mock_post = self._message('add a tag')
+        self.assertEqual(res.status_code, status.HTTP_409_CONFLICT)
+        mock_post.assert_not_called()
+
+    def test_the_lock_is_released_after_each_message(self):
+        from django.core.cache import cache
+        from coreplugins.ckan.api_views import _chat_lock_key
+        self._message('add a tag')
+        self.assertIsNone(cache.get(_chat_lock_key(self.task.id)))
+        res, _ = self._message('and another')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+    def test_a_reply_lost_after_reaching_the_agent_blocks_the_chat(self):
+        import requests
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.requests.post', side_effect=requests.exceptions.ReadTimeout('slow')), \
+             patch('coreplugins.ckan.api_views.publisher.get_user_tapis_jwt', return_value='fake-jwt'):
+            res = self.client.post(f'/api/plugins/ckan/task/{self.task.id}/chat/message',
+                                   data={'thread_id': 'thread-abc', 'message': 'looks good'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        res, mock_post = self._message('no, cancel')
+        self.assertEqual(res.status_code, status.HTTP_409_CONFLICT)
+        mock_post.assert_not_called()
+
+    def test_an_agent_that_cannot_be_reached_does_not_block_the_chat(self):
+        import requests
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.requests.post', side_effect=requests.exceptions.ConnectionError('refused')), \
+             patch('coreplugins.ckan.api_views.publisher.get_user_tapis_jwt', return_value='fake-jwt'):
+            self.client.post(f'/api/plugins/ckan/task/{self.task.id}/chat/message',
+                             data={'thread_id': 'thread-abc', 'message': 'add a tag'}, format='json')
+        res, _ = self._message('add a tag')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+    def test_messages_must_be_text(self):
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL):
+            res = self.client.post(f'/api/plugins/ckan/task/{self.task.id}/chat/message',
+                                   data={'thread_id': 'thread-abc', 'message': ['REGISTER']}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_the_wait_survives_a_publish(self):
+        from django.core.cache import cache
+        self._message('looks good', agent_reply={'status': 'interrupted', 'requires_action': self.APPROVAL_PAUSE})
+        self.addCleanup(cache.delete, publisher.publish_lock_key(self.task.id))
+        with override_settings(WO_DSO_AGENT_URL=AGENT_URL), \
+             patch('coreplugins.ckan.api_views.run_function_async'):
+            self.client.post(f'/api/plugins/ckan/task/{self.task.id}/chat/confirm',
+                             data={'thread_id': 'thread-abc'}, format='json')
+        self.assertTrue(_store().get_json(f'task_{self.task.id}_ckan_publish', {}).get('approval_pause'))

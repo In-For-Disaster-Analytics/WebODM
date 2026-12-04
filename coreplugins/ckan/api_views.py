@@ -26,6 +26,18 @@ EDITOR_STATUS_FIELDS = STATUS_FIELDS + ('owner_org', 'was_public', 'made_public'
 # A publish whose lock is gone and whose record has not moved for this long has stopped
 # (its worker died); the apply job's agent request times out after 120 s.
 STALE_PUBLISH = timedelta(minutes=5)
+# Publishing goes through Confirm & Publish only, where the editor agrees to make the
+# task public and the publish lock is taken. So the chat forwards no message the agent
+# would take as approval: the word REGISTER, or any reply while the agent waits for
+# approval (its `requires_action` type below).
+AGENT_APPROVAL = 'REGISTER'
+APPROVAL_PAUSE = 'ckan_apply_approval_required'
+USE_CONFIRM = 'To publish, use Confirm & Publish. To change the record, start a new conversation.'
+READY_TO_CONFIRM = 'The record is ready. Review it, then use Confirm & Publish.'
+# One chat message per task at a time: the approval pause is known only once the agent
+# replies, so a second message must not pass the check meanwhile. Longer than the
+# agent request's 180 s timeout; released when the reply is handled.
+CHAT_LOCK_SECONDS = 200
 
 
 def _status_key(task_id):
@@ -47,6 +59,14 @@ def _now():
 def _publishing(task):
     """True while a confirmed publish of this task is running."""
     return cache.get(publisher.publish_lock_key(task.id)) is not None
+
+
+def _chat_lock_key(task_id):
+    return f'ckan_chat_{task_id}'
+
+
+def _approval_pause(requires_action):
+    return isinstance(requires_action, dict) and requires_action.get('type') == APPROVAL_PAUSE
 
 
 def _stale(record):
@@ -196,7 +216,9 @@ class ChatStartView(TaskView):
 
         # Surface requires_action message if agent paused for input
         requires_action = data.get('requires_action')
-        if requires_action and requires_action.get('message'):
+        if _approval_pause(requires_action):
+            text = READY_TO_CONFIRM
+        elif requires_action and requires_action.get('message'):
             text = requires_action['message']
         else:
             text = (data.get('result') or {}).get('review_markdown') or str(data)
@@ -215,6 +237,7 @@ class ChatStartView(TaskView):
             'started_by': request.user.id,
             'error': '',
             'has_pending_interrupt': bool(requires_action),
+            'approval_pause': _approval_pause(requires_action),
             'timestamp': _now(),
         })
 
@@ -243,7 +266,24 @@ class ChatMessageView(TaskView):
             return error
         if _publishing(task):
             return _busy()
+        if not isinstance(message, str):
+            return Response({'error': 'The message must be text.'}, status=status.HTTP_400_BAD_REQUEST)
+        if message.strip().upper() == AGENT_APPROVAL:
+            return Response({'error': USE_CONFIRM}, status=status.HTTP_409_CONFLICT)
 
+        lock_key = _chat_lock_key(task.id)
+        if not cache.add(lock_key, request.user.id, timeout=CHAT_LOCK_SECONDS):
+            return Response({'error': 'Wait for the reply to your last message.'},
+                            status=status.HTTP_409_CONFLICT)
+        try:
+            # Read under the lock, so the previous message's reply is already recorded.
+            if ds.get_json(_status_key(task.id), {}).get('approval_pause'):
+                return Response({'error': USE_CONFIRM}, status=status.HTTP_409_CONFLICT)
+            return self._forward(request, task, thread_id, message)
+        finally:
+            cache.delete(lock_key)
+
+    def _forward(self, request, task, thread_id, message):
         try:
             jwt = publisher.get_user_tapis_jwt(request.user)
         except Exception as e:
@@ -289,11 +329,16 @@ class ChatMessageView(TaskView):
             # Clear the interrupt flag so the next message routes to /runs instead of
             # calling /resume on an already-finished graph (which returns instantly and
             # appears "hung" to the user).
+            current_record = ds.get_json(_status_key(task.id), {})
             if has_pending_interrupt and isinstance(e, requests.exceptions.Timeout):
-                current_record = ds.get_json(_status_key(task.id), {})
                 current_record['has_pending_interrupt'] = False
-                current_record['timestamp'] = _now()
-                ds.set_json(_status_key(task.id), current_record)
+            # If the request reached the agent, it may have stopped at the approval pause
+            # without WebODM seeing the reply; assume it did. Confirm still works, and a
+            # new conversation clears it.
+            if not isinstance(e, requests.exceptions.ConnectionError):
+                current_record['approval_pause'] = True
+            current_record['timestamp'] = _now()
+            ds.set_json(_status_key(task.id), current_record)
             return Response(
                 {'error': AGENT_UNAVAILABLE},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -307,10 +352,13 @@ class ChatMessageView(TaskView):
             return _busy()
         current_record = ds.get_json(_status_key(task.id), {})
         current_record['has_pending_interrupt'] = bool(requires_action)
+        current_record['approval_pause'] = _approval_pause(requires_action)
         current_record['timestamp'] = _now()
         ds.set_json(_status_key(task.id), current_record)
 
-        if requires_action and requires_action.get('message'):
+        if _approval_pause(requires_action):
+            text = READY_TO_CONFIRM
+        elif requires_action and requires_action.get('message'):
             text = requires_action['message']
         else:
             text = (data.get('result') or {}).get('review_markdown') or str(data)
@@ -361,6 +409,10 @@ class ChatConfirmView(TaskView):
             'owner_org': record.get('owner_org', ''),
             'thread_id': thread_id,
             'started_by': request.user.id,
+            # The conversation's state carries over, so the chat stays blocked after a
+            # publish if the agent was waiting for approval.
+            'has_pending_interrupt': record.get('has_pending_interrupt', False),
+            'approval_pause': record.get('approval_pause', False),
             'error': '',
             'timestamp': _now(),
         })

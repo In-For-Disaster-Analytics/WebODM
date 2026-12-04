@@ -7,6 +7,11 @@ from .api import TaskObjDownload
 class Plugin(PluginBase):
     def include_js_files(self):
         return ['main.js']
+
+    def serve_public_assets(self, request):
+        # Fork (UX-12): only signed-in users get the tool; the API requires sign-in too
+        # (app/api/task_write_access.py).
+        return request.user.is_authenticated
         
     def build_jsx_components(self):
         return ['ObjDetect.jsx']

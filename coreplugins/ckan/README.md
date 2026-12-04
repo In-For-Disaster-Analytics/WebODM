@@ -34,6 +34,8 @@ All configuration is via environment variables in `.env` or your Docker Compose 
 
 A conversation belongs to the user who started it. `chat/message` and `chat/confirm` answer 403 for another user's `thread_id`, or for an older one after the panel was reopened.
 
+Publishing happens only through **Confirm & Publish**. `chat/message` does not forward a message the agent would take as approval: the word `REGISTER` (any case), or any reply while the agent waits for publish approval (a `requires_action` of type `ckan_apply_approval_required`). Both answer 409 with "To publish, use Confirm & Publish. To change the record, start a new conversation." When the agent pauses for approval, the chat shows "The record is ready. Review it, then use Confirm & Publish." instead of the agent's own text. Starting a new conversation clears the pause. Only one message per task is with the agent at a time; a second one meanwhile gets 409 "Wait for the reply to your last message." If a message reached the agent but its reply was lost (a timeout or an agent error), the chat assumes the agent is waiting for approval. A message that is not text gets 400.
+
 A task is published once at a time. `chat/confirm` takes a lock that the Celery task releases when it ends (or after 15 minutes, if a worker is lost). While it is held, `chat/start`, `chat/message` and `chat/confirm` answer 409.
 
 Errors from requests to the agent are reported as "The publishing agent is unavailable"; the WebODM log has the details, which include the agent's address.

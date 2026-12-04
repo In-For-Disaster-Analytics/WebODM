@@ -8,6 +8,8 @@ check, and decides by route:
 - EDIT (the default): the caller needs `change_project` on the task's project.
 - VIEW: anyone who can view the task. For routes that only produce a download
   or a preview. Callers without edit rights are rate-limited.
+- SIGNED_IN: as VIEW, but the caller must be signed in. For routes that start
+  compute on the server (contours, object detection; Will, 2026-12-04).
 - PUBLIC_EDIT: anyone, when the task or its project allows public edits
   ("Allow edits" in Share); otherwise `change_project`. For map overlays and
   the saved 3D view.
@@ -25,18 +27,22 @@ from .common import check_project_perms
 
 EDIT = 'edit'
 VIEW = 'view'
+SIGNED_IN = 'signed_in'
 PUBLIC_EDIT = 'public_edit'
 
 VIEW_ROUTES = frozenset((
     'app.api.overlays.TaskOverlayConvert',  # converts an upload for display; stores nothing
     'app.api.splats.TaskSplatsDownload',
     'app.api.tiler.Export',
-    'coreplugins.contours.api.TaskContoursGenerate',
     'coreplugins.editshortlinks.api.GetShortLink',
     'coreplugins.lightning.api.GetTaskSize',
     'coreplugins.measure.api.TaskVolume',
-    'coreplugins.objdetect.api.TaskObjDetect',
     'coreplugins.shortlinks.api.GetShortLink',
+))
+
+SIGNED_IN_ROUTES = frozenset((
+    'coreplugins.contours.api.TaskContoursGenerate',
+    'coreplugins.objdetect.api.TaskObjDetect',
 ))
 
 PUBLIC_EDIT_ROUTES = frozenset((
@@ -65,6 +71,8 @@ def write_access(view):
     name = route_name(view)
     if name in VIEW_ROUTES:
         return VIEW
+    if name in SIGNED_IN_ROUTES:
+        return SIGNED_IN
     if name in PUBLIC_EDIT_ROUTES:
         return PUBLIC_EDIT
     return EDIT
@@ -75,7 +83,9 @@ def check_task_write_access(view, request, task):
         return
 
     access = write_access(view)
-    if access == VIEW:
+    if access == SIGNED_IN and not request.user.is_authenticated:
+        raise exceptions.NotAuthenticated('Sign in to use this tool.')
+    if access in (VIEW, SIGNED_IN):
         if not request.user.has_perm('change_project', task.project):
             throttle = TaskViewWriteThrottle()
             if not throttle.allow_request(request, view):
