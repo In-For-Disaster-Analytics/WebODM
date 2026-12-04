@@ -1,4 +1,5 @@
 import { _, interpolate } from './gettext';
+import HpcQueueCatalog from './HpcQueueCatalog';
 
 // Human text for ComputeRecommender reason / warning codes, and the expectation paragraph.
 
@@ -11,8 +12,34 @@ const hours = minutes => {
   return interpolate(_("%(hours)s h %(minutes)s min"), { hours: h, minutes: rest });
 };
 
+// Run time as hours with the minutes beside it, for the one-unit run time field.
+const hoursValue = minutes => {
+  const h = (Math.max(0, parseInt(minutes, 10) || 0)) / 60;
+  return String(Math.round(h * 100) / 100);
+};
+
 const ComputePlanText = {
   hours,
+  hoursValue,
+
+  // "normal: up to 48 h and 64 node(s), 1 SU per node-hour" (setup-7). A queue the catalog
+  // does not know is shown by name only.
+  queueLabel(queue, catalog) {
+    const info = HpcQueueCatalog.lookup(queue, catalog);
+    if (!info) return queue;
+    return interpolate(_("%(queue)s: up to %(time)s and %(nodes)s node(s), %(rate)s SU per node-hour"), {
+      queue, time: hours(info.maxMinutes), nodes: info.maxNodes, rate: info.suPerNodeHour
+    });
+  },
+
+  // Until #38 calibrates the quality factors: what to expect and a multiplier to try (setup-2).
+  qualityWarning(multiplier) {
+    return interpolate(_("Higher quality takes much longer. ODM says each step up costs about 4x in the dense stage, and this estimate does not include that yet. For this quality, multiplying the run time by about %(multiplier)s is a safer first try."), { multiplier });
+  },
+
+  qualityAdvice(multiplier, minutes) {
+    return interpolate(_("For the quality you chose, about %(multiplier)s x the recommended run time (%(time)s) is a safer first try."), { multiplier, time: hours(minutes) });
+  },
 
   // Shown while every runtime factor is 1.0 (nothing measured yet).
   qualityNote() {

@@ -637,6 +637,144 @@ def ws12_failure_advice():
               'HPC access' in row2.locator('.task-failure-advice').inner_text())
 
 
+# --- WS1.3: wizard and edit keep settings -----------------------------------
+
+def _edit_wizard(page, task='Ridge north'):
+    """Opens the Edit wizard of a seeded task. Writes to the task API are aborted and
+    recorded in the returned list, so nothing is saved or restarted."""
+    writes = []
+
+    def block(route):
+        if route.request.method != 'GET':
+            writes.append(route.request.method + ' ' + route.request.url)
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route(re.compile(r'/api/projects/\d+/tasks/'), block)
+    row = open_task(page, task)
+    row.locator('.action-buttons button', has_text='Edit').first.click()
+    page.wait_for_selector('.task-wizard .output-select-step', timeout=30000)
+    page.wait_for_timeout(1500)
+    return writes
+
+
+def _next(page, times=1):
+    for _ in range(times):
+        page.locator('.wizard-next').click()
+        page.wait_for_timeout(1200)
+
+
+def ws13_new_wizard():
+    with browser('researcher') as page:
+        _wizard(page)
+        cancel = page.locator('.wizard-cancel')
+        check('setup-11 Cancel is a default button, not red',
+              cancel.count() == 1 and 'btn-default' in cancel.get_attribute('class') and 'btn-danger' not in cancel.get_attribute('class'))
+        box, nxt = cancel.bounding_box(), page.locator('.wizard-next').bounding_box()
+        check('setup-11 Cancel sits apart from Next', box and nxt and nxt['x'] - (box['x'] + box['width']) > 200, (box, nxt))
+        shot(page, 'ws13-wizard-buttons', selector='.wizard-buttons', out=OUT_CHECKS)
+
+        page.locator('.output-item[data-output-id="point-cloud"] input').set_checked(True)
+        _next(page)
+        page.locator('[data-choice-id="pc-quality"] input[type=radio]').nth(3).check()  # High
+        page.wait_for_timeout(500)
+        check('setup-2 the 1.0 x line is gone', page.locator('.runtime-factor').count() == 0)
+        warn = page.locator('.quality-warning')
+        check('setup-2 a higher quality warns with a multiplier', warn.count() == 1 and '16' in warn.inner_text(), warn.all_inner_texts())
+        shot(page, 'ws13-quality-warning', selector='.output-options-step', out=OUT_CHECKS)
+        page.locator('[data-choice-id="pc-quality"] input[type=radio]').nth(1).check()  # Low
+        page.wait_for_timeout(500)
+        check('setup-2 Low gets no warning', page.locator('.quality-warning').count() == 0)
+
+        _next(page)
+        check('setup-7 the Compute step is next', _current_step(page) == '3Compute' or 'Compute' in _current_step(page), _current_step(page))
+        page.locator('.toggle-adjust').click()
+        labels = page.locator('.plan-queue option').all_inner_texts()
+        check('setup-7 queue options show their limits and rate',
+              any(re.match(r'normal: up to 48 h and 64 node\(s\), 1 SU per node-hour', t) for t in labels), labels)
+        check('setup-7 run time is entered in hours and also shown in minutes',
+              page.locator('.plan-hours').count() == 1 and page.locator('.plan-minutes').count() == 0
+              and 'minutes' in page.locator('.plan-adjust').inner_text())
+        shot(page, 'ws13-compute-adjust', selector='.compute-plan-step', out=OUT_CHECKS)
+
+        _next(page)
+        review = page.locator('.wizard-review').inner_text()
+        check('setup-5 Review shows no cluster internals', not re.search(r'sm-cluster|max-concurrency|clusterodm|split:|merge:', review, re.I), review)
+        check('setup-5 Review says what split does', 'chunks' in review, review)
+        check('setup-5 Review drops the cluster queue count', '(queue:' not in review, review)
+        shot(page, 'ws13-review', selector='.wizard-review', out=OUT_CHECKS)
+
+
+def ws13_no_nodes():
+    with browser('researcher') as page:
+        page.route(re.compile(r'/api/processingnodes/\?'), lambda r: r.fulfill(status=200, content_type='application/json', body='[]'))
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        item = page.locator('.project-list-item', has_text='Montreal church')
+        with page.expect_file_chooser() as fc:
+            item.locator('button', has_text='Select Images and GCP').click()
+        fc.value.set_files(PHOTOS)
+        alert = page.locator('.task-wizard .alert, .new-task-panel .alert').filter(has_text='processing node')
+        alert.first.wait_for(timeout=15000)
+        text = alert.first.inner_text()
+        visible_head = text.split('For administrators')[0]
+        check('setup-9 a researcher is told to contact support', 'Your account cannot reach a processing node' in text and 'dso@tacc.utexas.edu' in text, text)
+        check('setup-9 the admin steps are folded away', 'Object Permissions' not in visible_head
+              and page.locator('details.no-nodes-admin').count() == 1
+              and not page.locator('details.no-nodes-admin p').first.is_visible())
+        shot(page, 'ws13-no-nodes', selector='.alert:has-text("processing node")', out=OUT_CHECKS)
+
+
+def ws13_edit():
+    with browser('researcher') as page:
+        writes = _edit_wizard(page)
+        shortcut = page.locator('.wizard-review-save')
+        check('iterate-3 Edit has Review & save on the first step', shortcut.count() == 1 and shortcut.is_enabled(), shortcut.count())
+        shot(page, 'ws13-edit-first-step', selector='.wizard-buttons', out=OUT_CHECKS)
+        shortcut.click()
+        page.wait_for_timeout(1200)
+        check('iterate-3 it goes straight to Review, where Save is', 'Review' in _current_step(page) and page.locator('.wizard-save').count() == 1, _current_step(page))
+        check('iterate-3 nothing was saved by getting there', not writes, writes)
+        review = page.locator('.wizard-review').inner_text()
+        check('iterate-2 an untouched edit reports no compute change', 'restart to apply' not in review, review)
+
+        page.locator('.wizard-back').click()
+        page.wait_for_timeout(1200)
+        check('iterate-1 the Compute step opens on the saved plan', _current_step(page).endswith('Compute'), _current_step(page))
+        headline = page.locator('.plan-headline').inner_text()
+        check('iterate-1 the headline shows the saved values (normal, 1 node, 4 h)',
+              'Saved with this task' in headline and 'normal queue, 1 node(s), 4 h' in headline, headline)
+        shot(page, 'ws13-edit-compute-saved', selector='.compute-plan-step', out=OUT_CHECKS)
+
+        page.locator('.toggle-adjust').click()
+        page.locator('.plan-hours').fill('10')
+        page.locator('.plan-hours').blur()
+        page.wait_for_timeout(500)
+        check('iterate-1 changing the run time shows "Your plan"', 'Your plan' in page.locator('.plan-headline').inner_text())
+        _next(page)
+        advice = page.locator('.restart-advice').inner_text()
+        check('iterate-2 the restart advice says the run time changed', 'Run time changed: restart to apply.' in advice, advice)
+        check('iterate-2 a restart is offered for a compute-only change', page.locator('.wizard-restart-action').count() == 1)
+        check('iterate-2 nothing says no options were changed', 'no options were changed' not in advice)
+        shot(page, 'ws13-edit-advice', selector='.wizard-restart', out=OUT_CHECKS)
+        check('iterate-1 nothing was written while checking', not writes, writes)
+
+
+def ws13_edit_full_restart():
+    with browser('researcher') as page:
+        writes = _edit_wizard(page, 'East burn scar')
+        page.locator('.output-item[data-output-id="dsm"] input').set_checked(False)
+        page.locator('.wizard-review-save').click()
+        page.wait_for_timeout(1500)
+        advice = page.locator('.restart-advice').inner_text()
+        full = page.locator('.wizard-restart-full')
+        check('iterate-4 the advice recommends restarting from the beginning', 'restart from the beginning' in advice, advice)
+        check('iterate-4 and a "Restart from the beginning" button is offered, as a secondary button',
+              full.count() == 1 and 'btn-default' in full.get_attribute('class') and 'from the beginning' in full.inner_text(), full.count())
+        shot(page, 'ws13-edit-full-restart', selector='.wizard-buttons', out=OUT_CHECKS)
+        check('iterate-4 nothing was sent', not writes, writes)
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
@@ -644,6 +782,7 @@ GROUPS = {
     'ws04': [ws04_default_node],
     'ws12': [ws12_failure_advice],
     'ws11': [ws11_zoom, ws11_colours, ws11_focus_ring, ws11_icon_names],
+    'ws13': [ws13_new_wizard, ws13_no_nodes, ws13_edit, ws13_edit_full_restart],
 }
 
 

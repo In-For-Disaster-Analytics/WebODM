@@ -67,9 +67,34 @@ describe('<ComputePlanStep />', () => {
     expect(onChange).toHaveBeenLastCalledWith({ overrides: { nodes: 3 } });
     expect(wrapper.find('.plan-nodes').prop('value')).toBe(2); // back to the plan value from props
 
-    wrapper.find('.plan-minutes').simulate('change', { target: { value: '' } });
-    wrapper.find('.plan-minutes').simulate('blur');
+    wrapper.find('.plan-hours').simulate('change', { target: { value: '' } });
+    wrapper.find('.plan-hours').simulate('blur');
     expect(onChange).toHaveBeenLastCalledWith({ overrides: {} });
+  });
+
+  it('labels queues with their limits and rate (setup-7)', () => {
+    const wrapper = render();
+    wrapper.find('.toggle-adjust').simulate('click');
+    const labels = wrapper.find('.plan-queue option').map(o => o.text());
+    expect(labels).toContain('normal: up to 48 h and 64 node(s), 1 SU per node-hour');
+    expect(labels).toContain('development: up to 2 h and 8 node(s), 1 SU per node-hour');
+  });
+
+  it('takes the run time in hours, keeps minutes, and shows both (setup-7)', () => {
+    const onChange = jest.fn();
+    const wrapper = render({ onChange });
+    wrapper.find('.toggle-adjust').simulate('click');
+    expect(wrapper.find('.plan-hours').prop('value')).toBe('6');
+    expect(wrapper.find('.plan-adjust .adjust-field').at(2).find('.text-muted').text()).toMatch(/360 minutes/);
+    wrapper.find('.plan-hours').simulate('change', { target: { value: '2.5' } });
+    wrapper.find('.plan-hours').simulate('blur');
+    expect(onChange).toHaveBeenLastCalledWith({ overrides: { maxMinutes: 150 } });
+  });
+
+  it('suggests a multiplier for qualities above Low while the factors are uncalibrated (setup-2)', () => {
+    const high = render({ preset: { name: 'x', options: [{ name: 'pc-quality', value: 'high' }] } });
+    expect(high.find('.plan-quality-advice').text()).toMatch(/about 16 x the recommended run time \(\d+ h\)/);
+    expect(render().find('.plan-quality-advice').exists()).toBe(false); // Low
   });
 
   it('shows a retry when the allocation lookup failed', () => {
@@ -118,6 +143,24 @@ describe('<ComputePlanStep />', () => {
       wrapper.find('.use-previous').simulate('click');
       // recommended for 468 images is normal / 2 / 360
       expect(onChange).toHaveBeenCalledWith({ overrides: { nodes: 3, maxMinutes: 480 } });
+    });
+
+    it('starts from the saved values and offers the recommendation as an alternative (iterate-1)', () => {
+      const previous = { queue: 'development', nodes: 1, maxMinutes: 120 };
+      const overrides = { queue: 'development', nodes: 1, maxMinutes: 120 };
+      const onChange = jest.fn();
+      const wrapper = render({ onChange, previous, overrides });
+      expect(wrapper.find('.plan-headline').text()).toMatch(/Saved with this task:.*development queue, 1 node\(s\), 2 h/);
+      expect(wrapper.find('.plan-alternative').text()).toMatch(/Recommended for these settings instead: normal queue, 2 node\(s\), 6 h/);
+      expect(wrapper.find('.plan-adjust').exists()).toBe(false); // nothing changed yet
+      wrapper.find('.use-recommended').simulate('click');
+      expect(onChange).toHaveBeenCalledWith({ overrides: {} });
+    });
+
+    it('says "Your plan" once a saved value is changed, and shows no alternative in new mode', () => {
+      const previous = { queue: 'normal', nodes: 2, maxMinutes: 480 };
+      expect(render({ previous, overrides: { queue: 'normal', nodes: 2, maxMinutes: 600 } }).find('.plan-headline').text()).toMatch(/Your plan/);
+      expect(render({}).find('.plan-alternative').exists()).toBe(false);
     });
 
     it('hides Use previous when the plan already equals it, and in new mode', () => {

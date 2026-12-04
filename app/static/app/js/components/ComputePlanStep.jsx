@@ -2,6 +2,7 @@ import React from 'react';
 import PropTypes from 'prop-types';
 import ComputeRecommender from '../classes/ComputeRecommender';
 import ComputePlanText from '../classes/ComputePlanText';
+import { matchesSaved } from '../classes/ComputeChanges';
 import { _, interpolate } from '../classes/gettext';
 
 // Step 2 of the new-task wizard: allocation plus a recommended queue / node count /
@@ -52,7 +53,8 @@ class ComputePlanStep extends React.Component {
   constructor(props){
     super(props);
     this.state = {
-      adjusting: !!(props.overrides && Object.keys(props.overrides).length),
+      // Edit mode starts with the saved values as overrides; the panel opens only for changes.
+      adjusting: !!(props.overrides && Object.keys(props.overrides).length) && !(props.previous && matchesSaved(props.overrides, props.previous)),
       drafts: { nodes: null, maxMinutes: null } // text being typed, committed on blur
     };
   }
@@ -78,7 +80,8 @@ class ComputePlanStep extends React.Component {
     const draft = this.state.drafts[key];
     if (draft === null) return;
     const baseline = ComputePlanStep.plan(this.props).baseline;
-    const parsed = parseInt(draft, 10);
+    // Run time is typed in hours (the unit the queue limits use) and kept in minutes.
+    const parsed = key === 'maxMinutes' ? Math.round(parseFloat(draft) * 60) : parseInt(draft, 10);
     this.setOverride(key, Number.isFinite(parsed) && parsed > 0 ? parsed : "", baseline[key]);
     this.setState({ drafts: Object.assign({}, this.state.drafts, { [key]: null }) });
   };
@@ -132,6 +135,11 @@ class ComputePlanStep extends React.Component {
     const hasOverrides = !!(this.props.overrides && Object.keys(this.props.overrides).length);
     const { drafts } = this.state;
     const previous = plan.previous;
+    const baseline = plan.baseline;
+    // Edit mode: the plan starts from the saved values; the recommendation is the alternative.
+    const recommendedInstead = !!previous && ['queue', 'nodes', 'maxMinutes'].some(key => String(baseline[key]) !== String(plan[key]));
+    const savedPlan = !!previous && hasOverrides && matchesSaved(this.props.overrides, previous);
+    const multiplier = ComputeRecommender.uncalibratedMultiplier(this.props.preset);
     const usePrevious = !!previous && ['queue', 'nodes', 'maxMinutes'].some(key => previous[key] !== null && previous[key] !== '' && String(previous[key]) !== String(plan[key]));
 
     return (
@@ -150,10 +158,15 @@ class ComputePlanStep extends React.Component {
             <div className="compute-plan-summary theme-border-highlight-8">
               <div className="plan-headline">
                 <i className="fa fa-server"></i>{" "}
-                <strong>{hasOverrides ? _("Your plan:") : _("Recommended:")}</strong>{" "}
+                <strong>{savedPlan ? _("Saved with this task:") : hasOverrides ? _("Your plan:") : _("Recommended:")}</strong>{" "}
                 {interpolate(_("%(queue)s queue, %(nodes)s node(s), %(time)s"), { queue: plan.queue || "—", nodes: plan.nodes, time: ComputePlanText.hours(plan.maxMinutes) })}
                 {" "}<span className="plan-su text-muted">({ComputePlanText.su(plan)}{this.props.allocation ? interpolate(_(" on %(allocation)s"), { allocation: this.props.allocation }) : ""})</span>
               </div>
+              {recommendedInstead ?
+                <div className="plan-alternative">
+                  <i className="fa fa-lightbulb"></i> {interpolate(_("Recommended for these settings instead: %(queue)s queue, %(nodes)s node(s), %(time)s."), { queue: baseline.queue || "—", nodes: baseline.nodes, time: ComputePlanText.hours(baseline.maxMinutes) })}
+                  {" "}<a href="javascript:void(0);" className="use-recommended" onClick={this.handleReset}>{_("Use recommended")}</a>
+                </div> : ""}
               {plan.reasons.length > 0 ?
                 <ul className="plan-reasons">
                   {plan.reasons.map((item, i) => <li key={i} className="text-muted"><i className="fa fa-info-circle"></i> {ComputePlanText.reason(item)}</li>)}
@@ -163,7 +176,10 @@ class ComputePlanStep extends React.Component {
             </div>
 
             <p className="plan-expectation text-muted">
-              {plan.factor === 1 ? ComputePlanText.qualityNote() + " " : ""}{ComputePlanText.expectation()}
+              {plan.factor === 1 ? ComputePlanText.qualityNote() + " " : ""}
+              {plan.factor === 1 && multiplier ?
+                <span className="plan-quality-advice">{ComputePlanText.qualityAdvice(multiplier, Math.min(baseline.maxMinutes * multiplier, plan.maxMinutesMax || Infinity))} </span> : ""}
+              {ComputePlanText.expectation()}
             </p>
 
             <div className="plan-actions">
@@ -181,7 +197,7 @@ class ComputePlanStep extends React.Component {
                 <div className="adjust-field">
                   <label>{_("Queue")}</label>
                   <select className="form-control input-sm plan-queue" value={plan.queue} onChange={this.handleQueue}>
-                    {(plan.queueChoices.length ? plan.queueChoices : [plan.queue]).map(q => <option key={q} value={q}>{q}</option>)}
+                    {(plan.queueChoices.length ? plan.queueChoices : [plan.queue]).map(q => <option key={q} value={q}>{ComputePlanText.queueLabel(q)}</option>)}
                   </select>
                 </div>
                 <div className="adjust-field">
@@ -191,11 +207,11 @@ class ComputePlanStep extends React.Component {
                          onChange={this.handleDraft('nodes')} onBlur={this.commitDraft('nodes')} />
                 </div>
                 <div className="adjust-field">
-                  <label>{_("Max run time (minutes)")}</label>
-                  <input type="number" className="form-control input-sm plan-minutes" min="1" step="30" max={plan.maxMinutesMax || undefined}
-                         value={drafts.maxMinutes !== null ? drafts.maxMinutes : plan.maxMinutes}
+                  <label>{_("Max run time (hours)")}</label>
+                  <input type="number" className="form-control input-sm plan-hours" min="0.5" step="0.5" max={plan.maxMinutesMax ? plan.maxMinutesMax / 60 : undefined}
+                         value={drafts.maxMinutes !== null ? drafts.maxMinutes : ComputePlanText.hoursValue(plan.maxMinutes)}
                          onChange={this.handleDraft('maxMinutes')} onBlur={this.commitDraft('maxMinutes')} />
-                  <span className="text-muted"> = {ComputePlanText.hours(plan.maxMinutes)}</span>
+                  <span className="text-muted"> = {interpolate(_("%(minutes)s minutes"), { minutes: plan.maxMinutes })}</span>
                 </div>
                 <p className="help-block">{_("Runs that exceed the maximum run time are killed by the scheduler; charges are for wall time actually used.")}</p>
               </div> : ""}

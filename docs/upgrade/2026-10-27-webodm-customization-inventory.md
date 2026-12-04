@@ -88,6 +88,7 @@ Navigation (stable IDs):
 - [UX-09 — CORS allow-list and SameSite session cookie](#ux-09)
 - [UX-10 — Plugin API: wait for every listener's reply](#ux-10)
 - [UX-17 — Task list item: failed splat run chip](#ux-17)
+- [UX-18 — Edit task form: no-usable-nodes message](#ux-18)
 
 <a id="auth-01"></a>
 
@@ -1052,6 +1053,28 @@ the workstream's issue on the fork.
   it and a reload keeps it hidden (`TaskListItem.test.jsx`, "failed splat run").
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-18"></a>
+
+### UX-18 — Edit task form: no-usable-nodes message
+
+- **State:** Present (Release 2, WS1.3). Part of the UX-04 umbrella; kept apart because the
+  call site is a separate change.
+- **What it does:** When the node list has no usable node, the form's error area tells the
+  researcher "Your account cannot reach a processing node yet", gives the DSO support address
+  (`dso@tacc.utexas.edu`) and lists the nodes WebODM tried. The administrator's steps
+  (Object Permissions, CAN VIEW PROCESSING NODE) are kept in a "For administrators" fold-out.
+- **Why:** Audit finding setup-9: researchers were told to open Administration, Processing
+  Nodes, Object Permissions, which they cannot do.
+- **How:** Upstream file. In `EditTaskForm.jsx`: the `noNodesMessage` import, and the body of
+  `noProcessingNodesError` replaced by one call, each marked `Fork (UX-18, setup-9)`. The text
+  is built, and the node labels and URLs escaped, in the fork module
+  `classes/NoNodesMessage.js`; the fold-out styling is in `app/static/app/css/fork.css`.
+- **Source:** [app/static/app/js/components/EditTaskForm.jsx](../../app/static/app/js/components/EditTaskForm.jsx), [app/static/app/js/classes/NoNodesMessage.js](../../app/static/app/js/classes/NoNodesMessage.js), [app/static/app/js/classes/tests/NoNodesMessage.test.js](../../app/static/app/js/classes/tests/NoNodesMessage.test.js), [app/static/app/js/components/tests/EditTaskForm.test.jsx](../../app/static/app/js/components/tests/EditTaskForm.test.jsx).
+- **Upgrade checks:** With an empty node list the error area shows the support message and a
+  collapsed "For administrators" section (`EditTaskForm.test.jsx`, "no usable node"). If
+  upstream rewrites the error area, keep the call to `noNodesMessage`.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -1078,3 +1101,4 @@ the workstream's issue on the fork.
   and accessible names on the core path).
 - 2026-12-04: Added region 3 of UX-03, for WS1.2 (failure advice and error details).
 - 2026-12-04: Added UX-17 for the failed splat run chip (WS1.7).
+- 2026-12-04: Added UX-18 for the no-usable-nodes message in the edit task form (WS1.3).

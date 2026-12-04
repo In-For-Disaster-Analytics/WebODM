@@ -150,3 +150,29 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     overflow-wrap: anywhere;
     font-size: 12px;
 }
+
+/* WS1.3 — wizard and edit */
+/* Cancel sits apart from Back and Next, on the left (setup-11). */
+.task-wizard .wizard-buttons .wizard-cancel {
+    float: left;
+    margin-left: 0;
+}
+/* Review lists settings in plain language, not as flags (setup-5). */
+.task-wizard .wizard-review dd.review-options {
+    font-family: inherit;
+    font-size: inherit;
+}
+/* Quality warning and the recommended alternative (setup-2, iterate-1). */
+.task-wizard .output-options-step .quality-warning,
+.task-wizard .compute-plan-step .plan-alternative {
+    color: var(--fork-warning);
+    margin: 6px 0 10px;
+}
+.task-wizard .compute-plan-step .plan-alternative a {
+    margin-left: 6px;
+}
+/* The administrator's steps stay folded away for researchers (setup-9). */
+.alert .no-nodes-admin summary {
+    cursor: pointer;
+    color: var(--fork-muted);
+}

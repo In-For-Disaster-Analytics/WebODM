@@ -327,8 +327,8 @@ describe('<TaskWizard />', () => {
       wrapper.update();
       wrapper.setState({ step: 'review' });
       wrapper.update();
-      expect(wrapper.find('.review-unsupported').text()).toMatch(/tiles:true/);
-      expect(wrapper.find('.review-unsupported').text()).toMatch(/split:75/);
+      expect(wrapper.find('.review-unsupported').text()).toMatch(/Tiles/);
+      expect(wrapper.find('.review-unsupported').text()).toMatch(/Split into 75-image chunks/);
     });
 
     it('saved values win over the unsupported ones on a name clash', () => {
@@ -589,18 +589,19 @@ describe('<TaskWizard />', () => {
       const review = wrapper.find('.wizard-review');
       expect(review.find('.review-outputs').text()).toMatch(/Orthophoto \(map\) \(Standard \(5 cm\/px\)\)/);
       expect(review.find('.review-outputs').text()).toMatch(/Point cloud \(Low\)/);
-      expect(review.find('.review-extras').text()).toBe('min-num-features:18000');
-      expect(review.find('.review-pipeline').text()).toMatch(/merge:all/);
-      expect(review.find('.review-pipeline').text()).not.toMatch(/split:75|sm-cluster|min-num-features/);
-      expect(review.find('.review-unsupported').text()).toMatch(/split:75/);
-      expect(review.find('.review-unsupported').text()).toMatch(/sm-cluster/);
+      expect(review.find('.review-extras').text()).toBe('Min num features: 18000');
+      expect(review.find('.review-pipeline').text()).toMatch(/Merge step: all/);
+      expect(review.find('.review-pipeline').text()).not.toMatch(/split|sm-cluster|min-num-features|Min num features/i);
+      expect(review.find('.review-unsupported').text()).toMatch(/Split into 75-image chunks/);
+      expect(review.find('.review-unsupported').text()).not.toMatch(/sm-cluster/); // cluster internals stay hidden
     });
 
     it('lists the pipeline settings (base) when the defaults are untouched', () => {
       const { wrapper } = mountWizard({ node: localNode });
       wrapper.setState({ step: 'review' });
       wrapper.update();
-      expect(wrapper.find('.review-pipeline').text()).toMatch(/split:75/);
+      expect(wrapper.find('.review-pipeline').text()).toMatch(/Split into 75-image chunks/);
+      expect(wrapper.find('.review-pipeline').text()).not.toMatch(/sm-cluster|max-concurrency|split:75/);
       expect(wrapper.find('.review-extras').exists()).toBe(false);
       expect(wrapper.find('.review-unsupported').exists()).toBe(false);
     });
@@ -956,6 +957,154 @@ describe('<TaskWizard />', () => {
       wrapper.update();
       expect(wrapper.find(ComputePlanStep).prop('previous')).toBeNull();
       expect(wrapper.find(ComputePlanStep).prop('partialStage')).toBeNull();
+    });
+
+    describe('WS1.3: wizard and edit keep settings', () => {
+      const loadAllocations = wrapper => {
+        allocationsDeferred.resolve({ allocations: [{ chargeCode: 'BCS26030', title: 'ODM' }], preferred: 'BCS26030' });
+        wrapper.update();
+      };
+
+      it('iterate-1: an untouched edit sends the task\'s own compute values, not the recommendation', () => {
+        const { wrapper } = mountEdit();
+        loadAllocations(wrapper);
+        // recommended for 468 images is normal / 2 / 360; the task ran with 480
+        expect(wrapper.instance().tapisOverrides()).toEqual({ queue: 'normal', nodes: 2, maxMinutes: 480, allocation: 'BCS26030' });
+        expect(formProps(wrapper).tapisOverrides.maxMinutes).toBe(480);
+        expect(wrapper.instance().computeChanged()).toEqual([]);
+        wrapper.setState({ runMode: 'replace' });
+        expect(wrapper.instance().advice().action).toBeNull();
+      });
+
+      it('iterate-1: choosing a value writes it; "Use recommended" returns to the recommendation', () => {
+        const { wrapper } = mountEdit();
+        loadAllocations(wrapper);
+        const saved = wrapper.state('computeOverrides');
+        wrapper.instance().handleComputeChange({ overrides: Object.assign({}, saved, { maxMinutes: 600 }) });
+        expect(wrapper.instance().tapisOverrides().maxMinutes).toBe(600);
+        wrapper.instance().handleComputeChange({ overrides: {} });
+        expect(wrapper.instance().tapisOverrides().maxMinutes).toBe(360);
+      });
+
+      it('iterate-1: a task that recorded no compute values starts from the recommendation', () => {
+        const task = makeTask({ options: makeTask().options.filter(o => o.name.indexOf('tapis-') !== 0) });
+        const { wrapper } = mountEdit({ task });
+        expect(wrapper.state('computeOverrides')).toEqual({});
+        expect(wrapper.instance().computeChanged()).toEqual([]);
+      });
+
+      it('iterate-2: a run time change is a change: the restart advice says so and offers a restart', () => {
+        const { wrapper } = mountEdit();
+        loadAllocations(wrapper);
+        wrapper.setState({ runMode: 'replace' });
+        wrapper.instance().handleComputeChange({ overrides: Object.assign({}, wrapper.state('computeOverrides'), { maxMinutes: 600 }) });
+        toReview(wrapper);
+        expect(wrapper.instance().computeChanged()).toEqual(['maxMinutes']);
+        expect(lines(wrapper)).toEqual(['Run time changed: restart to apply.']);
+        expect(wrapper.find('.wizard-restart-action').text()).toMatch(/Save and restart from the beginning/);
+        expect(wrapper.find('.wizard-restart-full').exists()).toBe(false); // the primary action already is the full run
+      });
+
+      it('iterate-2: in version mode the advice does not claim nothing changed', () => {
+        const { wrapper } = mountEdit();
+        loadAllocations(wrapper);
+        wrapper.instance().handleComputeChange({ overrides: Object.assign({}, wrapper.state('computeOverrides'), { maxMinutes: 600 }) });
+        toReview(wrapper);
+        expect(lines(wrapper).join(' ')).toMatch(/Run time changed/);
+        expect(lines(wrapper).join(' ')).not.toMatch(/no options were changed/);
+      });
+
+      it('iterate-2: choosing another allocation is a change too', () => {
+        const { wrapper } = mountEdit();
+        loadAllocations(wrapper);
+        wrapper.setState({ allocation: 'OTHER' });
+        expect(wrapper.instance().computeChanged()).toEqual(['allocation']);
+      });
+
+      it('iterate-4: a FAILED task also gets "Restart from the beginning" beside the partial restart', () => {
+        const { wrapper, onSubmit } = mountEdit({ task: makeTask({ status: 30 }) });
+        loadAllocations(wrapper);
+        wrapper.setState({ runMode: 'replace' });
+        wrapper.instance().handleToggleOutput('model-3d', true);
+        toReview(wrapper);
+        expect(wrapper.find('.wizard-restart-action').text()).toMatch(/restart from Meshing/);
+        expect(wrapper.find('.wizard-restart-full').text()).toMatch(/Save and restart from the beginning/);
+        expect(wrapper.find('.wizard-restart-full').hasClass('btn-default')).toBe(true);
+        wrapper.find('.wizard-restart-full').simulate('click');
+        expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), { action: 'restart', runMode: 'replace', restartFrom: null, resumeClass: null });
+      });
+
+      it('iterate-4: with the advice "restart from the beginning" and no action, the button is offered', () => {
+        const { wrapper } = mountEdit();
+        loadAllocations(wrapper);
+        wrapper.setState({ runMode: 'replace', extras: [{ name: 'min-num-features', value: 8000 }, { name: 'max-concurrency', value: 4 }] });
+        toReview(wrapper);
+        expect(wrapper.find('.wizard-restart-action').exists()).toBe(false);
+        expect(wrapper.find('.wizard-restart-full').exists()).toBe(true);
+      });
+
+      it('iterate-4: no extra button when nothing recommends a full restart', () => {
+        const { wrapper } = mountEdit();
+        loadAllocations(wrapper);
+        wrapper.setState({ runMode: 'replace' });
+        wrapper.instance().handleToggleOutput('model-3d', true);
+        toReview(wrapper);
+        expect(wrapper.find('.wizard-restart-full').exists()).toBe(false);
+      });
+
+      it('iterate-3: edit mode has "Review & save" on every step before Review', () => {
+        const { wrapper } = mountEdit();
+        loadAllocations(wrapper);
+        expect(wrapper.find('.wizard-review-save').text()).toMatch(/Review & save/);
+        wrapper.find('.wizard-review-save').simulate('click');
+        expect(wrapper.state('step')).toBe('review');
+        expect(wrapper.find('.wizard-review-save').exists()).toBe(false);
+        expect(wrapper.find('.wizard-save').exists()).toBe(true);
+      });
+
+      it('iterate-3: it waits for the allocation the skipped Compute step needs, and is absent in new mode', () => {
+        const { wrapper } = mountEdit();
+        expect(wrapper.find('.wizard-review-save').prop('disabled')).toBe(true); // allocations still loading
+        loadAllocations(wrapper);
+        expect(wrapper.find('.wizard-review-save').prop('disabled')).toBe(false);
+        expect(mountWizard().wrapper.find('.wizard-review-save').exists()).toBe(false);
+      });
+
+      it('iterate-3: a click right after a step change is ignored (setup-1 guard)', () => {
+        const { wrapper } = mountEdit();
+        loadAllocations(wrapper);
+        TaskWizard.now.mockReturnValue(50000);
+        wrapper.instance().goToStep('options');
+        TaskWizard.now.mockReturnValue(50100);
+        wrapper.instance().handleReview();
+        expect(wrapper.state('step')).toBe('options');
+      });
+    });
+  });
+
+  describe('WS1.3: new tasks', () => {
+    it('setup-11: Cancel is a default button, apart from the primary Back and Next', () => {
+      const { wrapper } = mountWizard({ props: { onCancel: jest.fn() } });
+      expect(wrapper.find('.wizard-cancel').hasClass('btn-default')).toBe(true);
+      expect(wrapper.find('.wizard-cancel').hasClass('btn-danger')).toBe(false);
+    });
+
+    it('setup-2: the options step warns about qualities above Low and hides the 1.0 x line', () => {
+      const { wrapper } = mountWizard();
+      wrapper.instance().handleChoice('pc-quality', 'high');
+      wrapper.setState({ step: 'options' });
+      wrapper.update();
+      expect(wrapper.find(OutputOptionsStep).prop('multiplier')).toBe(16);
+      wrapper.instance().handleChoice('pc-quality', 'low');
+      wrapper.update();
+      expect(wrapper.find(OutputOptionsStep).prop('multiplier')).toBeNull();
+    });
+
+    it('setup-5: Review drops the queue count from the node name', () => {
+      const { wrapper } = mountWizard();
+      wrapper.setState({ step: 'review' });
+      wrapper.update();
+      expect(wrapper.find('.wizard-review dd').last().text()).toBe('ClusterODX');
     });
   });
 });

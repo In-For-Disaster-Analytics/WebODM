@@ -9,6 +9,8 @@ import ComputePlanStep from './ComputePlanStep';
 import { OutputSelectStep, OutputOptionsStep, outputTitle } from './OutputSteps';
 import ComputePlanText from '../classes/ComputePlanText';
 import ComputeRecommender from '../classes/ComputeRecommender';
+import ComputeChanges from '../classes/ComputeChanges';
+import OptionSummary from '../classes/OptionSummary';
 import RestartAdvice from '../classes/RestartAdvice';
 import { isRestartable } from '../classes/TaskRestart';
 import Composer, { CUSTOM, visibleChoices } from '../classes/TaskOptionsComposer';
@@ -22,10 +24,6 @@ const STEP_COMPUTE = 'compute';
 const STEP_REVIEW = 'review';
 
 const LAST_OUTPUTS_KEY = 'last_outputs';
-
-const optionsText = options => options
-  .map(o => o.name === 'boundary' ? `${o.name}:geojson` : `${o.name}:${o.value}`)
-  .join(", ");
 
 // Output-driven task wizard: Outputs -> Options -> Compute -> Review.
 //
@@ -115,7 +113,8 @@ class TaskWizard extends React.Component {
       allocationsLoading: false,
       allocationsError: false,
       allocation: "",
-      computeOverrides: {}, // {queue, nodes, maxMinutes}
+      // {queue, nodes, maxMinutes}; edit mode starts from the saved task's own values
+      computeOverrides: ComputeChanges.savedOverrides(this.isEdit() ? this.previousCompute() : null),
 
       // edit mode: "version" when the task has assets to carry over, else "replace"
       runMode: this.hasAssets() ? 'version' : 'replace',
@@ -437,6 +436,12 @@ class TaskWizard extends React.Component {
     return { changed, removedOutputs: this.original.selected.filter(id => this.state.selected.indexOf(id) === -1) };
   }
 
+  // iterate-2: compute fields that differ from the saved task; they apply on the next restart.
+  computeChanged(){
+    if (!this.isEdit() || !this.hasComputeStep()) return [];
+    return ComputeChanges.computeChanges({ previous: this.previousCompute(), plan: this.computePlan(), allocation: this.state.allocation });
+  }
+
   // Order of the stages: the node's own rerun-from domain when it has one.
   stageOrder(){
     const node = this.state.formState && this.state.formState.selectedNode;
@@ -454,6 +459,7 @@ class TaskWizard extends React.Component {
       runMode: this.state.runMode,
       changed,
       removedOutputs,
+      computeChanged: this.computeChanged(),
       order: this.stageOrder()
     });
   }
@@ -512,11 +518,20 @@ class TaskWizard extends React.Component {
     const fs = this.state.formState;
     if (!this.state.ready || !fs || !fs.formReady) return false;
     if (this.state.step === STEP_OUTPUTS) return this.state.selected.length > 0;
-    if (this.state.step === STEP_COMPUTE){
-      if (this.state.allocationsLoading) return false;
-      if (Array.isArray(this.state.allocations) && this.state.allocations.length === 0) return false;
-      return !!this.state.allocation;
-    }
+    if (this.state.step === STEP_COMPUTE) return this.computeReady();
+    return true;
+  }
+
+  computeReady(){
+    if (this.state.allocationsLoading) return false;
+    if (Array.isArray(this.state.allocations) && this.state.allocations.length === 0) return false;
+    return !!this.state.allocation;
+  }
+
+  // iterate-3: edit mode may jump to Review from any step, once the steps it skips are satisfied.
+  canReview(){
+    if (!this.canAdvance()) return false;
+    if (this.state.step !== STEP_COMPUTE && this.hasComputeStep() && !this.computeReady()) return false;
     return true;
   }
 
@@ -537,6 +552,11 @@ class TaskWizard extends React.Component {
     const index = this.stepIndex();
     if (index < 0 || index >= steps.length - 1) return;
     this.goToStep(steps[index + 1].id);
+  };
+
+  handleReview = () => {
+    if (this.justChangedStep() || !this.canReview()) return;
+    this.goToStep(STEP_REVIEW);
   };
 
   handleBack = () => {
@@ -640,6 +660,7 @@ class TaskWizard extends React.Component {
         selected={this.state.selected}
         choices={this.state.choices}
         factor={factor}
+        multiplier={ComputeRecommender.uncalibratedMultiplier(this.planPreset())}
         availableOptions={this.availableOptions()}
         options={this.composed().options}
         onChoice={this.handleChoice}
@@ -712,6 +733,10 @@ class TaskWizard extends React.Component {
     return _("Save and restart from the beginning");
   }
 
+  fullActionLabel(action){
+    return action.type === 'version' ? _("Save and run as new version, from the beginning") : _("Save and restart from the beginning");
+  }
+
   renderReviewStep(){
     const fs = this.state.formState;
     const plan = this.computePlan();
@@ -722,8 +747,9 @@ class TaskWizard extends React.Component {
     const extraNames = {};
     this.state.extras.forEach(o => extraNames[o.name] = true);
     const removed = this.state.baseRemovals;
-    const pipeline = this.state.base.filter(o => !hidden[o.name] && !extraNames[o.name] && removed.indexOf(o.name) === -1);
-    const extras = this.state.extras.filter(o => !hidden[o.name]);
+    const pipeline = OptionSummary.summarise(this.state.base.filter(o => !hidden[o.name] && !extraNames[o.name] && removed.indexOf(o.name) === -1));
+    const extras = OptionSummary.summarise(this.state.extras.filter(o => !hidden[o.name]));
+    const unsupportedSummary = OptionSummary.summarise(unsupported);
 
     return (
       <div className="wizard-review form-group">
@@ -739,7 +765,7 @@ class TaskWizard extends React.Component {
             ] : ""}
             {pipeline.length > 0 ? [
               <dt key="pipe-t">{_("Pipeline settings")}</dt>,
-              <dd key="pipe-d" className="review-options review-pipeline">{optionsText(pipeline)}</dd>
+              <dd key="pipe-d" className="review-options review-pipeline">{pipeline.map(o => <div key={o.name}>{o.text}</div>)}</dd>
             ] : ""}
             {removed.length > 0 ? [
               <dt key="rem-t">{_("Pipeline settings removed")}</dt>,
@@ -747,12 +773,12 @@ class TaskWizard extends React.Component {
             ] : ""}
             {extras.length > 0 ? [
               <dt key="extra-t">{_("Advanced settings kept")}</dt>,
-              <dd key="extra-d" className="review-options review-extras">{optionsText(extras)}</dd>
+              <dd key="extra-d" className="review-options review-extras">{extras.map(o => <div key={o.name}>{o.text}</div>)}</dd>
             ] : ""}
-            {unsupported.length > 0 ? [
+            {unsupportedSummary.length > 0 ? [
               <dt key="uns-t">{_("Not offered by this node")}</dt>,
               <dd key="uns-d" className="review-options review-unsupported">
-                {optionsText(unsupported)}
+                {unsupportedSummary.map(o => <div key={o.name}>{o.text}</div>)}
                 <div className="text-muted">{_("These will not be sent.")}</div>
               </dd>
             ] : ""}
@@ -763,7 +789,7 @@ class TaskWizard extends React.Component {
               })}</dd>
             ] : ""}
             <dt>{_("Processing node")}</dt>
-            <dd>{fs.selectedNode ? fs.selectedNode.label : ""}</dd>
+            <dd>{fs.selectedNode ? OptionSummary.nodeLabel(fs.selectedNode.label) : ""}</dd>
           </dl>
           {this.isEdit() ? this.renderRestartAdvice() : ""}
           <button type="button" className="btn btn-sm btn-default adjust-options" onClick={this.handleAdjustOptions}>
@@ -781,7 +807,7 @@ class TaskWizard extends React.Component {
 
   // Save, plus the one restart action the advice offers (Save only when it offers none).
   renderEditButtons(filesCountOk){
-    const { action } = this.advice();
+    const { action, fullAction } = this.advice();
     const busy = this.props.busy;
     const disabled = busy || !this.canAdvance();
     return [
@@ -791,6 +817,11 @@ class TaskWizard extends React.Component {
       action ?
         <button key="action" type="button" className="btn btn-primary wizard-restart-action" onClick={this.handleEditSubmit(action)} disabled={disabled || !filesCountOk}>
           <i className="glyphicon glyphicon-repeat"></i> {this.actionLabel(action)}
+        </button> : null,
+      // iterate-4: the advice recommends restarting from the beginning, so offer it.
+      fullAction ?
+        <button key="full" type="button" className="btn btn-default wizard-restart-full" onClick={this.handleEditSubmit(fullAction)} disabled={disabled || !filesCountOk}>
+          <i className="glyphicon glyphicon-repeat"></i> {this.fullActionLabel(fullAction)}
         </button> : null
     ];
   }
@@ -805,8 +836,10 @@ class TaskWizard extends React.Component {
             <HpcAccessBanner compact={true} onStatusChange={this.handleHpcStatus} />
           </div> : ""}
         <div className="col-sm-offset-2 col-sm-10 text-right">
-          {this.props.onCancel !== undefined && <button type="button" className="btn btn-danger wizard-cancel" onClick={this.handleCancel}><i className="glyphicon glyphicon-remove-circle"></i> {_("Cancel")}</button>}
+          {this.props.onCancel !== undefined && <button type="button" className="btn btn-default wizard-cancel" onClick={this.handleCancel}><i className="glyphicon glyphicon-remove-circle"></i> {_("Cancel")}</button>}
           {index > 0 ? <button type="button" className="btn btn-default wizard-back" onClick={this.handleBack}><i className="fa fa-arrow-left"></i> {_("Back")}</button> : ""}
+          {this.isEdit() && !last ?
+            <button type="button" className="btn btn-default wizard-review-save" onClick={this.handleReview} disabled={!this.canReview() || !filesCountOk}><i className="fa fa-clipboard-check"></i> {_("Review & save")}</button> : ""}
           {this.isEdit() && last ? this.renderEditButtons(filesCountOk)
           : this.state.loading ?
             <button type="submit" className="btn btn-primary" disabled={true}><i className="fa fa-circle-notch fa-spin fa-fw"></i>{_("Loading…")}</button>

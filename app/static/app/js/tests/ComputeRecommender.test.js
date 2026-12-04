@@ -239,4 +239,24 @@ describe('ComputeRecommender', () => {
       });
     });
   });
+
+  describe('uncalibrated multiplier (WS1.3, setup-2)', () => {
+    const quality = value => ({ name: 'q', options: [{ name: 'pc-quality', value }] });
+    it('suggests 4x per step above Low while every factor is 1.0', () => {
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('medium'))).toBe(4);
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('high'))).toBe(16);
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('ultra'))).toBe(64);
+    });
+    it('treats an unwritten quality as ODM\'s default, medium', () => {
+      expect(ComputeRecommender.uncalibratedMultiplier({ name: 'q', options: [] })).toBe(4);
+    });
+    it('suggests nothing for Low, Lowest or Fast mode', () => {
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('low'))).toBeNull();
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('lowest'))).toBeNull();
+      expect(ComputeRecommender.uncalibratedMultiplier({ name: 'q', options: [{ name: 'fast-orthophoto', value: true }, { name: 'pc-quality', value: 'high' }] })).toBeNull();
+    });
+    it('suggests nothing once a factor is calibrated', () => {
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('high'), { high: 2.5 })).toBeNull();
+    });
+  });
 });
