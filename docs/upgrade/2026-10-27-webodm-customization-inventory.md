@@ -79,6 +79,7 @@ Navigation (stable IDs):
 - [UI-01 — Theme color normalization and invalid-value handling](#ui-01)
 - [UI-02 — Processing UUID visibility and console diagnostics](#ui-02)
 - [UX-01 — Share popup: explicit public link, no embed code](#ux-01)
+- [UX-02 — Edit rights for writes on nested task routes](#ux-02)
 - [UX-04 — Edit task form (umbrella)](#ux-04)
 - [UX-07 — Map component (umbrella)](#ux-07)
 - [UX-08 — New task panel: escaped GCP file errors](#ux-08)
@@ -723,6 +724,31 @@ the workstream's issue on the fork.
 - **Upgrade checks:** Opening Share on a private item sends no request and leaves it
   private; "Create public link" makes it public; the embed field stays hidden while
   `SHOW_EMBED_CODE` is false. If upstream stops auto-enabling sharing, drop that region.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-02"></a>
+
+### UX-02 — Edit rights for writes on nested task routes
+
+- **State:** Present (Release 1, WS0.1, issue #61).
+- **What it does:** Every POST, PUT, PATCH or DELETE on a task's nested API routes (core and
+  plugin) needs edit rights (`change_project`), even on a public task. Two kinds of route
+  are exceptions. Routes that only produce a download or a preview stay open to anyone who
+  can view the task, with a limit of 30 requests a minute for callers without edit rights.
+  Overlay and saved-3D-view edits follow the task's "Allow edits" setting.
+- **Why:** Audit finding SEC-2: `get_and_check_task` skips the permission check for public
+  tasks, so routes without their own check (CKAN publishing, plugin exports) were writable
+  by anyone, signed in or not.
+- **How:** Upstream file `app/api/tasks.py`. Fork region: one import and one call,
+  `check_task_write_access(self, request, task)`, at the end of
+  `TaskNestedView.get_and_check_task`. The rules and the route lists live in the fork
+  module `app/api/task_write_access.py`, keyed by dotted class name, so no other upstream
+  file changes. `app/tests/test_task_write_access.py` fails when a new write route is not
+  classified.
+- **Source:** [app/api/tasks.py](../../app/api/tasks.py), [app/api/task_write_access.py](../../app/api/task_write_access.py), [app/tests/test_task_write_access.py](../../app/tests/test_task_write_access.py).
+- **Upgrade checks:** Run `app.tests.test_task_write_access`; classify any new route it
+  reports. Check that a signed-out caller gets 404 from an edit route on a public task, and
+  that the download routes still work for public viewers.
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-04"></a>

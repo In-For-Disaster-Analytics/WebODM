@@ -38,6 +38,7 @@ from nodeodm import status_codes
 from nodeodm.models import ProcessingNode
 from worker import tasks as worker_tasks
 from .common import get_and_check_project, get_asset_download_filename, check_project_perms
+from .task_write_access import check_task_write_access  # fork (UX-02)
 from .permissions import HasRequiredAllocation
 from .tags import TagsField
 from app.security import path_traversal_check
@@ -589,6 +590,9 @@ class TaskNestedView(APIView):
         # Check for permissions, unless the task is public
         if not (task.public or task.project.public):
             check_project_perms(request, task.project)
+
+        # Fork (UX-02): non-GET requests need edit rights unless the route says otherwise
+        check_task_write_access(self, request, task)
 
         return task
 

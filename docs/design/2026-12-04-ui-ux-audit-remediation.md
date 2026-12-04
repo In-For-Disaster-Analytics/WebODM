@@ -1163,6 +1163,36 @@ Deviations and choices made while building Release 1:
   (`EditTaskForm.jsx`, umbrella for SEC-3 and WS0.4) and UX-07 (`Map.jsx`, umbrella for
   SEC-5 and the Release 2 fullscreen change). `NewTaskPanel.jsx` (SEC-3) gets the next
   free ID, UX-08.
+- **SEC-2 is deny-by-default, not opt-in.** Instead of adding `write=True` to each handler,
+  `get_and_check_task` (UX-02) now checks every non-GET request, and needs
+  `change_project` unless the route is listed as a view route or a public-edit route in
+  the fork module `app/api/task_write_access.py`. A route someone forgets to list fails
+  closed, and no other upstream file changes. The plugin audit classified all 40 nested
+  write routes; the test lists them.
+- **Routes that stay open to viewers** (30 requests a minute for callers without edit
+  rights): splat export, map export, contours, volume measurement, object detection,
+  Lightning task size, and short-link creation. Overlay convert is one of them, unlike the
+  spec's SEC-2 list: it converts an uploaded file for display in a temporary folder and
+  stores nothing, and upstream's own test expects signed-out viewers to use it.
+- **Sharing to other services now needs edit rights**: Cesium ion, DroneDB and Lightning
+  share, the DroneDB import, and short-link edits. None of these plugins is in the audit
+  stack's enabled list. Whether production enables them is not checked here.
+- **share-2: the agent never fetches the task's URLs during publishing.** The DSO agent
+  registers WebODM outputs as CKAN link resources without downloading them
+  (`agents/ckan-agent-api`, the apply node). So the task is made public only after CKAN
+  returns the dataset URL, and a failed publish needs no revert. The status record keeps
+  `was_public` and `made_public`.
+- **share-2 consent is enforced by the API too.** For a private task, `chat/confirm`
+  needs `make_public: true` (sent by the new checkbox), so a client cannot publish a
+  private task without saying so.
+- **share-2 thread check.** `chat/start` records who started the conversation;
+  `chat/message` and `chat/confirm` answer 403 for another user's thread or an older
+  one.
+- **Upstream tests need password login.** The fork removed Django's password backend,
+  so upstream tests that call `client.login` run signed out. Release 1 compared them on a
+  scratch copy with the backend added back; with it, the only failures are the two that
+  also fail on the base commit (splat-tools missing and an export state, both
+  environment-related).
 
 ## User feedback / decisions
 

@@ -1,0 +1,202 @@
+"""Write access on nested task routes (fork, UX-02; UI/UX plan WS0.1, SEC-2)."""
+import glob
+import importlib
+import inspect
+import os
+
+from django.contrib.auth.models import AnonymousUser, User
+from django.core.cache import cache
+from guardian.shortcuts import assign_perm
+from rest_framework import exceptions
+from rest_framework.request import Request
+from rest_framework.test import APIClient, APIRequestFactory
+
+from app.api import task_write_access as twa
+from app.api.tasks import TaskNestedView
+from app.models import Project, Task
+from app.tests.classes import BootTestCase
+
+WRITE_METHODS = ('post', 'put', 'patch', 'delete')
+
+# Every nested task route with a non-GET method, and who may call it.
+# A new route fails test_every_write_route_is_classified until it is added
+# here and, if it is not EDIT, to app/api/task_write_access.py.
+EXPECTED = {
+    'app.api.media.TaskMediaManage': twa.EDIT,
+    'app.api.media.TaskMediaUpload': twa.EDIT,
+    'app.api.overlays.TaskOverlay': twa.PUBLIC_EDIT,
+    'app.api.overlays.TaskOverlayConvert': twa.VIEW,
+    'app.api.overlays.TaskOverlaysSync': twa.PUBLIC_EDIT,
+    'app.api.potree.CameraView': twa.PUBLIC_EDIT,
+    'app.api.potree.Scene': twa.PUBLIC_EDIT,
+    'app.api.splats.TaskSplatsDownload': twa.VIEW,
+    'app.api.splats.TaskSplatsRunAction': twa.EDIT,
+    'app.api.splats.TaskSplatsRuns': twa.EDIT,
+    'app.api.splats.TaskSplatsUpload': twa.EDIT,
+    'app.api.splats.TaskSplatsVersionAction': twa.EDIT,
+    'app.api.terrain.TaskTerrain': twa.EDIT,
+    'app.api.tiler.Export': twa.VIEW,
+    'coreplugins.cesiumion.api_views.ClearErrorsTaskView': twa.EDIT,
+    'coreplugins.cesiumion.api_views.RefreshIonTaskView': twa.EDIT,
+    'coreplugins.cesiumion.api_views.ShareTaskView': twa.EDIT,
+    'coreplugins.ckan.api_views.ChatConfirmView': twa.EDIT,
+    'coreplugins.ckan.api_views.ChatMessageView': twa.EDIT,
+    'coreplugins.ckan.api_views.ChatStartView': twa.EDIT,
+    'coreplugins.contours.api.TaskContoursGenerate': twa.VIEW,
+    'coreplugins.dronedb.api_views.CheckCredentialsTaskView': twa.EDIT,
+    'coreplugins.dronedb.api_views.ImportDatasetTaskView': twa.EDIT,
+    'coreplugins.dronedb.api_views.ShareTaskView': twa.EDIT,
+    'coreplugins.dronedb.api_views.VerifyUrlTaskView': twa.EDIT,
+    'coreplugins.editshortlinks.api.DeleteShortLink': twa.EDIT,
+    'coreplugins.editshortlinks.api.EditShortLink': twa.EDIT,
+    'coreplugins.editshortlinks.api.GetShortLink': twa.VIEW,
+    'coreplugins.embeddings.api_views.TaskEmbedView': twa.EDIT,
+    'coreplugins.embeddings.api_views.TaskLabelApplyView': twa.EDIT,
+    'coreplugins.embeddings.api_views.TaskLabelClearView': twa.EDIT,
+    'coreplugins.embeddings.api_views.TaskLabelView': twa.EDIT,
+    'coreplugins.embeddings.api_views.TaskLabelsImportGeoJSONView': twa.EDIT,
+    'coreplugins.embeddings.api_views.TaskPublishToSTACView': twa.EDIT,
+    'coreplugins.embeddings.api_views.TaskRetractFromSTACView': twa.EDIT,
+    'coreplugins.lightning.api.GetTaskSize': twa.VIEW,
+    'coreplugins.lightning.api.ShareTask': twa.EDIT,
+    'coreplugins.measure.api.TaskVolume': twa.VIEW,
+    'coreplugins.objdetect.api.TaskObjDetect': twa.VIEW,
+    'coreplugins.shortlinks.api.GetShortLink': twa.VIEW,
+}
+
+# Write methods that never load the task (they act on the caller's own
+# plugin settings), so the task check cannot apply to them.
+NO_TASK_LOOKUP = {
+    'coreplugins.dronedb.api_views.CheckCredentialsTaskView',
+    'coreplugins.dronedb.api_views.VerifyUrlTaskView',
+}
+
+
+def _import_route_modules():
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    paths = glob.glob(os.path.join(root, 'app', 'api', '*.py')) + \
+        glob.glob(os.path.join(root, 'coreplugins', '*', 'api*.py'))
+    for path in sorted(paths):
+        package = os.path.relpath(os.path.dirname(path), root).replace(os.sep, '.')
+        module = os.path.splitext(os.path.basename(path))[0]
+        if module != '__init__':
+            importlib.import_module('{}.{}'.format(package, module))
+
+
+def _subclasses(cls):
+    for sub in cls.__subclasses__():
+        yield sub
+        yield from _subclasses(sub)
+
+
+def _write_routes():
+    _import_route_modules()
+    routes = {}
+    for cls in _subclasses(TaskNestedView):
+        methods = [m for m in WRITE_METHODS if m in cls.__dict__]
+        if methods:
+            routes['{}.{}'.format(cls.__module__, cls.__qualname__)] = (cls, methods)
+    return routes
+
+
+class TestRouteInventory(BootTestCase):
+    def test_every_write_route_is_classified(self):
+        routes = _write_routes()
+        self.assertEqual(sorted(routes), sorted(EXPECTED))
+        for name, (cls, _) in routes.items():
+            self.assertEqual(twa.write_access(cls()), EXPECTED[name], name)
+
+    def test_tables_name_real_routes(self):
+        routes = _write_routes()
+        for name in twa.VIEW_ROUTES | twa.PUBLIC_EDIT_ROUTES:
+            self.assertIn(name, routes)
+
+    def test_write_methods_load_the_task_through_the_check(self):
+        for name, (cls, methods) in _write_routes().items():
+            if name in NO_TASK_LOOKUP:
+                continue
+            for method in methods:
+                source = inspect.getsource(cls.__dict__[method])
+                self.assertIn('get_and_check_task(', source, '{}.{}'.format(name, method))
+
+
+class _View:
+    """Stands in for a route; write_access is read from the class attribute."""
+    def __init__(self, access):
+        self.write_access = access
+
+
+class TestCheckTaskWriteAccess(BootTestCase):
+    def setUp(self):
+        self.owner = User.objects.get(username='testuser')
+        self.viewer = User.objects.get(username='testuser2')
+        project = Project.objects.get(owner=self.owner)
+        assign_perm('view_project', self.viewer, project)
+        self.task = Task.objects.create(project=project, name='Public task', public=True)
+        self.factory = APIRequestFactory()
+
+    def _request(self, method, user):
+        request = Request(getattr(self.factory, method)('/'))
+        request.user = user
+        return request
+
+    def _check(self, access, method, user):
+        twa.check_task_write_access(_View(access), self._request(method, user), self.task)
+
+    def test_reads_are_never_checked(self):
+        for access in (twa.EDIT, twa.VIEW, twa.PUBLIC_EDIT):
+            self._check(access, 'get', AnonymousUser())
+
+    def test_edit_needs_change_project(self):
+        self._check(twa.EDIT, 'post', self.owner)
+        for user in (AnonymousUser(), self.viewer):
+            with self.assertRaises(exceptions.NotFound):
+                self._check(twa.EDIT, 'post', user)
+            with self.assertRaises(exceptions.NotFound):
+                self._check(twa.EDIT, 'delete', user)
+
+    def test_public_edit_follows_allow_edits(self):
+        with self.assertRaises(exceptions.NotFound):
+            self._check(twa.PUBLIC_EDIT, 'post', AnonymousUser())
+        self.task.public_edit = True
+        self.task.save()
+        self._check(twa.PUBLIC_EDIT, 'post', AnonymousUser())
+
+    def test_view_routes_are_open_but_rate_limited(self):
+        view = _View(twa.VIEW)
+        request = self._request('post', self.viewer)
+        key = twa.TaskViewWriteThrottle().get_cache_key(request, view)
+        cache.delete(key)
+        try:
+            for _ in range(30):
+                twa.check_task_write_access(view, self._request('post', self.viewer), self.task)
+            with self.assertRaises(exceptions.Throttled):
+                twa.check_task_write_access(view, self._request('post', self.viewer), self.task)
+            # Editors are not limited.
+            twa.check_task_write_access(view, self._request('post', self.owner), self.task)
+        finally:
+            cache.delete(key)
+
+
+class TestNestedRouteWiring(BootTestCase):
+    """The check runs inside TaskNestedView.get_and_check_task. (The CKAN
+    tests cover an EDIT route through the same path.)"""
+
+    THROTTLE_KEY = 'throttle_task_view_write_127.0.0.1'
+
+    def setUp(self):
+        cache.delete(self.THROTTLE_KEY)
+
+    def tearDown(self):
+        cache.delete(self.THROTTLE_KEY)
+
+    def test_signed_out_overlay_conversion_is_rate_limited(self):
+        project = Project.objects.get(owner=User.objects.get(username='testuser'))
+        task = Task.objects.create(project=project, name='Public task', public=True)
+        url = '/api/projects/{}/tasks/{}/overlays/convert'.format(project.id, task.id)
+        client = APIClient()
+
+        for _ in range(30):
+            # Past the access check: rejected only for the missing file.
+            self.assertEqual(client.post(url).status_code, 400)
+        self.assertEqual(client.post(url).status_code, 429)
