@@ -28,6 +28,48 @@ describe('<TaskListItem />', () => {
     expect(mount({}).find('.task-version-badge').exists()).toBe(false);
   });
 
+  describe('node identifier hidden from viewers (fork UX-31)', () => {
+    const viewed = { status: 40, processing_node: 1, import_url: '', uuid: '', options: [] };
+
+    it('renders a view-only task with an empty uuid, with no processing id row', () => {
+      const wrapper = mount(viewed, { hasPermission: () => false });
+      wrapper.setState({ expanded: true });
+      expect(wrapper.find('.task-uuid').exists()).toBe(false);
+      expect(wrapper.find('.status-label').exists()).toBe(true);
+    });
+
+    it('shows the processing id to a user who can change the task', () => {
+      const wrapper = mount(Object.assign({}, viewed, { uuid: 'node-task-1' }));
+      wrapper.setState({ expanded: true });
+      expect(wrapper.find('.task-uuid').text()).toBe('node-task-1');
+    });
+  });
+
+  describe('node request states (fork UX-32)', () => {
+    const running = { status: 20, processing_node: 1, import_url: '', options: [] };
+
+    it('shows "Cancel not confirmed" in the row while a cancel is only requested', () => {
+      const wrapper = mount(Object.assign({ cancel_requested_at: '2026-12-04T10:00:00Z' }, running));
+      expect(wrapper.find('.status-label').text()).toMatch(/Cancel not confirmed/);
+    });
+
+    it('shows "Needs Tapis login" in the row, whatever the status', () => {
+      const wrapper = mount({ status: 30, processing_node: 1, import_url: '', needs_tapis_login: true });
+      expect(wrapper.find('.status-label').text()).toMatch(/Needs Tapis login/);
+    });
+
+    it('is quiet for an ordinary running task', () => {
+      expect(mount(running).find('.status-label').text()).not.toMatch(/Cancel not confirmed|Needs Tapis login/);
+      expect(mount(running).find('.node-request-notice').exists()).toBe(false);
+    });
+
+    it('explains the state in the expanded task', () => {
+      const wrapper = mount(Object.assign({ cancel_requested_at: '2026-12-04T10:00:00Z' }, running));
+      wrapper.setState({ expanded: true });
+      expect(wrapper.find('.node-request-notice').text()).toMatch(/Lonestar6 job may still be running/);
+    });
+  });
+
   describe('cancel (recover-10)', () => {
     const running = { status: 20, processing_node: 1, import_url: '', uuid: 'u1',
                       options: [{ name: 'tapis-queue', value: 'normal' }] };
