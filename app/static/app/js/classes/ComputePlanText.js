@@ -32,13 +32,21 @@ const ComputePlanText = {
     });
   },
 
-  // Until #38 calibrates the quality factors: what to expect and a multiplier to try (setup-2).
-  qualityWarning(multiplier) {
-    return interpolate(_("Higher quality takes much longer. ODM says each step up costs about 4x in the dense stage, and this estimate does not include that yet. For this quality, multiplying the run time by about %(multiplier)s is a safer first try."), { multiplier });
+  // Until #38 calibrates the quality factors: what to expect (setup-2). No multiplier here:
+  // the queue is not chosen yet, so the run time to try is suggested with the compute plan.
+  qualityWarning() {
+    return _("Higher point cloud quality takes longer. ODM's guide says each step up can take about 4 times as long in the dense point cloud stage, which is one part of the run. The run time recommendation does not include this yet, so plan on a longer run time.");
   },
 
-  qualityAdvice(multiplier, minutes) {
-    return interpolate(_("For the quality you chose, about %(multiplier)s x the recommended run time (%(time)s) is a safer first try."), { multiplier, time: hours(minutes) });
+  // suggestion: ComputeRecommender.qualitySuggestion(); queue: the plan's queue.
+  qualityAdvice(suggestion, queue) {
+    if (suggestion.atLimit) {
+      return interpolate(_("This quality may need more time than the %(queue)s queue allows. If the run is stopped for time, edit the task and lower the quality."), { queue });
+    }
+    if (suggestion.capped) {
+      return interpolate(_("A longer run time is a safer first try: up to %(time)s, the longest run the %(queue)s queue allows here."), { queue, time: hours(suggestion.minutes) });
+    }
+    return interpolate(_("A longer run time is a safer first try: about %(time)s."), { time: hours(suggestion.minutes) });
   },
 
   // Shown while every runtime factor is 1.0 (nothing measured yet).

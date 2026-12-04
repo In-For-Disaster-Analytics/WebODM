@@ -91,9 +91,12 @@ describe('<ComputePlanStep />', () => {
     expect(onChange).toHaveBeenLastCalledWith({ overrides: { maxMinutes: 150 } });
   });
 
-  it('suggests a multiplier for qualities above Low while the factors are uncalibrated (setup-2)', () => {
-    const high = render({ preset: { name: 'x', options: [{ name: 'pc-quality', value: 'high' }] } });
-    expect(high.find('.plan-quality-advice').text()).toMatch(/about 16 x the recommended run time \(\d+ h\)/);
+  it('suggests a longer run time for qualities above Low, capped at the queue limit (setup-2)', () => {
+    const at = value => render({ preset: { name: 'x', options: [{ name: 'pc-quality', value }] } }).find('.plan-quality-advice');
+    expect(at('medium').text()).toMatch(/safer first try: about 24 h\./);
+    // 16 x 6 h is more than normal allows: the suggestion stops at the limit and says so.
+    expect(at('high').text()).toMatch(/up to 48 h, the longest run the normal queue allows here/);
+    expect(at('high').text()).not.toMatch(/16|96/);
     expect(render().find('.plan-quality-advice').exists()).toBe(false); // Low
   });
 

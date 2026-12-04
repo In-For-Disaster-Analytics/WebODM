@@ -119,13 +119,14 @@ describe('<OutputOptionsStep />', () => {
     expect(render({ selected: ['report'], availableOptions: [{ name: 'report' }] }).text()).toMatch(/no further choices/);
   });
 
-  it('hides the 1.0 x line, and warns with a multiplier for qualities above Low until #38 calibrates them', () => {
+  it('hides the 1.0 x line, and warns for qualities above Low until #38 calibrates them', () => {
     const plain = render({ factor: 1 });
     expect(plain.find('.runtime-factor').exists()).toBe(false);
     expect(plain.find('.quality-warning').exists()).toBe(false);
     const warned = render({ factor: 1, multiplier: 16 });
     expect(warned.find('.runtime-factor').exists()).toBe(false);
-    expect(warned.find('.quality-warning').text()).toMatch(/about 16/);
+    expect(warned.find('.quality-warning').text()).toMatch(/about 4 times as long in the dense point cloud stage/);
+    expect(warned.find('.quality-warning').text()).not.toMatch(/16/);
   });
 
   describe('setup questions', () => {

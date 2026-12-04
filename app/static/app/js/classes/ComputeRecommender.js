@@ -105,10 +105,28 @@ const previousValues = previous => {
 
 const roundUpTo = (minutes, step) => Math.ceil(minutes / step) * step;
 
+// The run time to suggest for the quality choice while the factors are uncalibrated (#38): the
+// recommendation times the multiplier, rounded up to half an hour and never above `limitMinutes`
+// (the queue's and the processing node's limit). Null when there is nothing to suggest.
+// `capped` means the limit cut the suggestion; `atLimit` means the recommendation already
+// uses the whole limit, so there is no longer run time to suggest.
+const qualitySuggestion = (preset, baseMinutes, limitMinutes, factors = RUNTIME_FACTORS) => {
+  const multiplier = uncalibratedMultiplier(preset, factors);
+  const base = toInt(baseMinutes);
+  if (!multiplier || !base || base <= 0) return null;
+  const wanted = roundUpTo(base * multiplier, QUALITY_ROUND_MINUTES);
+  const limit = Number.isFinite(limitMinutes) && limitMinutes > 0 ? limitMinutes : null;
+  if (limit !== null && wanted > limit) {
+    return { multiplier, minutes: Math.max(limit, base), capped: true, atLimit: base >= limit };
+  }
+  return { multiplier, minutes: wanted, capped: false, atLimit: false };
+};
+
 const ComputeRecommender = {
   RUNTIME_FACTORS,
   runtimeFactor,
   uncalibratedMultiplier,
+  qualitySuggestion,
 
   // options: { queue, nodes, maxMinutes } — the node's tapis-* option objects (may be undefined)
   // preset: { name, options: [{name, value}] } — supplies pc-quality / fast-orthophoto / no-gpu

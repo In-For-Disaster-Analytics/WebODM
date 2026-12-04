@@ -219,7 +219,7 @@ class OutputOptionsStep extends React.Component {
           </p>
           : this.props.multiplier ?
           <p className="quality-warning text-warning">
-            <i className="fa fa-exclamation-triangle"></i> {ComputePlanText.qualityWarning(this.props.multiplier)}
+            <i className="fa fa-exclamation-triangle"></i> {ComputePlanText.qualityWarning()}
           </p> : ""}
         {this.renderOptionsList()}
         {this.props.onAdvanced ?

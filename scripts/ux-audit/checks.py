@@ -681,7 +681,7 @@ def ws13_new_wizard():
         page.wait_for_timeout(500)
         check('setup-2 the 1.0 x line is gone', page.locator('.runtime-factor').count() == 0)
         warn = page.locator('.quality-warning')
-        check('setup-2 a higher quality warns with a multiplier', warn.count() == 1 and '16' in warn.inner_text(), warn.all_inner_texts())
+        check('setup-2 a higher quality warns, without a bare multiplier', warn.count() == 1 and '4 times' in warn.inner_text() and '16' not in warn.inner_text(), warn.all_inner_texts())
         shot(page, 'ws13-quality-warning', selector='.output-options-step', out=OUT_CHECKS)
         page.locator('[data-choice-id="pc-quality"] input[type=radio]').nth(1).check()  # Low
         page.wait_for_timeout(500)

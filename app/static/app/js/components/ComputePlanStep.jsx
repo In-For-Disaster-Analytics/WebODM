@@ -139,7 +139,7 @@ class ComputePlanStep extends React.Component {
     // Edit mode: the plan starts from the saved values; the recommendation is the alternative.
     const recommendedInstead = !!previous && ['queue', 'nodes', 'maxMinutes'].some(key => String(baseline[key]) !== String(plan[key]));
     const savedPlan = !!previous && hasOverrides && matchesSaved(this.props.overrides, previous);
-    const multiplier = ComputeRecommender.uncalibratedMultiplier(this.props.preset);
+    const suggestion = plan.factor === 1 ? ComputeRecommender.qualitySuggestion(this.props.preset, baseline.maxMinutes, plan.maxMinutesMax) : null;
     const usePrevious = !!previous && ['queue', 'nodes', 'maxMinutes'].some(key => previous[key] !== null && previous[key] !== '' && String(previous[key]) !== String(plan[key]));
 
     return (
@@ -177,8 +177,8 @@ class ComputePlanStep extends React.Component {
 
             <p className="plan-expectation text-muted">
               {plan.factor === 1 ? ComputePlanText.qualityNote() + " " : ""}
-              {plan.factor === 1 && multiplier ?
-                <span className="plan-quality-advice">{ComputePlanText.qualityAdvice(multiplier, Math.min(baseline.maxMinutes * multiplier, plan.maxMinutesMax || Infinity))} </span> : ""}
+              {suggestion ?
+                <span className="plan-quality-advice">{ComputePlanText.qualityAdvice(suggestion, plan.queue)} </span> : ""}
               {ComputePlanText.expectation()}
             </p>
 
