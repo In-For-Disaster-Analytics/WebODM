@@ -1520,8 +1520,10 @@ Deviations and choices made while building Release 1:
   single files only, with a one-byte `Range` read (the total is in `Content-Range`), and
   never requests a ZIP. A browser check enforces it.
 - **WS2.2 decisions for Will:** the terrain toggle's coverage pre-check is a client heuristic
-  (UTM zones 13–15); a real check needs a small API field. Sizes would be cheaper as an API
-  field, if an API change is ever allowed.
+  (UTM zones 13–15); a real check needs a small API field. After the pre-PR QA it is a hint,
+  not a stop: outside those zones the toggle stays on offer and the server decides, so a
+  catalog that grows past Texas is not blocked by the browser. Sizes would be cheaper as an
+  API field, if an API change is ever allowed.
 - **WS2.3 notes:** Confirm on the CKAN dialog is gated on the client only (the server half
   was out of scope); the gate copies the server's "record is ready" text. The rebuilt plugin
   bundles (`ckan`, `upstream`, `embeddings`) were built in the audit container: rebuild and
@@ -1535,6 +1537,19 @@ Deviations and choices made while building Release 1:
   the non-visual token code); phase B (the visible changes and the look-regression pass) after
   Will approves the list, as the WS3.1 spec requires. The rename also covers
   `coreplugins/guidedgcp/public/workspace.css`, which WS2.4 added after the spec was written.
+- **WS3.1 done (2026-12-05).** Will approved the expected-differences list, the old-red fix
+  (`.theme-color-button-danger`) and the TACC User Portal as the third reference page. All
+  WS3.1 commits are on `ux/release-3`; its spec is Implemented. Look pass: no change outside
+  the approved list on 17 screen/role snapshots, no new axe contrast violations.
+- **Pre-PR QA (2026-12-05).** Backend suite, base `2365b8fa` against `ux/release-3`: 804 and
+  827 tests, the same 58 failures and errors by name on both sides (the known password-login
+  tests; login is Tapis-only), so no new failure. An independent QA review found no blocker,
+  no permission change and no CSS injection path, and two should-fix items, both fixed: the
+  site-wide key handler activated on every auto-repeat of a held key and on modified keys
+  (now once per press, modifiers and IME left alone), and the terrain hint above. Nits left
+  as they are: the CKAN panel reads `publish-status` once per mount; `TerrainPanel`,
+  `SplatsDialog` and `ComputePlanText` (fork-owned) carry no `Fork (UX-nn)` marker; a newer
+  queued or running version sits behind the completed head (UX-37, for the release notes).
 
 ## User feedback / decisions
 

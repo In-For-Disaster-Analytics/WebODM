@@ -60,10 +60,15 @@ class TerrainPanel extends React.Component{
 
     disabledReason(){
         if (!this.props.task.epsg) return _("This task is not georeferenced, so there is no terrain to place under it.");
-        // View-13: do not start a build that is known to find nothing
-        const coverage = coverageFromEpsg(this.props.task.epsg);
-        if (coverage.state === "outside") return outsideCoverageMessage(coverage);
         return "";
+    }
+
+    // View-13: a quick check from the UTM zone. A hint, not a stop: it only knows today's
+    // Texas catalog, and the server decides.
+    coverageHint(){
+        if (!this.props.task.epsg) return "";
+        const coverage = coverageFromEpsg(this.props.task.epsg);
+        return coverage.state === "outside" ? outsideCoverageMessage(coverage) : "";
     }
 
     terrainUrl = () => `/api/projects/${this.props.task.project}/tasks/${this.props.task.id}/terrain`;
@@ -185,6 +190,7 @@ class TerrainPanel extends React.Component{
 
     render(){
         const reason = this.disabledReason();
+        const hint = reason ? "" : this.coverageHint();
         const { show, status, style } = this.state;
         const text = this.statusText();
         return (<div className="terrain-panel">
@@ -198,6 +204,7 @@ class TerrainPanel extends React.Component{
                 /> {_("Show terrain")}</label>
             </div>
             {reason ? <div className="terrain-status terrain-reason">{reason}</div> : ""}
+            {hint ? <div className="terrain-status terrain-reason terrain-hint">{hint}</div> : ""}
             {show && text ? <div className={"terrain-status" + (status === "error" ? " text-danger" : "")}>{text}</div> : ""}
             {show ? <div className="terrain-style">
                 <div>

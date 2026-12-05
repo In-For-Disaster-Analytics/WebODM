@@ -119,7 +119,9 @@ export function terrainSummary(doc){
 // (kept here, free of THREE, so it can be tested)
 
 // The area the terrain catalog covers today (county elevation models for Texas, see
-// app/terrain.py). Used only for a quick check from the task's UTM zone; the server still decides.
+// app/terrain.py terrain_collections). A hint only: the panel still offers the build and the
+// server decides, so a catalog that grows past Texas is not blocked here. Update the list
+// (or drop the hint) when the catalog changes.
 const COVERED_UTM_ZONES = [13, 14, 15];
 
 // "inside", "outside" or "unknown", from the task's EPSG code. Only WGS 84 and NAD83 UTM
@@ -142,7 +144,7 @@ export function terrainExplanation(){
 
 export function outsideCoverageMessage(coverage){
     const zone = `${coverage.zone}${coverage.north ? "N" : "S"}`;
-    return interpolate(_("There is no terrain data for this task's area (UTM zone %(zone)s). The elevation models cover Texas only, so terrain was not requested."), {zone});
+    return interpolate(_("This task's area (UTM zone %(zone)s) looks to be outside the elevation models, which cover Texas only, so terrain will probably not be found. You can still try."), {zone});
 }
 
 // Server reasons (app/terrain.py) in plain language. Unknown reasons are kept after a general

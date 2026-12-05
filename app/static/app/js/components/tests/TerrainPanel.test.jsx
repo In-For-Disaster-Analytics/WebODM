@@ -66,10 +66,16 @@ describe('<TerrainPanel />', () => {
         expect(wrapper.find('.terrain-explain').text()).toMatch(/elevation models/);
     });
 
-    it('does not offer a build for a task outside the covered area (view-13)', () => {
+    it('warns, but still offers the build, for a task outside the covered area (view-13)', () => {
         const wrapper = mount(<TerrainPanel task={{id: 'x', project: 1, epsg: 32618}} onShow={noop} onHide={noop} onStyleChange={noop} />);
-        expect(wrapper.find('input.terrain-toggle').prop('disabled')).toBe(true);
-        expect(wrapper.find('.terrain-status').text()).toMatch(/zone 18N/);
+        expect(wrapper.find('input.terrain-toggle').prop('disabled')).toBe(false);
+        expect(wrapper.find('.terrain-hint').text()).toMatch(/zone 18N/);
+        expect(wrapper.find('.terrain-hint').text()).toMatch(/still try/);
+    });
+
+    it('shows no hint inside the covered area', () => {
+        const wrapper = mount(<TerrainPanel task={{id: 'x', project: 1, epsg: 32614}} onShow={noop} onHide={noop} onStyleChange={noop} />);
+        expect(wrapper.find('.terrain-hint').exists()).toBe(false);
     });
 
     it('shows server failures in plain language (view-13)', () => {

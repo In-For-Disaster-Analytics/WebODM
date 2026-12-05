@@ -2182,9 +2182,9 @@ def ws22_terrain():
         shot(page, 'ws22-terrain', out=OUT_CHECKS)
     with browser('researcher') as page:
         terrain_page(page, epsg=32618)
-        check('view-13 outside the covered area the toggle is off and says why',
-              page.locator('input.terrain-toggle').is_disabled() and 'zone 18N' in page.locator('.terrain-status').inner_text(),
-              page.locator('.terrain-status').inner_text())
+        check('view-13 outside the covered area the toggle stays on offer, with a hint naming the zone',
+              not page.locator('input.terrain-toggle').is_disabled() and 'zone 18N' in page.locator('.terrain-hint').inner_text(),
+              page.locator('.terrain-status').all_inner_texts())
 
 
 def _contrast_on_dark(css, bg=(25, 40, 44)):

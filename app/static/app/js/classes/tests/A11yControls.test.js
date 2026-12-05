@@ -52,6 +52,19 @@ describe('activateOnKey', () => {
     expect(a.click).not.toHaveBeenCalled();
   });
 
+  it('activates once for a held key, and leaves modified keys and IME input to the page', () => {
+    const el = html('<h3 role="button"></h3>').firstChild;
+    el.click = jest.fn();
+    activateOnKey({key: ' ', target: el, repeat: true, preventDefault: jest.fn()});
+    activateOnKey({key: 'Enter', target: el, ctrlKey: true, preventDefault: jest.fn()});
+    activateOnKey({key: 'Enter', target: el, metaKey: true, preventDefault: jest.fn()});
+    activateOnKey({key: ' ', target: el, altKey: true, preventDefault: jest.fn()});
+    activateOnKey({key: 'Enter', target: el, isComposing: true, preventDefault: jest.fn()});
+    expect(el.click).not.toHaveBeenCalled();
+    press(el, ' ');
+    expect(el.click).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores elements that are not buttons', () => {
     const el = html('<input>').firstChild;
     el.click = jest.fn();
@@ -79,6 +92,15 @@ describe('labelFormControls', () => {
     expect(root.querySelector('#b').getAttribute('aria-label')).toBe('Coordinate system');
     expect(root.querySelector('#c').getAttribute('aria-label')).toBeNull();
     expect(root.querySelector('#d').getAttribute('aria-label')).toBe('Keep');
+  });
+
+  it('names a field that is itself the added node', () => {
+    const field = html('<input title="Opacity">').firstChild;
+    expect(labelFormControls(field)).toBe(1);
+    expect(field.getAttribute('aria-label')).toBe('Opacity');
+    const caret = html('<button data-toggle="dropdown"><span class="caret"></span></button>').firstChild;
+    expect(nameMenuButtons(caret)).toBe(1);
+    expect(caret.getAttribute('aria-label')).toBe('Show more options');
   });
 });
 

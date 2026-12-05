@@ -28,6 +28,9 @@ export function accessibleName(el){
 // Enter is already handled for links; Space is not. Buttons made of other elements need both.
 export function activateOnKey(e){
   if (e.defaultPrevented) return; // another handler (for example the sidebar's) already activated it
+  // A held key repeats keydown: activate once, as a native button does. Shortcuts with
+  // Ctrl/Meta/Alt and IME composition belong to the page, not to this handler.
+  if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
   if (!t || !t.getAttribute || t.getAttribute('role') !== 'button') return;
   if (e.key === ' ' || e.key === 'Spacebar' || (e.key === 'Enter' && t.tagName !== 'A')){
@@ -61,12 +64,20 @@ export function enhanceVoidLinks(root){
   return count;
 }
 
+// The elements under root that match, and root itself when it matches (an added node can be
+// the field or button itself).
+function withRoot(root, selector){
+  const found = Array.from(root.querySelectorAll(selector));
+  if (root.matches && root.matches(selector)) found.unshift(root);
+  return found;
+}
+
 // A form field next to a <label> that is not tied to it (for example Min: and Max: beside the
 // histogram's inputs) is named by that label's text, or else by its title.
 export function labelFormControls(root){
   if (!root || !root.querySelectorAll) return 0;
   let count = 0;
-  root.querySelectorAll('input:not([type=hidden]), select, textarea').forEach(el => {
+  withRoot(root, 'input:not([type=hidden]), select, textarea').forEach(el => {
     if ((el.labels && el.labels.length) || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby')) return;
     const prev = el.previousElementSibling;
     const text = prev && prev.tagName === 'LABEL' ? prev.textContent : '';
@@ -83,7 +94,7 @@ export function labelFormControls(root){
 export function nameMenuButtons(root){
   if (!root || !root.querySelectorAll) return 0;
   let count = 0;
-  root.querySelectorAll('button[data-toggle="dropdown"]').forEach(b => {
+  withRoot(root, 'button[data-toggle="dropdown"]').forEach(b => {
     if (accessibleName(b)) return;
     b.setAttribute('aria-label', b.querySelector('.glyphicon-download') ? _("Download") : _("Show more options"));
     count++;
