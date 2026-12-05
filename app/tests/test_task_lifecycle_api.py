@@ -294,3 +294,56 @@ class CancelStateFieldTests(ApiCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data['cancel_state'], 'requested')
         self.assertIsNone(res.data['cancel_reason'])
+
+
+class PatchWritesTests(ApiCase):
+    """UX-34: a PATCH writes only the columns it sets, not the copy it read at the start."""
+
+    def test_a_patch_keeps_columns_written_meanwhile(self):
+        from app.api.tasks import TaskSerializer
+        task = self.make_task(processing_node=self.node, uuid='', status=None)
+        stale = self.fresh(task)  # the copy the request read
+        now = timezone.now()
+        # meanwhile the worker holds the submission, and a cancel arrives
+        Task.objects.filter(pk=task.pk).update(create_unconfirmed_at=now, create_attempts=2, tapis_job_id='job-1',
+                                               cancel_requested_at=now, pending_action=pending_actions.CANCEL,
+                                               status=status_codes.QUEUED, last_error='held')
+        serializer = TaskSerializer(stale, data={'name': 'Renamed', 'tags': ['a', 'b']}, partial=True,
+                                    context={'request': None})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        task = self.fresh(task)
+        self.assertEqual((task.name, task.tags), ('Renamed', 'a b'))
+        self.assertEqual((task.create_unconfirmed_at, task.create_attempts, task.tapis_job_id), (now, 2, 'job-1'))
+        self.assertEqual((task.cancel_requested_at, task.pending_action, task.status, task.last_error),
+                         (now, pending_actions.CANCEL, status_codes.QUEUED, 'held'))
+
+    def test_a_patch_through_the_api_writes_what_it_sends(self):
+        task = self.make_task(processing_node=self.node, uuid='node-1', tapis_job_id='job-1')
+        with patch(DELAY):
+            res = self.client_for(self.owner).patch(self.url(task), {'name': 'Renamed',
+                                                                    'options': [{'name': 'dsm', 'value': True}]},
+                                                    format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        task = self.fresh(task)
+        self.assertEqual(task.name, 'Renamed')
+        self.assertEqual(task.options, [{'name': 'dsm', 'value': True}])
+        self.assertEqual((task.uuid, task.tapis_job_id, task.status), ('node-1', 'job-1', status_codes.RUNNING))
+
+    def test_an_empty_patch_writes_nothing(self):
+        task = self.make_task(processing_node=self.node)
+        stale = self.fresh(task)
+        Task.objects.filter(pk=task.pk).update(status=status_codes.QUEUED)
+        from app.api.tasks import TaskSerializer
+        serializer = TaskSerializer(stale, data={}, partial=True, context={'request': None})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        self.assertEqual(self.fresh(task).status, status_codes.QUEUED)
+
+    def test_a_patch_can_still_move_the_task_to_another_project(self):
+        task = self.make_task(processing_node=self.node)
+        other = Project.objects.create(owner=self.owner, name='other')
+        with patch(DELAY):
+            res = self.client_for(self.owner).patch(self.url(task), {'project': other.id}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertEqual(self.fresh(task).project_id, other.id)

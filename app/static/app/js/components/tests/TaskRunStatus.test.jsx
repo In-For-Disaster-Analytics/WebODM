@@ -64,6 +64,10 @@ describe('<TaskRunStatus /> (fork UX-36)', () => {
 
   describe('with a cancel requested', () => {
     const cancel = { cancel_requested_at: '2026-12-04T10:00:00Z' };
+    it('is not pending once the task ended (fork UX-34)', () => {
+      expect(TaskRunStatus.cancelPending(Object.assign({ status: 20 }, cancel))).toBe(true);
+      [30, 40, 50].forEach(status => expect(TaskRunStatus.cancelPending(Object.assign({ status }, cancel))).toBe(false));
+    });
     it('does not repeat or contradict the cancel notice for a live state', () => {
       expect(stateOf(cancel)).toBe(null);
       expect(stateOf(Object.assign({ tapis_state: 'running' }, cancel))).toBe(null);

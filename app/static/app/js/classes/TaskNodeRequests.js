@@ -37,11 +37,17 @@ const notices = {
 
 const pick = (key, task = {}) => ({ key, short: notices[key].short(task), text: notices[key].text(task) });
 
+// Fork (UX-34): a task that ended (finished first, failed, canceled) has no cancel to wait for,
+// even if `cancel_requested_at` is still set
+const ENDED = [statusCodes.COMPLETED, statusCodes.FAILED, statusCodes.CANCELED];
+
 export default {
+  ENDED,
+
   // The notices to show for a task, most important first.
   forTask(task){
     const list = [];
-    if (task.cancel_requested_at && task.status !== statusCodes.CANCELED){
+    if (task.cancel_requested_at && ENDED.indexOf(task.status) === -1){
       // Fork (UX-36): `cancel_state` is sent only with the lifecycle flag on
       const key = task.cancel_state === 'declined' ? 'cancelDeclined' :
                   task.cancel_state === 'failed' ? 'cancelFailed' : 'cancelNotConfirmed';

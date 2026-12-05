@@ -17,6 +17,13 @@ describe('TaskNodeRequests.forTask (fork UX-32)', () => {
     expect(TaskNodeRequests.forTask({ status: 50, cancel_requested_at: '2026-12-04T10:00:00Z' })).toEqual([]);
   });
 
+  it('says nothing once the task finished first or failed (fork UX-34)', () => {
+    // a requested cancel can be overtaken by the job finishing; the column is kept for the record
+    expect(TaskNodeRequests.forTask({ status: 40, cancel_requested_at: '2026-12-04T10:00:00Z' })).toEqual([]);
+    expect(TaskNodeRequests.forTask({ status: 30, cancel_requested_at: '2026-12-04T10:00:00Z',
+                                      cancel_state: 'declined' })).toEqual([]);
+  });
+
   it('shows the needs-login state', () => {
     const [notice] = TaskNodeRequests.forTask({ status: 30, needs_tapis_login: true });
     expect(notice.short).toBe('Needs Tapis login');

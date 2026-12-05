@@ -1,7 +1,7 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 import { _, interpolate } from '../classes/gettext';
-import statusCodes from '../classes/StatusCodes';
+import TaskNodeRequests from '../classes/TaskNodeRequests';
 
 // Fork-only file (WS0.6, task lifecycle): the Lonestar6 run state of a task, read from the
 // read-only `tapis_*` task fields. The server computes `tapis_state` and `tapis_stale`, so no
@@ -51,7 +51,7 @@ class TaskRunStatus extends React.Component {
   }
 
   static cancelPending(task){
-    return !!task.cancel_requested_at && task.status !== statusCodes.CANCELED;
+    return !!task.cancel_requested_at && TaskNodeRequests.ENDED.indexOf(task.status) === -1;
   }
 
   // The status line, or null when there is nothing to say (for example a live state while a

@@ -153,6 +153,46 @@ class StaffClearEndpointTests(StaffClearCase):
                 {'confirm': 'true'}, format='json')
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
 
+    def test_refused_while_a_worker_processes_the_task(self):
+        import time
+        from worker.tasks import redis_client
+        task = self.held_cancel()
+        key = node_requests.WORKER_LOCK_KEY.format(task.id)
+        redis_client.set(key, time.time())
+        self.addCleanup(redis_client.delete, key)
+        res = self.clear(task)
+        self.assertEqual(res.status_code, status.HTTP_409_CONFLICT)
+        self.assertIn('being processed', res.data['error'])
+        self.assertEqual(self.fresh(task).status, status_codes.RUNNING)
+        self.assertIsNotNone(redis_client.get(key))  # the worker's lock is left in place
+        self.assertFalse(self.log_entries(task).exists())
+
+    def test_an_expired_worker_lock_does_not_stop_the_clear(self):
+        import time
+        from worker.tasks import redis_client
+        task = self.held_cancel()
+        key = node_requests.WORKER_LOCK_KEY.format(task.id)
+        redis_client.set(key, time.time() - 120)
+        self.addCleanup(redis_client.delete, key)
+        self.assertEqual(self.clear(task).status_code, status.HTTP_200_OK)
+        self.assertIsNone(redis_client.get(key))
+
+    def test_the_clear_holds_the_worker_lock_and_releases_it(self):
+        from worker.tasks import redis_client
+        task = self.held_cancel()
+        key = node_requests.WORKER_LOCK_KEY.format(task.id)
+        seen = []
+        original = node_requests._staff_clear
+
+        def during(*args):
+            seen.append(redis_client.get(key))
+            return original(*args)
+
+        with mock.patch.object(node_requests, '_staff_clear', side_effect=during):
+            self.assertEqual(self.clear(task).status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(seen[0])
+        self.assertIsNone(redis_client.get(key))
+
     def test_works_with_the_flag_off(self):
         """A task held before the flag was turned off can still be released."""
         task = self.unconfirmed()

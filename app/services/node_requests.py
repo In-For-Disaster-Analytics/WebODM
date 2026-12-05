@@ -705,6 +705,39 @@ def hold_refused_restart(task, error):
 STAFF_CLEAR_CANCEL = 'cancel_not_confirmed'
 STAFF_CLEAR_SUBMISSION = 'submission_unconfirmed'
 STAFF_CLEAR_UNREACHABLE = 'node_unreachable'
+STAFF_CLEAR_BUSY = 'busy'  # a worker is processing the task right now
+
+# worker/tasks.py process_task: the lock key, and the age after which it treats a lock as expired
+WORKER_LOCK_KEY = 'task_lock_{}'
+WORKER_LOCK_SECONDS = 30
+
+
+def _take_worker_lock(task):
+    """
+    Takes the worker's lock on the task, as ``process_task`` does, so that no tick processes
+    the task while staff clear it. Returns True when taken, False when a worker holds it (a tick
+    that read the row before the clear would write its poll over it), None when Redis cannot be
+    reached (the clear goes ahead, as the worker itself does without Redis).
+    """
+    try:
+        from worker.tasks import redis_client
+        previous = redis_client.getset(WORKER_LOCK_KEY.format(task.id), time.time())
+    except Exception:
+        return None
+    if previous is None:
+        return True
+    try:
+        return time.time() - float(previous) > WORKER_LOCK_SECONDS
+    except (TypeError, ValueError):
+        return True
+
+
+def _release_worker_lock(task):
+    try:
+        from worker.tasks import redis_client
+        redis_client.delete(WORKER_LOCK_KEY.format(task.id))
+    except Exception:
+        pass
 
 
 def staff_clear_reason(task):
@@ -734,7 +767,9 @@ def staff_clear_reason(task):
 def staff_clear(task, user):
     """
     Ends a held task as CANCELED, once staff have checked the job in Tapis (D11). Re-reads the
-    row under a lock and returns the reason it cleared, or None when there is nothing to clear.
+    row under a lock and returns the reason it cleared, None when there is nothing to clear, or
+    ``STAFF_CLEAR_BUSY`` when a worker is processing the task (try again shortly). The worker's
+    task lock is held during the clear, so no tick writes over it.
 
     The task gets status CANCELED and ``last_error`` "Canceled by staff. Check job <id> in Tapis."
     (the job ID is stripped for users who may not see it). The submission hold and the attempt
@@ -743,6 +778,17 @@ def staff_clear(task, user):
     task is no longer polled, so it would keep showing the last state). One Django admin log entry (``LogEntry``,
     "Recent actions") records who cleared what (Q10).
     """
+    locked = _take_worker_lock(task)
+    if locked is False:
+        return STAFF_CLEAR_BUSY
+    try:
+        return _staff_clear(task, user)
+    finally:
+        if locked:
+            _release_worker_lock(task)
+
+
+def _staff_clear(task, user):
     from django.contrib.admin.models import LogEntry, CHANGE
     from django.contrib.contenttypes.models import ContentType
 

@@ -1485,7 +1485,9 @@ the workstream's issue on the fork.
   flag-gated: it stops a request from replacing a pending removal). With the flag on, POST
   `/resume/` runs the same node check as GET `/resume/` (`resume_check`, one cache key) and
   answers 409 with the node's reason when the task is not resumable; the GET answer then
-  carries `gated`, and the row's "Resume Processing" is disabled with the reason.
+  carries `gated`, and the row's "Resume Processing" is disabled with the reason. A task PATCH
+  (`TaskSerializer.update`, not flag-gated) saves only the columns the request sets, so it
+  cannot write back a status, pending cancel, job ID or submission hold the worker wrote meanwhile.
   With the flag on, for tasks on a Tapis-backed node (WP9 to WP11; plain nodes keep upstream
   behaviour): a failed create is handled by its class (UX-32). A request that never reached
   the node fails the task at once; a definite rejection fails it with the reason; a refusal
@@ -1502,6 +1504,7 @@ the workstream's issue on the fork.
   outage resubmit clear `tapis_job_id`, `create_attempts` and `create_unconfirmed_at`.
   The UNCONFIRMED hold is kept with the flag off. Staff clear (flag on or off): POST
   `/api/projects/{project}/tasks/{task}/staff_clear/` with `confirm=true`, `is_staff` only,
+  holding the worker's task lock while it writes (409 while a tick processes the task),
   ends a held task (unconfirmed submission, cancel not confirmed within the bound, node not
   answering) as CANCELED with "Canceled by staff…", resets the hold and the attempts, sends
   nothing to the node, and writes one Django admin log entry (`node_requests.staff_clear`).
@@ -1617,3 +1620,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-34 adds the create retry and unconfirmed hold, the outage hold and the refused-restart hold behind the lifecycle flag (WP9 to WP11), with the column `Task.create_unconfirmed_at`; UX-32 adds the retryable create class and `request_never_sent`.
 - 2026-12-04: UX-34 adds the staff clear (WP14) and keeps the UNCONFIRMED hold with the flag off; UX-36 adds the staff-only `staff_clear` field and the row's "Mark canceled (staff)"; UX-03's `TaskCancel` gains the staff confirmation text.
 - 2026-12-04: UX-35: `docker-compose.yml` passes the lifecycle variables to the webapp and the worker; without it the flag could not be turned on.
+- 2026-12-04: UX-34: a task PATCH writes only the columns it sets; the staff clear takes the worker's task lock. UX-32/UX-36: no cancel notice on a task that finished, failed or was canceled.

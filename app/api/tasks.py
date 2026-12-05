@@ -91,6 +91,16 @@ class TaskSerializer(serializers.ModelSerializer):
             add_staff_clear(data, obj, self.context.get('request'))  # Fork (UX-36): staff only
         return data
 
+    def update(self, instance, validated_data):
+        # Fork (UX-34): write only the columns this request sets. A full save would write back,
+        # from the copy read at the start of the request, columns the worker or another request
+        # wrote meanwhile: the status, a pending cancel, the submission hold, the job ID.
+        for name, value in validated_data.items():
+            setattr(instance, name, value)
+        if validated_data:
+            instance.save(update_fields=list(validated_data))
+        return instance
+
     def validate_uuid(self, value):
         # Fork (UX-31): the node task id is set by the processing node, not by a request
         current = self.instance.uuid if isinstance(self.instance, models.Task) else ''
@@ -250,7 +260,11 @@ class TaskViewSet(viewsets.ViewSet):
         if str(request.data.get('confirm', '')).lower() not in ('1', 'true', 'yes'):
             return Response({'error': _("Confirm the clear: check the job in Tapis first.")},
                             status=status.HTTP_400_BAD_REQUEST)
-        if node_requests.staff_clear(task, request.user) is None:
+        cleared = node_requests.staff_clear(task, request.user)
+        if cleared == node_requests.STAFF_CLEAR_BUSY:
+            return Response({'error': _("This task is being processed right now. Try again in a minute.")},
+                            status=status.HTTP_409_CONFLICT)
+        if cleared is None:
             return Response({'error': _("This task is not held, so there is nothing to clear.")},
                             status=status.HTTP_409_CONFLICT)
         return Response({'success': True})
