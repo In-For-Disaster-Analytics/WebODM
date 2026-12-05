@@ -42,7 +42,8 @@ from .common import get_and_check_project, get_asset_download_filename, check_pr
 from .task_write_access import check_task_write_access  # fork (UX-02)
 from .task_node_ids import (can_see_node_ids, hide_node_ids, node_ids_of, strip_node_ids,  # fork (UX-31)
                             uuid_input_allowed, HIDDEN_ORDERING_FIELDS,
-                            lifecycle_enabled, add_tapis_fields, add_cancel_state, add_staff_clear)  # Fork (UX-36)
+                            lifecycle_enabled, add_tapis_fields, add_cancel_state, add_staff_clear,  # Fork (UX-36)
+                            add_node_silent_since)  # Fork (UX-51)
 from app.services import node_requests  # fork (UX-32)
 from .permissions import HasRequiredAllocation
 from .tags import TagsField
@@ -87,6 +88,7 @@ class TaskSerializer(serializers.ModelSerializer):
             hide_node_ids(data, obj)
         elif lifecycle_enabled():  # Fork (UX-36): cached Lonestar6 status, read only
             add_tapis_fields(data, obj)
+            add_node_silent_since(data, obj)  # Fork (UX-51): the node stopped reporting on the task
         if lifecycle_enabled():  # Fork (UX-36): the state of a pending cancel, shown to every viewer
             add_cancel_state(data, obj, sees_ids)
             add_staff_clear(data, obj, self.context.get('request'))  # Fork (UX-36): staff only

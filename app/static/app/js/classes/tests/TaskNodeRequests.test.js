@@ -38,6 +38,35 @@ describe('TaskNodeRequests.forTask (fork UX-32)', () => {
     expect(TaskNodeRequests.forTask({ status: 20, node_notice: 'other' })).toEqual([]);
   });
 
+  describe('node not reporting (fork UX-51)', () => {
+    beforeEach(() => {
+      global.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+      window.interpolate = global.interpolate;
+    });
+
+    it('says since when the node has not reported, and where to write', () => {
+      const [notice] = TaskNodeRequests.forTask({ status: 20, node_silent_since: '2026-12-05T19:43:16+00:00' });
+      expect(notice.key).toBe('nodeSilent');
+      expect(notice.short).toMatch(/^Not reporting since \S/);
+      expect(notice.short).not.toMatch(/%\(time\)s/);
+      expect(notice.text).toMatch(/^Lonestar6 has not reported on this task since .+\. The job may have ended, for example at its time limit\./);
+      expect(notice.text).toMatch(/write to dso@tacc\.utexas\.edu\.$/);
+    });
+
+    it('comes after a pending cancel, and says nothing once the task ended', () => {
+      const list = TaskNodeRequests.forTask({ status: 20, cancel_requested_at: '2026-12-05T20:00:00Z', node_silent_since: '2026-12-05T19:43:16+00:00' });
+      expect(list.map(n => n.key)).toEqual(['cancelNotConfirmed', 'nodeSilent']);
+      [30, 40, 50].forEach(status => {
+        expect(TaskNodeRequests.forTask({ status, node_silent_since: '2026-12-05T19:43:16+00:00' })).toEqual([]);
+      });
+    });
+
+    it('keeps an unreadable time as it came', () => {
+      const [notice] = TaskNodeRequests.forTask({ status: 10, node_silent_since: 'not-a-time' });
+      expect(notice.short).toBe('Not reporting since not-a-time');
+    });
+  });
+
   describe('cancel state (fork UX-36)', () => {
     const base = { status: 20, cancel_requested_at: '2026-12-04T10:00:00Z' };
     beforeEach(() => {

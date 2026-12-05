@@ -2,6 +2,7 @@
 Cancel reconciliation and the status read of the poll (task lifecycle, flag WO_TASK_LIFECYCLE_V2).
 Spec: docs/design/2026-12-04-task-lifecycle.md, section C (cancel table) and D (polling).
 """
+import os
 from unittest import mock
 
 import requests
@@ -119,6 +120,35 @@ class CancelTableTests(LifecycleCase):
         task = self.fresh(task)
         self.assertEqual(task.status, status_codes.CANCELED)
         self.assertIn('stopped with an error', task.last_error)
+
+    def failed_poll(self, task, error, output=()):
+        info = _info(TaskStatus.FAILED)
+        info.last_error = error
+        info.output = list(output)
+        with mock.patch.object(ProcessingNode, 'cancel_task', return_value=REQUESTED), \
+                mock.patch.object(ProcessingNode, 'get_task_info_with_raw', return_value=(info, {})), \
+                mock.patch.object(ProcessingNode, 'get_task_tapis_job', return_value=None):
+            cache.set(node_requests._cancel_throttle_key(task), 1, 60)  # no resend in this tick
+            task.process()
+        return self.fresh(task)
+
+    def test_a_failed_answer_from_the_node_ends_a_pending_cancel_as_canceled(self):
+        # UX-51: the worker died before the cancel reached it, and ClusterODX failed the task
+        error = 'Tapis job j-1 stopped answering for 61 minutes, so its worker was removed.'
+        task = self.failed_poll(self.make_task(cancel_requested_at=ago(minutes=5)), error)
+        self.assertEqual(task.status, status_codes.CANCELED)
+        self.assertEqual(task.last_error, 'Canceled (the job had already stopped with an error): ' + error)
+
+    def test_the_node_output_of_a_failed_answer_is_kept_when_the_cancel_ends_the_task(self):
+        task = self.make_task(cancel_requested_at=ago(minutes=5))
+        os.makedirs(task.task_path(), exist_ok=True)
+        task = self.failed_poll(task, 'boom', output=['[ERROR] Cannot process dataset'])
+        self.assertEqual(task.status, status_codes.CANCELED)
+        self.assertIn('[ERROR] Cannot process dataset', task.console.output())
+
+    def test_a_failed_answer_without_a_pending_cancel_still_fails_the_task(self):
+        task = self.failed_poll(self.make_task(), 'boom')
+        self.assertEqual((task.status, task.last_error), (status_codes.FAILED, 'boom'))
 
     def test_tapis_finished_first_is_not_canceled_and_nothing_is_sent(self):
         task = self.make_task(pending_action=pending_actions.CANCEL)

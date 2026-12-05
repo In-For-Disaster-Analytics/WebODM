@@ -3,13 +3,15 @@ import json
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 from guardian.shortcuts import assign_perm
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from app.api.task_node_ids import TAPIS_FIELDS, TAPIS_STATUS_FIELDS
 from app.models import Project, Task
-from app.services import tapis_jobs
+from app.services import node_requests, tapis_jobs
+from nodeodm.models import ProcessingNode
 from app.tests.classes import BootTestCase
 from nodeodm import status_codes
 
@@ -165,3 +167,72 @@ class TestTaskTapisFields(BootTestCase):
         Task.objects.filter(pk=self.task.pk).update(last_error="job {} failed".format(JOB))
         self.assertIn(JOB, self.client_for(self.owner).get(self.url()).data['last_error'])
         self.assertNotIn(JOB, self.client_for(self.viewer).get(self.url()).data['last_error'])
+
+
+@override_settings(CACHES=LOCMEM)
+class TestNodeSilentSince(BootTestCase):
+    """Since when the node has not reported on a task, for the task's editors (UX-51)."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.owner = User.objects.get(username="testuser")
+        self.editor = User.objects.get(username="testuser2")
+        self.viewer = User.objects.create_user(username="viewer", password="x")
+        self.project = Project.objects.create(owner=self.owner, name="shared")
+        assign_perm('view_project', self.editor, self.project)
+        assign_perm('change_project', self.editor, self.project)
+        assign_perm('view_project', self.viewer, self.project)
+        node = ProcessingNode.objects.create(hostname="odx-node.test", port=3000,
+                                             available_options=[{"name": "tapis-allocation"}],
+                                             last_refreshed=timezone.now())
+        self.task = Task.objects.create(project=self.project, processing_node=node, uuid="node-task-1",
+                                        status=status_codes.RUNNING, tapis_job_id=JOB)
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
+    def silent_for(self, minutes):
+        since = (timezone.now() - timezone.timedelta(minutes=minutes)).isoformat()
+        cache.set(node_requests._unreachable_key(self.task), since, 3600)
+        return since
+
+    def get(self, user):
+        client = APIClient()
+        if user is not None:
+            client.force_login(user)
+        return client.get("/api/projects/{}/tasks/{}/".format(self.project.id, self.task.id)).data
+
+    @override_settings(WO_TASK_LIFECYCLE_V2=True)
+    def test_editors_see_since_when_and_viewers_do_not(self):
+        since = self.silent_for(11)
+        for user in (self.owner, self.editor):
+            self.assertEqual(self.get(user)['node_silent_since'], since)
+        self.assertNotIn('node_silent_since', self.get(self.viewer))
+
+    @override_settings(WO_TASK_LIFECYCLE_V2=True)
+    def test_the_list_shows_it_to_editors_only(self):
+        since = self.silent_for(11)
+        url = "/api/projects/{}/tasks/".format(self.project.id)
+        for user, shown in ((self.owner, True), (self.editor, True), (self.viewer, False)):
+            client = APIClient()
+            client.force_login(user)
+            data = client.get(url).data[0]
+            if shown:
+                self.assertEqual(data['node_silent_since'], since)
+            else:
+                self.assertNotIn('node_silent_since', data)
+
+    @override_settings(WO_TASK_LIFECYCLE_V2=True)
+    def test_a_short_silence_or_an_ended_task_shows_nothing(self):
+        self.silent_for(2)
+        self.assertNotIn('node_silent_since', self.get(self.owner))
+        self.silent_for(11)
+        Task.objects.filter(pk=self.task.pk).update(status=status_codes.FAILED)
+        self.assertNotIn('node_silent_since', self.get(self.owner))
+
+    @override_settings(WO_TASK_LIFECYCLE_V2=False)
+    def test_flag_off_shows_nothing(self):
+        self.silent_for(11)
+        self.assertNotIn('node_silent_since', self.get(self.owner))

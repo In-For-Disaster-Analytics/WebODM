@@ -19,6 +19,11 @@ The rules, for tasks on a Tapis-backed node:
   ``GIVE_UP_SECONDS``.
 * After a declined poll the task is not polled (and nothing is logged) for
   ``DECLINED_BACKOFF_SECONDS``.
+* Fork (UX-51), flag on: once the node has not reported on a queued or running task for
+  ``SILENT_NOTICE_SECONDS``, the task's editors are shown since when (``silent_since``), the task
+  is polled at most once per ``SILENT_POLL_SECONDS``, and the failed poll is logged at most once
+  per ``SILENT_LOG_SECONDS``. A FAILED answer for a task whose cancel is pending ends it as
+  CANCELED, as a Tapis FAILED does.
 
 With ``WO_TASK_LIFECYCLE_V2`` on, for Tapis-backed tasks only (Fork UX-34, spec sections E, F, G):
 
@@ -48,6 +53,7 @@ from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.translation import gettext
 from pyodx.exceptions import GenericError, NodeConnectionError, NodeServerError
 
@@ -111,8 +117,11 @@ def _declined_key(task):
 
 
 def poll_backed_off(task):
-    """True while a declined poll is being waited out: no poll and no log for this task."""
-    return bool(cache.get(_declined_key(task)))
+    """
+    True while a declined poll is being waited out (no poll and no log for this task), or while
+    the slower polling of a silent node waits (Fork UX-51, ``slow_silent_poll``).
+    """
+    return bool(cache.get(_declined_key(task))) or bool(cache.get(_silent_poll_key(task)))
 
 
 def note_declined(task, error, backoff=False):
@@ -317,7 +326,7 @@ def classify_cancel_answer(answer):
     return CANCEL_REQUESTED, None
 
 
-def advance_cancel(task, answer=None):
+def advance_cancel(task, answer=None, node_failure=None):
     """
     One step of the cancel table for a Tapis-backed task (flag on). ``answer`` is the node's
     answer to a cancel sent now (see ``_send_cancel_raw``), or the cancel fields read from
@@ -326,6 +335,10 @@ def advance_cancel(task, answer=None):
     * node confirmed (``success`` or ``cancel: confirmed``), or Tapis CANCELLED: CANCELED.
     * Tapis FAILED during the cancel: CANCELED, ``last_error`` says the job had stopped
       with an error.
+    * the node's poll answer is FAILED during the cancel (``node_failure``, its error text,
+      '' when it gave none): the same, with the node's text added (Fork UX-51). A cancel of a
+      task routed to a worker goes to the worker, so a worker that died first leaves ClusterODX
+      to fail the task instead.
     * Tapis FINISHED: not canceled; the cancel is dropped and the poll completes the task
       with its results (D10).
     * declined, failed, requested, unknown or stale status, bound passed: the task stays as
@@ -344,8 +357,11 @@ def advance_cancel(task, answer=None):
     if job == 'finished':
         _cancel_over(task, pending)
         return False
-    if job == 'failed' and kind != 'confirmed':
-        _cancel_over(task, pending, status=status_codes.CANCELED, last_error=gettext(STOPPED_WITH_ERROR))
+    if (job == 'failed' or node_failure is not None) and kind != 'confirmed':
+        note = gettext(STOPPED_WITH_ERROR)
+        if node_failure:
+            note = '{}: {}'.format(note, node_failure)  # Fork (UX-51)
+        _cancel_over(task, pending, status=status_codes.CANCELED, last_error=note)
         return True
     if kind == 'confirmed' or job == 'cancelled':
         _cancel_over(task, pending, status=status_codes.CANCELED)
@@ -406,6 +422,7 @@ def forget_job_status(task):
         cache.delete(_outcome_key(task))
         cache.delete(_create_retry_key(task))
         _create_retry_after.pop(task.pk, None)
+        clear_unreachable(task)  # Fork (UX-51): the new job has not been silent
 
 
 def poll_task_info(task, lines, jwt_token):
@@ -430,10 +447,15 @@ def poll_task_info(task, lines, jwt_token):
         tapis_jobs.record_poll_failure(task.id)
         if isinstance(e, (NodeConnectionError, NodeServerError)):
             note_unreachable(task)
+            slow_silent_poll(task)  # Fork (UX-51)
         if isinstance(e, NodeServerError):
             # An error answer (HTTP 200 with an error, or an unknown task) says nothing about the job:
             # hold the task and read again at the next tick, never fail it (G4, D9)
-            raise NodeConnectionError("The processing node could not report the task: {}".format(e)) from e
+            held = NodeConnectionError("The processing node could not report the task: {}".format(e))
+            held.from_poll = True  # Fork (UX-51): see log_poll_failure
+            raise held from e
+        if isinstance(e, NodeConnectionError):
+            e.from_poll = True  # Fork (UX-51): see log_poll_failure
         raise
     clear_unreachable(task)
     # /tapis gives the job ID, queue and submit time; asked while any of them is unknown
@@ -448,7 +470,9 @@ def poll_task_info(task, lines, jwt_token):
     answer = None
     if isinstance(raw, dict) and raw.get('cancel') is not None:
         answer = {'success': False, 'cancel': raw.get('cancel'), 'reason': raw.get('cancelReason')}
-    return info, advance_cancel(task, answer)
+    # Fork (UX-51): a node that reports the task FAILED while the cancel waits ends the cancel
+    node_failure = (info.last_error or '') if getattr(info.status, 'value', info.status) == status_codes.FAILED else None
+    return info, advance_cancel(task, answer, node_failure=node_failure)
 
 
 # -- remove ----------------------------------------------------------------------------
@@ -634,12 +658,62 @@ def note_unreachable(task):
 
 
 def clear_unreachable(task):
-    cache.delete(_unreachable_key(task))
+    cache.delete_many([_unreachable_key(task), _silent_poll_key(task), _silent_log_key(task)])
 
 
 def unreachable_since(task):
     """ISO time of the first failed contact with the node, or None."""
     return cache.get(_unreachable_key(task))
+
+
+# Fork (UX-51): a node that stopped reporting on a task, as its editors and the log see it
+SILENT_NOTICE_SECONDS = 600
+SILENT_POLL_SECONDS = 60
+SILENT_LOG_SECONDS = 3600
+
+
+def _silent_poll_key(task):
+    return 'node-silent-poll:{}'.format(task.id)
+
+
+def _silent_log_key(task):
+    return 'node-silent-log:{}'.format(task.id)
+
+
+def silent_since(task):
+    """
+    Fork (UX-51). Read-only. The ISO time since which the node has not reported on a queued or
+    running Tapis-backed task, once that is at least ``SILENT_NOTICE_SECONDS`` ago; else None
+    (flag off, another node, no node task yet, an ended task or one being removed, a short blip).
+    """
+    if not (lifecycle_v2() and is_tapis_task(task) and task.uuid) or task.pending_action == pending_actions.REMOVE:
+        return None
+    if task.status not in (status_codes.QUEUED, status_codes.RUNNING):
+        return None
+    since = unreachable_since(task)
+    started = parse_datetime(since) if isinstance(since, str) else None
+    if started is None or (timezone.now() - started).total_seconds() < SILENT_NOTICE_SECONDS:
+        return None
+    return since
+
+
+def slow_silent_poll(task):
+    """Fork (UX-51): once the node is silent past the notice threshold, poll at most once per SILENT_POLL_SECONDS."""
+    if silent_since(task):
+        cache.set(_silent_poll_key(task), 1, SILENT_POLL_SECONDS)
+
+
+def log_poll_failure(task, error=None):
+    """
+    Fork (UX-51): whether to log a connection error. A failed poll (``poll_task_info`` marks it
+    ``from_poll``) of a Tapis-backed task whose node does not report (flag on) is logged the first
+    time, then at most once per SILENT_LOG_SECONDS. Every other error is logged.
+    """
+    if not getattr(error, 'from_poll', False):
+        return True
+    if not (lifecycle_v2() and is_tapis_task(task)) or not unreachable_since(task):
+        return True
+    return bool(cache.add(_silent_log_key(task), 1, SILENT_LOG_SECONDS))
 
 
 def job_confirmed_not_found(task):

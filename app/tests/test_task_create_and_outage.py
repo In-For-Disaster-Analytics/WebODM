@@ -438,6 +438,108 @@ class PollErrorTests(V2Case):
         self.assertEqual(self.fresh(task).status, status_codes.FAILED)
 
 
+class SilentNodeTests(V2Case):
+    """UX-51: a node that stopped reporting on a task is shown to its editors, polled once a minute
+    and logged once an hour, and the task is still held (G4)."""
+
+    NO_ENTRY = 'ClusterODM error: Invalid route for taskId node-task-1:info, no task table entry.'
+
+    def error_tick(self, task):
+        with mock.patch.object(ProcessingNode, 'get_task_info_with_raw', side_effect=NodeServerError(self.NO_ENTRY)) as get:
+            task.process()
+        return get
+
+    def silent_for(self, task, minutes):
+        since = (timezone.now() - timezone.timedelta(minutes=minutes)).isoformat()
+        cache.set(node_requests._unreachable_key(task), since, 3600)
+        return since
+
+    def test_a_short_silence_is_neither_shown_nor_slowed(self):
+        task = self.make_task()
+        self.error_tick(task)
+        self.assertIsNotNone(node_requests.unreachable_since(task))
+        self.assertIsNone(node_requests.silent_since(task))
+        self.assertFalse(node_requests.poll_backed_off(task))
+        self.error_tick(self.fresh(task)).assert_called_once()
+
+    def test_a_long_silence_is_shown_and_polled_at_most_once_a_minute(self):
+        task = self.make_task()
+        since = self.silent_for(task, 11)
+        self.error_tick(task)
+        task = self.fresh(task)
+        self.assertEqual((task.status, task.last_error), (status_codes.RUNNING, None))
+        self.assertEqual(node_requests.silent_since(task), since)
+        self.assertTrue(node_requests.poll_backed_off(task))
+        self.error_tick(task).assert_not_called()
+
+    def test_the_failed_poll_is_logged_once_while_the_node_does_not_report(self):
+        task = self.make_task()
+        with self.assertLogs('app.logger', level='WARNING') as logs:
+            for _ in range(3):
+                self.error_tick(self.fresh(task))
+        self.assertEqual(sum('connection/timeout error' in line for line in logs.output), 1)
+
+    def test_a_report_ends_the_silence(self):
+        task = self.make_task()
+        self.silent_for(task, 11)
+        self.error_tick(task)
+        cache.delete(node_requests._silent_poll_key(task))  # the minute has passed
+        with mock.patch.object(ProcessingNode, 'get_task_info_with_raw', return_value=(_info(), {})), \
+                mock.patch.object(ProcessingNode, 'get_task_tapis_job', return_value=None):
+            self.fresh(task).process()
+        self.assertIsNone(node_requests.silent_since(task))
+        self.assertFalse(node_requests.poll_backed_off(task))
+        self.assertIsNone(cache.get(node_requests._silent_log_key(task)), 'a later silence is logged again')
+
+    def test_an_ended_task_or_another_node_is_never_silent(self):
+        task = self.make_task(status=status_codes.FAILED)
+        self.silent_for(task, 11)
+        self.assertIsNone(node_requests.silent_since(task))
+        plain = self.make_task(node=self.plain_node)
+        self.silent_for(plain, 11)
+        self.assertIsNone(node_requests.silent_since(plain))
+
+    def test_a_task_with_no_node_task_or_being_removed_is_never_silent(self):
+        for fields in ({'uuid': ''}, {'pending_action': pending_actions.REMOVE}):
+            task = self.make_task(**fields)
+            self.silent_for(task, 11)
+            self.assertIsNone(node_requests.silent_since(task), fields)
+
+    def test_a_restart_or_a_resume_ends_the_silence(self):
+        for action, call, answer in ((pending_actions.RESTART, 'restart_task', {'success': True}),
+                                     (pending_actions.RESUME, 'resume_task', {'uuid': 'new-version'})):
+            task = self.make_task(status=status_codes.FAILED, pending_action=action, parent_task_uuid='parent-1')
+            since = self.silent_for(task, 11)
+            cache.set(node_requests._silent_poll_key(task), 1, 60)
+            with mock.patch.object(ProcessingNode, call, return_value=answer), \
+                    mock.patch.object(ProcessingNode, 'get_task_info_with_raw',
+                                      side_effect=NodeConnectionError('down')) as get:
+                task.process()
+            get.assert_called_once()  # the new job is polled at once
+            self.assertNotEqual(node_requests.unreachable_since(task), since, action)
+
+    def test_other_connection_errors_are_still_logged(self):
+        task = self.make_task(status=status_codes.FAILED, pending_action=pending_actions.RESTART)
+        self.silent_for(task, 11)
+        cache.set(node_requests._silent_log_key(task), 1, 3600)  # a failed poll was just logged
+        with self.assertLogs('app.logger', level='WARNING') as logs, \
+                mock.patch.object(ProcessingNode, 'restart_task', side_effect=NodeConnectionError('down')):
+            task.process()
+        self.assertTrue(any('connection/timeout error' in line for line in logs.output), logs.output)
+        self.assertTrue(node_requests.log_poll_failure(task, NodeConnectionError('down')))
+
+    def test_the_flag_off_neither_shows_nor_slows(self):
+        task = self.make_task()
+        self.silent_for(task, 11)
+        with override_settings(WO_TASK_LIFECYCLE_V2=False):
+            self.assertIsNone(node_requests.silent_since(task))
+            node_requests.slow_silent_poll(task)
+            self.assertFalse(node_requests.poll_backed_off(task))
+            failed_poll = NodeConnectionError('down')
+            failed_poll.from_poll = True
+            self.assertTrue(node_requests.log_poll_failure(task, failed_poll))
+
+
 class RefusedRestartTests(V2Case):
     def restart(self, effect, options=None, status=status_codes.FAILED):
         task = self.make_task(status=status, pending_action=pending_actions.RESTART,
