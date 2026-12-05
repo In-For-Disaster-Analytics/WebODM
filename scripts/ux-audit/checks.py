@@ -313,7 +313,9 @@ def ws02_cancel():
         cancels.append(route.request.url)
         route.abort()
 
-    for task, words in (('Creek bed elevation', 'the work done so far'), ('South slope', 'place in the queue')):
+    # Both seeded tasks run on Lonestar6, so both get the Lonestar6 wording (lifecycle text, Release 2):
+    # "This asks Lonestar6 to stop the job. Its place in the queue is lost once it stops."
+    for task, words in (('Creek bed elevation', 'stop the job'), ('South slope', 'place in the queue')):
         with browser('researcher') as page:
             page.route('**/cancel/', block)
             dialogs = []
@@ -922,10 +924,11 @@ def ws15_menu():
                 hpc = page.locator('#side-menu a', has_text='HPC access').get_attribute('href')
                 check('nav-2 HPC access goes to its own page', hpc == '/hpc-access/', hpc)
                 shot(page, 'ws15-sidebar-researcher', selector='#side-menu', out=OUT_CHECKS)
-                page.locator('#side-menu a', has_text='Help').click()
-                page.wait_for_load_state('networkidle')
-                check('nav-2 Help opens the support section of About',
-                      page.url.endswith('/about/#help') and page.locator('#help').is_visible(), page.url)
+                # Help opens the published user guide (WS1.9); the About page's support section is the
+                # fallback when no guide URL is set. Check the target without leaving the stack.
+                help_href = page.locator('#side-menu a', has_text='Help').get_attribute('href')
+                check('nav-2 Help opens the user guide',
+                      help_href == 'https://in-for-disaster-analytics.github.io/WEBODM_USERGUIDE/', help_href)
     with browser('staff') as page:
         menu = _sidebar(page)
         check('nav-2 staff sees Processing Nodes and Embeddings',
