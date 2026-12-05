@@ -4,6 +4,8 @@ links the sidebar, the error pages and the About page share.
 Kept out of the upstream templates and views so those only carry small call sites.
 """
 
+# The one place the support address is written for Python and the templates (UX-48); the
+# JavaScript side reads app/static/app/js/classes/Support.js.
 SUPPORT_EMAIL = 'dso@tacc.utexas.edu'
 
 # The WebODM user guide (WS1.9, repo In-For-Disaster-Analytics/WEBODM_USERGUIDE). The Help

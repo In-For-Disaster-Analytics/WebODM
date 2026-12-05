@@ -102,6 +102,9 @@ Navigation (stable IDs):
 - [UX-37 — Task versions: head, badge and settings diff](#ux-37)
 - [UX-38 — Task creation: keep the wizard on failure; staged imports use the wizard](#ux-38)
 - [UX-39 — Task wizard: collapsed header, allocation wording and reasons, Review](#ux-39)
+- [UX-46 — Share links: the map view and the CKAN record](#ux-46)
+- [UX-47 — Publishing and plugin dialogs: CKAN, Upstream, Embeddings](#ux-47)
+- [UX-48 — One support address constant](#ux-48)
 
 <a id="auth-01"></a>
 
@@ -742,6 +745,10 @@ the workstream's issue on the fork.
   `.fail(this.handleApiFail)` in both toggles (upstream passed a function that never
   called the handler).
 - **Source:** [app/static/app/js/components/SharePopup.jsx](../../app/static/app/js/components/SharePopup.jsx), [app/static/app/js/components/tests/SharePopup.test.jsx](../../app/static/app/js/components/tests/SharePopup.test.jsx).
+- **Also (Release 3, WS2.3, share-5):** two more regions in `SharePopup.jsx`, marked
+  `Fork (UX-46)`: `getRelShareLink` appends `props.getViewHash()` to the link (not to the
+  embed code), and the link section adds a "Published dataset" link when the task has a web
+  `ckan_url`. See UX-46.
 - **Upgrade checks:** Opening Share on a private item sends no request and leaves it
   private; "Create public link" makes it public; the embed field stays hidden while
   `SHOW_EMBED_CODE` is false. If upstream stops auto-enabling sharing, drop that region.
@@ -1248,7 +1255,9 @@ the workstream's issue on the fork.
   `403.html`. Upstream files: `webodm/urls.py` (two `handler` lines at the end; Django reads
   them from the root URLconf, so the `handler404` already in `app/urls.py` was never called)
   and `app/templates/app/500.html` (one sentence), each marked `Fork (UX-25, nav-4)`. The 500
-  page keeps no sidebar, since the failure may be in the code that builds it.
+  page keeps no sidebar, since the failure may be in the code that builds it. Since WS2.3 the
+  sentence takes the address from `fork_nav.SUPPORT_EMAIL` through the `fork_about` tag
+  (UX-48) instead of repeating it.
 - **Source:** [app/views/fork_errors.py](../../app/views/fork_errors.py), [app/templates/app/error_signed_in.html](../../app/templates/app/error_signed_in.html), [app/templates/app/403.html](../../app/templates/app/403.html), [app/templates/app/500.html](../../app/templates/app/500.html), [webodm/urls.py](../../webodm/urls.py), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py).
 - **Upgrade checks:** Run `app.tests.test_nav_system_pages`. As a user without access, open
   `/map/project/<id>/` and see the message with the sidebar.
@@ -1650,6 +1659,87 @@ the workstream's issue on the fork.
   double-click guard).
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-46"></a>
+
+### UX-46 — Share links: the map view and the CKAN record
+
+- **State:** Present (Release 3, WS2.3, share-5).
+- **What it does:** The link in the Share popup on a map ends in `#map=zoom/lat/lng`, the view
+  on screen when the popup opened, and the map opens at that view when it loads with such a
+  hash (a malformed hash is ignored). A task with a CKAN record also shows a "Published
+  dataset" link in the popup. The map hands the popup only a few task fields, without
+  `ckan_url`, so the popup reads the task API once (a GET any viewer may make) when the field
+  is missing. The embed code (hidden, UX-01) never carries the view. The 3D
+  view's link is unchanged: it has no hash.
+- **Why:** Audit finding share-5: a link kept only the map type, and never pointed to the
+  CKAN record although `ckan_url` is in the task API.
+- **How:** Fork-only `classes/ShareView.js` (reading, writing and applying the hash; web-link
+  check). Upstream files, each change marked `Fork (UX-46)`: `Map.jsx` (one import, one
+  `applyViewHash` call after the first `fitBounds`, one `getViewHash` prop on `ShareButton`),
+  `ShareButton.jsx` (passes `getViewHash` on), `SharePopup.jsx` (see UX-01). Style: the
+  `/* WS2.3 */` block in `fork.css`. No server change; who may share is untouched.
+- **Source:** [app/static/app/js/classes/ShareView.js](../../app/static/app/js/classes/ShareView.js), [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/components/ShareButton.jsx](../../app/static/app/js/components/ShareButton.jsx), [app/static/app/js/components/SharePopup.jsx](../../app/static/app/js/components/SharePopup.jsx), [app/static/app/js/classes/tests/ShareView.test.js](../../app/static/app/js/classes/tests/ShareView.test.js), [app/static/app/js/components/tests/SharePopup.test.jsx](../../app/static/app/js/components/tests/SharePopup.test.jsx)
+- **Upgrade checks:** Run the Jest suites `ShareView` and `SharePopup`. Open a map, zoom,
+  open Share and copy the link: it ends in `#map=`. Open it in a new tab: the map opens at
+  that view. If upstream adds its own hash handling to the map, drop `applyViewHash`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-47"></a>
+
+### UX-47 — Publishing and plugin dialogs: CKAN, Upstream, Embeddings
+
+- **State:** Present (Release 3, WS2.3, share-3, share-4, nav-3).
+- **What it does:**
+  - *CKAN publish.* "Confirm & Publish" is enabled only when the agent's latest reply is the
+    "record is ready" message; while the agent still asks something it stays disabled, and the
+    reply field is off once the record is ready. After a page reload, a publish that is still
+    running shows as "Publishing to CKAN…" on the button, and the dialog opens on its
+    progress. Failed requests read as plain sentences, not as status texts.
+  - *Upstream map control.* The control shows a gear icon and the word "Sensors", with an
+    accessible name. The panel has a close button. "Change instance" asks first, because the
+    setup is shared by everyone on the project.
+  - *CKAN and Embeddings dialogs.* They use the core `FormDialog` modal (`role="dialog"`,
+    focus kept inside, Esc closes) and the themed `btn-primary` and `btn-secondary` buttons,
+    not `btn-success`, `btn-warning` or `btn-default`.
+- **Why:** Audit findings share-3, share-4 and nav-3. The plugin dialogs were hand-made boxes
+  with no dialog role, focus trap or Esc, and unthemed buttons.
+- **How:** The plugins are fork-only (`coreplugins/ckan`, `upstream`, `embeddings`); their
+  rules sit in fork modules that the bundles import through the `webodm` alias:
+  `classes/CkanPublish.js` (ready test, Confirm rule, plain errors, and the ready text, which
+  must equal `READY_TO_CONFIRM` in `coreplugins/ckan/api_views.py`) and
+  `classes/UpstreamSettings.js`. The committed bundles in each plugin's `public/build/` are
+  rebuilt. Upstream file `FormDialog.jsx`: `role="dialog"` and `aria-label` on the modal
+  element, marked `Fork (UX-47, nav-3)`. The server is unchanged: it still blocks messages
+  at the approval pause, takes the publish lock and requires `make_public` for a private
+  task. The client gate does not replace those checks.
+- **Source:** [app/static/app/js/classes/CkanPublish.js](../../app/static/app/js/classes/CkanPublish.js), [app/static/app/js/classes/UpstreamSettings.js](../../app/static/app/js/classes/UpstreamSettings.js), [app/static/app/js/components/FormDialog.jsx](../../app/static/app/js/components/FormDialog.jsx), [coreplugins/ckan/public/CKANPublishPanel.jsx](../../coreplugins/ckan/public/CKANPublishPanel.jsx), [coreplugins/upstream/public/app.jsx](../../coreplugins/upstream/public/app.jsx), [coreplugins/upstream/public/app.scss](../../coreplugins/upstream/public/app.scss), [coreplugins/embeddings/public/EmbeddingsPanel.jsx](../../coreplugins/embeddings/public/EmbeddingsPanel.jsx), [app/static/app/js/classes/tests/CkanPublish.test.js](../../app/static/app/js/classes/tests/CkanPublish.test.js), [app/static/app/js/classes/tests/UpstreamSettings.test.js](../../app/static/app/js/classes/tests/UpstreamSettings.test.js), [app/static/app/js/components/tests/CKANPublishPanel.test.jsx](../../app/static/app/js/components/tests/CKANPublishPanel.test.jsx), [app/static/app/js/components/tests/EmbeddingsPanel.test.jsx](../../app/static/app/js/components/tests/EmbeddingsPanel.test.jsx), [app/static/app/js/components/tests/FormDialog.test.jsx](../../app/static/app/js/components/tests/FormDialog.test.jsx)
+- **Upgrade checks:** Run the Jest suites `CkanPublish`, `CKANPublishPanel`,
+  `UpstreamSettings`, `EmbeddingsPanel` and `FormDialog`, and rebuild the three plugins. If
+  the agent's "ready" message changes in `api_views.py`, change `READY_TO_CONFIRM` in
+  `CkanPublish.js` too, or Confirm stays disabled. If upstream gives `FormDialog` a role,
+  drop the fork attributes.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-48"></a>
+
+### UX-48 — One support address constant
+
+- **State:** Present (Release 3, WS2.3).
+- **What it does:** The support address is written once for Python and templates
+  (`SUPPORT_EMAIL` in `app/fork_nav.py`) and once for JavaScript (`classes/Support.js`).
+  `FailureAdvice.js` still exports `SUPPORT_EMAIL`, from there. The 500 page reads it through
+  the `fork_about` tag. The wording of the pages is unchanged.
+- **Why:** The address was repeated across fork JavaScript, Python and templates (a Release 2
+  QA finding).
+- **How:** Fork files `NoNodesMessage.js`, `FailureAdvice.js`, `HpcAccessStatus.jsx` import the
+  JS constant. Upstream template `app/templates/app/500.html` (see UX-25). Tests keep their
+  expected strings.
+- **Source:** [app/fork_nav.py](../../app/fork_nav.py), [app/static/app/js/classes/Support.js](../../app/static/app/js/classes/Support.js), [app/templates/app/500.html](../../app/templates/app/500.html)
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages` and the Jest suites
+  `FailureAdvice`, `NoNodesMessage` and `HpcAccessStatus`. Change the address in the two
+  constants only.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -1696,3 +1786,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-34: a task PATCH writes only the columns it sets; the staff clear takes the worker's task lock. UX-32/UX-36: no cancel notice on a task that finished, failed or was canceled.
 - 2026-12-04: UX-34: a resume check the node refuses for the sign-in (401/403) reads "Sign in again to resume", uncached and not gated, with the lifecycle flag on (`nodeodm/models.py`, `app/api/tasks.py`, `TaskListItem.jsx`, `RestartAdvice.js`).
 - 2026-12-05: Added UX-37 (task versions), UX-38 (failed create keeps the wizard; staged imports use it) and UX-39 (wizard header, allocation wording, Review); UX-03 loses the unused `checkForCommonErrors` state; UX-04's allocation messages say "TACC" (WS2.1).
+- 2026-12-05: Added UX-46 (share links: map view and CKAN record), UX-47 (publishing and plugin dialogs, with the `FormDialog` role) and UX-48 (one support address constant); extended UX-01 (SharePopup) and UX-25 (500 page) (WS2.3).

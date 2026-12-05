@@ -2,6 +2,8 @@ import React from 'react';
 import ReactDOM from 'ReactDOM';
 import PropTypes from 'prop-types';
 import $ from 'jquery';
+// Fork (UX-47, nav-3): the core modal and its themed buttons.
+import FormDialog from 'webodm/components/FormDialog';
 import L from 'leaflet';
 import { tileBoundsLatLng } from './tileMath';
 
@@ -795,7 +797,7 @@ export default class EmbeddingsPanel extends React.Component {
                 {embedError && <div style={styles.errorMsg}>{embedError}</div>}
 
                 <button
-                    className="btn btn-sm btn-success"
+                    className="btn btn-sm btn-primary"
                     onClick={this.handleSubmitEmbed}
                     disabled={formDisabled}
                 >
@@ -929,7 +931,7 @@ export default class EmbeddingsPanel extends React.Component {
                     {!addingLabelClass ? (
                         <button
                             type="button"
-                            className="btn btn-sm btn-default"
+                            className="btn btn-sm btn-secondary"
                             style={{ marginTop: 6 }}
                             onClick={() => this.setState({ addingLabelClass: true, addLabelClassError: '' })}
                         >
@@ -955,7 +957,7 @@ export default class EmbeddingsPanel extends React.Component {
                             {' '}
                             <button
                                 type="button"
-                                className="btn btn-sm btn-success"
+                                className="btn btn-sm btn-primary"
                                 disabled={addingClass}
                                 onClick={this._submitNewLabelClass}
                             >
@@ -964,7 +966,7 @@ export default class EmbeddingsPanel extends React.Component {
                             {' '}
                             <button
                                 type="button"
-                                className="btn btn-sm btn-default"
+                                className="btn btn-sm btn-secondary"
                                 disabled={addingClass}
                                 onClick={() => this.setState({ addingLabelClass: false, newLabelName: '', addLabelClassError: '' })}
                             >
@@ -997,24 +999,36 @@ export default class EmbeddingsPanel extends React.Component {
 
     renderPanel() {
         const { activeTab } = this.state;
+        // The core modal (role="dialog", focus kept inside, Esc closes). It sits in
+        // document.body, so clicks in it do not reach the task row behind it.
         const modal = (
-            <div style={styles.backdrop} onClick={this.handleClosePanel}>
-                <div style={styles.panel} onClick={e => e.stopPropagation()}>
-                    <div style={styles.header}>
-                        <strong>Embeddings</strong>
-                        <button style={styles.closeBtn} onClick={this.handleClosePanel}>✕</button>
-                    </div>
-
-                    <div style={styles.tabBar}>
+            <div onClick={e => e.stopPropagation()}>
+                <FormDialog
+                    show={true}
+                    title="Embeddings"
+                    showFooter={false}
+                    onHide={this.handleClosePanel}
+                    getFormData={() => ({})}
+                    saveAction={() => null}
+                >
+                    <div style={styles.tabBar} role="tablist">
                         <div
+                            role="tab"
+                            aria-selected={activeTab === 'embedding'}
+                            tabIndex={0}
                             style={{ ...styles.tab, ...(activeTab === 'embedding' ? styles.tabActive : {}) }}
                             onClick={() => this.setState({ activeTab: 'embedding' })}
+                            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') this.setState({ activeTab: 'embedding' }); }}
                         >
                             Embedding
                         </div>
                         <div
+                            role="tab"
+                            aria-selected={activeTab === 'labels'}
+                            tabIndex={0}
                             style={{ ...styles.tab, ...(activeTab === 'labels' ? styles.tabActive : {}) }}
                             onClick={() => this.setState({ activeTab: 'labels' })}
+                            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') this.setState({ activeTab: 'labels' }); }}
                         >
                             Labels
                         </div>
@@ -1024,7 +1038,7 @@ export default class EmbeddingsPanel extends React.Component {
                         {activeTab === 'embedding' && this.renderGenerateEmbeddingsSection()}
                         {activeTab === 'labels' && this.renderLabelSampleSection()}
                     </div>
-                </div>
+                </FormDialog>
             </div>
         );
         return ReactDOM.createPortal(modal, document.body);
@@ -1044,46 +1058,6 @@ export default class EmbeddingsPanel extends React.Component {
 const styles = {
     wrapper: {
         display: 'inline-block',
-    },
-    backdrop: {
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        width: '100vw',
-        height: '100vh',
-        background: 'rgba(0,0,0,0.35)',
-        zIndex: 1000000,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    panel: {
-        position: 'relative',
-        width: 640,
-        maxWidth: '92vw',
-        maxHeight: '85vh',
-        background: '#fff',
-        border: '1px solid #ccc',
-        borderRadius: 6,
-        boxShadow: '0 8px 32px rgba(0,0,0,0.22)',
-        zIndex: 1000001,
-        display: 'flex',
-        flexDirection: 'column',
-    },
-    header: {
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '8px 12px',
-        borderBottom: '1px solid #eee',
-        background: '#f8f8f8',
-        borderRadius: '4px 4px 0 0',
-    },
-    closeBtn: {
-        background: 'none',
-        border: 'none',
-        cursor: 'pointer',
-        fontSize: 16,
     },
     tabBar: {
         display: 'flex',
@@ -1107,9 +1081,6 @@ const styles = {
         borderBottom: '2px solid #337ab7',
     },
     body: {
-        flex: 1,
-        overflowY: 'auto',
-        maxHeight: 620,
         padding: 12,
     },
     section: {

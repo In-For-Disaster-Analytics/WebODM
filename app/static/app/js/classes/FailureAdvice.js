@@ -2,11 +2,12 @@ import { _, interpolate } from './gettext';
 import HpcAccess from './HpcAccess';
 import HpcQueueCatalog from './HpcQueueCatalog';
 import TaskCancel from './TaskCancel';
+import { SUPPORT_EMAIL } from './Support';
 
 // Fork (UX-03, recover-1, recover-2, recover-11): turn a failed task's error text and
 // console tail into plain advice. Pure functions, so the mapping is easy to test.
 
-export const SUPPORT_EMAIL = 'dso@tacc.utexas.edu';
+export { SUPPORT_EMAIL };
 export const LS6_DOCS_URL = 'https://docs.tacc.utexas.edu/hpc/lonestar6/';
 export const ALLOCATIONS_URL = 'https://tacc.utexas.edu/use-tacc/allocations/';
 // The WebODM user guide's "When a run fails" page (WS1.9). The advice block links to it;

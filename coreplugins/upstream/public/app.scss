@@ -13,6 +13,23 @@
     &:hover { background: #f4f4f4; }
 }
 
+// Fork (UX-47, share-4): the control reads "gear + Sensors", wider than the 30 px square.
+// (The long selector outranks Leaflet's own `.leaflet-touch .leaflet-bar a` size.)
+div.leaflet-container .leaflet-bar a.upstream-settings-btn {
+    display: flex;
+    align-items: center;
+    width: auto;
+    min-width: 30px;
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 13px;
+    line-height: 30px;
+    color: #333;
+    text-decoration: none;
+
+    .upstream-settings-label { font-size: 13px; }
+}
+
 .upstream-panel {
     position: fixed;
     top: 60px;
@@ -70,6 +87,19 @@
 
         &:hover { color: #1976D2; background: none; }
     }
+}
+
+// Fork (UX-47, share-4): the panel's close button (the panel is a plain box, not a modal).
+.upstream-settings button.upstream-close {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    padding: 2px 6px;
+    background: none;
+    color: #555;
+    font-size: 14px;
+
+    &:hover:not(:disabled), &:focus { background: none; color: #000; }
 }
 
 .upstream-ok { color: #388E3C; font-size: 12px; margin: 4px 0 10px; }

@@ -213,14 +213,16 @@ def ws01_ckan_panel():
     with browser('researcher') as page:
         page.route('**/api/plugins/ckan/task/*/chat/start', lambda r: fulfill(
             r, {'thread_id': 'thread-local', 'status': 'completed',
-                'message': '## Proposed metadata\n- **Title:** Bastrop ridge'}, 201))
+                'message': 'The record is ready. Review it, then use Confirm & Publish.'}, 201))
         page.route('**/api/plugins/ckan/task/*/chat/confirm', lambda r: (
             confirm_bodies.append(r.request.post_data), fulfill(r, {'status': 'publishing'}, 202)))
+        # Idle until Confirm is sent: a publish already running on load shows another button (share-3).
         page.route('**/api/plugins/ckan/task/*/publish-status', lambda r: fulfill(
-            r, {'status': 'publishing', 'message': 'Creating CKAN dataset record…'}))
+            r, {'status': 'publishing', 'message': 'Creating CKAN dataset record…'}
+            if confirm_bodies else {'status': 'idle'}))
         row = open_task(page, api(page, 'GET', path)[1]['name'])
         row.locator('button', has_text='Publish to CKAN').first.click()
-        page.locator('text=Confirm & Publish').wait_for(timeout=10000)
+        page.locator('button', has_text='Confirm & Publish').wait_for(timeout=10000)
         consent = page.locator('label', has_text='Publishing makes this task public')
         confirm = page.locator('button', has_text='Confirm & Publish')
         check('share-2 private task shows the make-public checkbox', consent.is_visible())
@@ -1771,6 +1773,244 @@ def ws21_run_time_line():
               page.locator('.plan-expectation').inner_text())
 
 
+# --- WS2.3: publishing and plugin dialogs ----------------------------------
+
+def _json(route, body, code=200):
+    route.fulfill(status=code, content_type='application/json', body=json.dumps(body))
+
+
+CKAN_DIALOG = '.modal.form-dialog[role="dialog"][aria-label="Publish to CKAN"]'
+READY_TEXT = 'The record is ready. Review it, then use Confirm & Publish.'
+
+
+def _open_ckan_dialog(page, start, message=None, status=None):
+    """Opens the Publish to CKAN dialog with the agent stubbed in the browser."""
+    path, _ = task_api('ridge_v1')
+    page.route('**/api/plugins/ckan/task/*/chat/start', start)
+    if message:
+        page.route('**/api/plugins/ckan/task/*/chat/message', message)
+    page.route('**/api/plugins/ckan/task/*/publish-status',
+               lambda r: _json(r, status or {'status': 'idle'}))
+    row = open_task(page, api(page, 'GET', path)[1]['name'])
+    row.locator('button', has_text='Publish to CKAN').first.click()
+    page.locator(CKAN_DIALOG).wait_for(timeout=10000)
+    return row
+
+
+def ws23_ckan_gate():
+    """share-3, nav-3: Confirm waits for a ready record; the dialog is the core modal."""
+    sent = []
+    with browser('researcher') as page:
+        _open_ckan_dialog(
+            page,
+            lambda r: _json(r, {'thread_id': 'th', 'status': 'requires_action',
+                                'message': 'Which organisation should own this dataset?'}, 201),
+            lambda r: (sent.append(r.request.post_data),
+                       _json(r, {'thread_id': 'th', 'status': 'requires_action', 'message': READY_TEXT})))
+        dialog = page.locator(CKAN_DIALOG)
+        confirm = dialog.locator('button', has_text='Confirm & Publish')
+        consent = dialog.locator('input[type="checkbox"]')
+        check('share-3 the agent is still asking: Confirm is disabled', confirm.is_disabled())
+        consent.check()
+        check('share-3 ticking the box does not enable Confirm before the record is ready', confirm.is_disabled())
+        shot(page, 'ws23-ckan-not-ready', out=OUT_CHECKS)
+        dialog.locator('textarea').fill('Use TACC')
+        dialog.locator('button', has_text='Send').click()
+        page.wait_for_timeout(1200)
+        check('share-3 the reply reached the agent', len(sent) == 1, sent)
+        check('share-3 Confirm is enabled once the record is ready', confirm.is_enabled())
+        shot(page, 'ws23-ckan-ready', out=OUT_CHECKS)
+        check('nav-3 the dialog has a name for screen readers',
+              dialog.get_attribute('aria-label') == 'Publish to CKAN', dialog.get_attribute('aria-label'))
+        classes = page.evaluate("""() => Array.from(document.querySelectorAll('.modal.form-dialog[aria-label="Publish to CKAN"] .btn'))
+            .map(b => b.className).join(' ')""")
+        check('nav-3 the dialog uses themed buttons, not success or warning',
+              'btn-success' not in classes and 'btn-warning' not in classes and 'btn-primary' in classes, classes)
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(800)
+        check('nav-3 Esc closes the dialog', not dialog.is_visible())
+
+
+def ws23_ckan_plain_errors():
+    """share-3: a failed request reads as a sentence, not as a status text."""
+    with browser('researcher') as page:
+        path, _ = task_api('ridge_v1')
+        page.route('**/api/plugins/ckan/task/*/chat/start', lambda r: r.fulfill(
+            status=500, content_type='text/plain', body='Traceback (most recent call last): boom'))
+        page.route('**/api/plugins/ckan/task/*/publish-status', lambda r: _json(r, {'status': 'idle'}))
+        row = open_task(page, api(page, 'GET', path)[1]['name'])
+        row.locator('button', has_text='Publish to CKAN').first.click()
+        alert = page.locator('.ckan-publish-dialog [role="alert"]')
+        alert.wait_for(timeout=10000)
+        text = alert.inner_text()
+        check('share-3 a server error reads as a plain sentence',
+              text == 'Something went wrong. Try again in a minute.', text)
+        check('share-3 no raw error text', 'Traceback' not in text and 'Internal Server Error' not in text, text)
+        shot(page, 'ws23-ckan-error', out=OUT_CHECKS)
+
+
+def ws23_ckan_reload():
+    """share-3: after a reload mid-publish, the button says it is still running."""
+    with browser('researcher') as page:
+        path, _ = task_api('ridge_v1')
+        page.route('**/api/plugins/ckan/task/*/publish-status', lambda r: _json(
+            r, {'status': 'publishing', 'message': 'Creating CKAN dataset record…'}))
+        row = open_task(page, api(page, 'GET', path)[1]['name'])
+        busy = row.locator('button', has_text='Publishing to CKAN…')
+        busy.first.wait_for(timeout=10000)
+        check('share-3 a running publish shows after a reload', busy.count() == 1)
+        check('share-3 the "Publish to CKAN" button is not offered meanwhile',
+              row.locator('button', has_text='Publish to CKAN').count() == 0)
+        busy.first.click()
+        dialog = page.locator(CKAN_DIALOG)
+        dialog.wait_for(timeout=10000)
+        check('share-3 the dialog opens on the running publish, with Confirm off',
+              'Creating CKAN dataset record' in dialog.inner_text()
+              and dialog.locator('button', has_text='Publishing…').is_disabled())
+        shot(page, 'ws23-ckan-recovered', out=OUT_CHECKS)
+
+
+def ws23_upstream():
+    """share-4: the Upstream control is a labelled icon, and changing the instance asks first."""
+    calls = []
+    config = {'upstream_base_url': 'https://upstream.invalid', 'campaign_id': 'c1'}
+
+    def config_route(route):
+        calls.append(route.request.method)
+        _json(route, config if route.request.method == 'GET' else {})
+
+    with browser('researcher') as page:
+        page.route('**/api/plugins/upstream/project/*/config', config_route)
+        page.route('**/api/plugins/upstream/project/*/stations', lambda r: _json(r, {'stations': []}))
+        page.route('**/api/plugins/upstream/project/*/discover', lambda r: _json(r, {'stacks': []}))
+        page.goto(base() + task_path('ridge_v1'))
+        btn = page.locator('a.upstream-settings-btn')
+        btn.wait_for(timeout=60000)
+        check('share-4 the control shows a gear icon', btn.locator('i.fa-cog').count() == 1)
+        check('share-4 the control has a visible label', btn.locator('.upstream-settings-label').inner_text() == 'Sensors')
+        width = btn.evaluate('b => b.getBoundingClientRect().width')
+        label_w = btn.locator('.upstream-settings-label').evaluate('l => l.getBoundingClientRect().width')
+        check('share-4 the label is on screen, not clipped by a 30 px box', width > 40 and label_w > 20, (width, label_w))
+        check('share-4 the control has an accessible name',
+              btn.get_attribute('aria-label') == 'Upstream sensor overlay settings')
+        shot(page, 'ws23-upstream-control', out=OUT_CHECKS)
+        btn.click()
+        panel = page.locator('.upstream-panel')
+        panel.wait_for(timeout=5000)
+        check('share-4 the panel has a close button', panel.locator('button.upstream-close').count() == 1)
+        shot(page, 'ws23-upstream-panel', out=OUT_CHECKS)
+        change = panel.locator('button', has_text='Change instance')
+        prompts = []
+        page.once('dialog', lambda d: (prompts.append(d.message), d.dismiss()))
+        change.click()
+        page.wait_for_timeout(800)
+        check('share-4 Change instance asks first, naming everyone it affects',
+              len(prompts) == 1 and 'everyone who uses this project' in prompts[0], prompts)
+        check('share-4 saying no removes nothing', 'DELETE' not in calls, calls)
+        page.once('dialog', lambda d: d.accept())
+        change.click()
+        page.wait_for_timeout(1000)
+        check('share-4 saying yes removes the setup', 'DELETE' in calls, calls)
+        btn.click()  # the panel closed itself after the change; open it again
+        panel.wait_for(timeout=5000)
+        page.locator('.upstream-panel button.upstream-close').click()
+        page.wait_for_timeout(400)
+        check('share-4 the close button closes the panel', page.locator('.upstream-panel').count() == 0)
+
+
+def ws23_share_links():
+    """share-5: a link keeps the map view, and a published task links to its CKAN record."""
+    with browser('researcher') as page:
+        pub_path, _ = task_api('public')
+        page.goto(base() + task_path('public'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1500)
+
+        def link():
+            page.locator('button.shareButton').first.click()
+            page.locator('.sharePopup input[type="text"]').first.wait_for(timeout=10000)
+            value = page.locator('.sharePopup input[type="text"]').first.input_value()
+            page.locator('button.shareButton').first.click()
+            return value
+
+        first = link()
+        check('share-5 the link carries the map view', '#map=' in first, first)
+        check('share-5 the link keeps the map type', '?t=orthophoto' in first, first)
+        page.locator('.leaflet-control-zoom-in').click()
+        page.wait_for_timeout(1000)
+        zoomed = link()
+        check('share-5 the link follows the view', zoomed != first and '#map=' in zoomed, (first, zoomed))
+        view = zoomed[zoomed.index('#'):]
+        shot(page, 'ws23-share-view', out=OUT_CHECKS)
+
+        page.goto(base() + task_path('public') + view)
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1500)
+        check('share-5 a link opens at the view it carries', link().endswith(view), (view, link()))
+
+    with browser(None) as anon:
+        t = seed()['tasks']['public']
+        anon.goto(base() + '/public/task/{}/map/?t=orthophoto{}'.format(t['task'], view))
+        anon.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        scripts = [e for e in anon.errors if not e.startswith('console.error: Failed to load resource')]
+        check('share-5 the public page opens a link with a view', len(scripts) == 0, scripts[:3])
+
+    # The CKAN link: the task record is stubbed to carry a CKAN address.
+    with browser('researcher') as page:
+        pub_path, _ = task_api('public')
+
+        def with_ckan(route):
+            # The Share popup asks the task API for the CKAN address; this stubs the answer.
+            response = route.fetch()
+            body = response.json()
+            body['ckan_url'] = 'https://ckan.example.invalid/dataset/ridge'
+            _json(route, body)
+
+        page.route(re.compile(r'/api/projects/\d+/tasks/[0-9a-f-]+/$'),
+                   lambda r: with_ckan(r) if r.request.method == 'GET' else r.continue_())
+        page.goto(base() + task_path('public'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.locator('button.shareButton').first.click()
+        a = page.locator('.sharePopup .share-ckan-link a')
+        a.wait_for(timeout=10000)
+        check('share-5 a published task links to its CKAN record',
+              a.get_attribute('href') == 'https://ckan.example.invalid/dataset/ridge'
+              and 'Published dataset' in a.inner_text())
+        shot(page, 'ws23-share-ckan', selector='.sharePopupContainer', out=OUT_CHECKS)
+    with browser('researcher') as page:
+        page.goto(base() + task_path('public'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.locator('button.shareButton').first.click()
+        page.locator('.sharePopup').first.wait_for(timeout=10000)
+        check('share-5 no CKAN link without a record', page.locator('.sharePopup .share-ckan-link').count() == 0)
+
+
+def ws23_embeddings():
+    """nav-3: the Embeddings dialog is the core modal with themed buttons. The plugin needs
+    a database and Label Studio the stack lacks, so its button is registered by a stub."""
+    register = ("PluginsAPI.Dashboard.addTaskActionButton(['embeddings/build/EmbeddingsPanel.js'], "
+                "function(args, P){ if (args.task.status === 40) return React.createElement(P, {task: args.task}); });")
+    with browser('staff') as page:
+        path, _ = task_api('ridge_v1')
+        page.route('**/plugins/embeddings/load_buttons.js', lambda r: r.fulfill(
+            status=200, content_type='text/javascript', body=register))
+        page.route('**/api/plugins/embeddings/**', lambda r: _json(r, {'sites': [], 'labels': [], 'classes': []}))
+        row = open_task(page, api(page, 'GET', path)[1]['name'])
+        row.locator('button', has_text='Embeddings').first.click()
+        dialog = page.locator('.modal.form-dialog[role="dialog"][aria-label="Embeddings"]')
+        dialog.wait_for(timeout=10000)
+        check('nav-3 the Embeddings dialog is the core modal', dialog.get_attribute('aria-label') == 'Embeddings')
+        check('nav-3 it has tabs with roles', dialog.locator('[role="tab"]').count() == 2)
+        classes = page.evaluate("""() => Array.from(document.querySelectorAll('.modal.form-dialog[aria-label="Embeddings"] .btn'))
+            .map(b => b.className).join(' ')""")
+        check('nav-3 it uses themed buttons, not success or warning',
+              'btn-success' not in classes and 'btn-warning' not in classes and 'btn-primary' in classes, classes)
+        shot(page, 'ws23-embeddings', out=OUT_CHECKS)
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(800)
+        check('nav-3 Esc closes the Embeddings dialog', not dialog.is_visible())
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
@@ -1785,6 +2025,8 @@ GROUPS = {
     'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about, ws15_hpc_page],
     'lifecycle': [lifecycle_rows, lifecycle_viewer, lifecycle_staff_clear],
     'ws21': [ws21_versions, ws21_wizard_layout, ws21_allocation, ws21_failed_create, ws21_run_time_line],
+    'ws23': [ws23_ckan_gate, ws23_ckan_plain_errors, ws23_ckan_reload, ws23_upstream, ws23_share_links,
+             ws23_embeddings],
     'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,
              ws16_viewer_focus, ws16_map_markers, ws16_names_and_polish, ws16_contrast],
     'ws24': [ws24_howto_and_csv, ws24_bar_and_points, ws24_unsaved_and_status, ws24_apply_status],

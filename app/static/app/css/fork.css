@@ -424,3 +424,25 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .staged-task-settings {
     margin-top: 8px;
 }
+
+/* WS2.3 — publishing and plugin dialogs */
+/* Link to the CKAN record in the Share popup (share-5) */
+.sharePopup .share-ckan-link {
+    margin: 4px 0 8px;
+}
+.sharePopup .share-ckan-link a:focus {
+    outline: 3px solid var(--fork-focus);
+    outline-offset: 2px;
+}
+/* The CKAN publish dialog sits in the core modal; its reply field and Confirm stay in view (share-3, nav-3) */
+.ckan-publish-dialog .help-block {
+    color: var(--fork-muted);
+    margin: 0 0 6px;
+}
+.ckan-publish-dialog .btn:focus {
+    outline: 3px solid var(--fork-focus);
+    outline-offset: 2px;
+}
+.ckan-publish-dialog:focus {
+    outline: none;
+}

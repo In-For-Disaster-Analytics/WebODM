@@ -15,6 +15,7 @@ import GCPPopup from './GCPPopup';
 import MediaView from './MediaView';
 import SwitchModeButton from './SwitchModeButton';
 import ShareButton from './ShareButton';
+import { viewHashFromMap, applyViewHash } from '../classes/ShareView';
 import TemporaryMapLayerDialog from './TemporaryMapLayerDialog';
 import AssetDownloads from '../classes/AssetDownloads';
 import {addOverlayLayer, buildOverlay, recomputeOverlayBounds} from '../classes/OverlayLayer';
@@ -1188,6 +1189,8 @@ _('Example:'),
     this.loadImageryLayers(true).then(() => {
         this.setState({showLoading: false});
         this.map.fitBounds(this.mapBounds);
+        // Fork (UX-46, share-5): a shared link may carry the view to open at.
+        applyViewHash(this.map, window.location.hash);
         this.loadStoredOverlays();
 
         this.map.on('click', e => {
@@ -1982,6 +1985,7 @@ _('Example:'),
               project={this.props.project}
               linksTarget="map"
               queryParams={{t: this.props.mapType}}
+              getViewHash={() => viewHashFromMap(this.map)}
             />
           : ""}
 

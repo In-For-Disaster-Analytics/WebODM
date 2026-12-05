@@ -2,6 +2,10 @@ import React from 'react';
 import ReactDOM from 'ReactDOM';
 import PropTypes from 'prop-types';
 import $ from 'jquery';
+// Fork (UX-47, nav-3): the core modal and its buttons, and the dialog's rules.
+import FormDialog from 'webodm/components/FormDialog';
+import { _ } from 'webodm/classes/gettext';
+import { proposalReady, canConfirm, requestError, statusErrorText } from 'webodm/classes/CkanPublish';
 
 // ── Minimal markdown renderer ─────────────────────────────────────────────────
 
@@ -62,13 +66,6 @@ function renderMarkdown(text) {
 
 const POLL_INTERVAL = 3000;
 
-// The chat and publish routes need edit rights; for anyone else the API
-// answers 404, as it does for tasks they cannot see.
-function requestError(xhr) {
-    if (xhr.status === 404) return 'You need edit access to this project to publish its tasks.';
-    return (xhr.responseJSON && xhr.responseJSON.error) || xhr.statusText;
-}
-
 export default class CKANPublishPanel extends React.Component {
     static defaultProps = {
         task: null,
@@ -93,11 +90,19 @@ export default class CKANPublishPanel extends React.Component {
             loading: false,
             inputLocked: false,
             agreePublic: false,
+            ready: false,            // the agent's latest reply is a finished record
         };
         this._pollTimer = null;
     }
 
+    componentDidMount() {
+        this._mounted = true;
+        // A page reload during a publish: pick the running publish up again.
+        this._recoverPublish();
+    }
+
     componentWillUnmount() {
+        this._mounted = false;
         this._stopPolling();
     }
 
@@ -113,6 +118,22 @@ export default class CKANPublishPanel extends React.Component {
         this._pollTimer = setInterval(this._pollStatus, POLL_INTERVAL);
     }
 
+    _recoverPublish() {
+        const { task } = this.props;
+        $.ajax({
+            type: 'GET',
+            url: `/api/plugins/ckan/task/${task.id}/publish-status`,
+        }).done(data => {
+            if (!this._mounted || data.status !== 'publishing') return;
+            this.setState({
+                publishStatus: 'publishing',
+                publishMessage: data.message || '',
+                inputLocked: true,
+            });
+            this._startPolling();
+        });  // no answer: the button works as usual
+    }
+
     _pollStatus = () => {
         const { task } = this.props;
         $.ajax({
@@ -124,14 +145,15 @@ export default class CKANPublishPanel extends React.Component {
                 publishStatus: data.status,
                 publishMessage: data.message || '',
                 ckanUrl: data.ckan_url || this.state.ckanUrl,
-                error: data.error || '',
+                error: data.status === 'error' ? statusErrorText(data.error) : '',
+                inputLocked: data.status === 'publishing',
             });
             if (data.status === 'success') {
                 this._stopPolling();
                 if (prevStatus !== 'success') {
                     const text = data.message
-                        ? `Published successfully. ${data.message}`
-                        : 'Published successfully.';
+                        ? `${_("Published successfully.")} ${data.message}`
+                        : _("Published successfully.");
                     this._appendMessage('agent', text);
                 }
             } else if (data.status === 'error') {
@@ -150,7 +172,15 @@ export default class CKANPublishPanel extends React.Component {
 
     handleOpenPanel = () => {
         const { task } = this.props;
-        this.setState({ panelOpen: true, loading: true, error: '', messages: [], agreePublic: false });
+        // A publish is running (started here, or before a reload): show its progress.
+        if (this.state.publishStatus === 'publishing') {
+            this.setState({ panelOpen: true });
+            return;
+        }
+        this.setState({
+            panelOpen: true, loading: true, error: '', messages: [], agreePublic: false,
+            ready: false, publishStatus: 'idle', inputLocked: false,
+        });
 
         $.ajax({
             type: 'POST',
@@ -162,8 +192,9 @@ export default class CKANPublishPanel extends React.Component {
                 threadId: data.thread_id,
                 agentStatus: data.status,
                 loading: false,
+                ready: proposalReady(data.message),
             });
-            this._appendMessage('agent', data.message || '(no response)');
+            this._appendMessage('agent', data.message || _("(no response)"));
         }).fail(xhr => {
             this.setState({ error: requestError(xhr), loading: false });
         });
@@ -176,7 +207,7 @@ export default class CKANPublishPanel extends React.Component {
 
         const userMsg = inputText.trim();
         this._appendMessage('user', userMsg);
-        this.setState({ inputText: '', loading: true });
+        this.setState({ inputText: '', loading: true, ready: false });
 
         $.ajax({
             type: 'POST',
@@ -184,8 +215,8 @@ export default class CKANPublishPanel extends React.Component {
             contentType: 'application/json',
             data: JSON.stringify({ thread_id: threadId, message: userMsg }),
         }).done(data => {
-            this.setState({ agentStatus: data.status, loading: false });
-            this._appendMessage('agent', data.message || '(no response)');
+            this.setState({ agentStatus: data.status, loading: false, ready: proposalReady(data.message) });
+            this._appendMessage('agent', data.message || _("(no response)"));
         }).fail(xhr => {
             this.setState({ error: requestError(xhr), loading: false });
         });
@@ -193,8 +224,8 @@ export default class CKANPublishPanel extends React.Component {
 
     handleConfirm = () => {
         const { task } = this.props;
-        const { threadId, agreePublic } = this.state;
-        if (!threadId) return;
+        const { threadId, agreePublic, ready } = this.state;
+        if (!threadId || !ready) return;
 
         this.setState({ inputLocked: true, publishStatus: 'publishing', error: '' });
 
@@ -204,7 +235,7 @@ export default class CKANPublishPanel extends React.Component {
             contentType: 'application/json',
             data: JSON.stringify({ thread_id: threadId, make_public: agreePublic }),
         }).done(() => {
-            this._appendMessage('agent', 'Publishing to CKAN… this may take a minute.');
+            this._appendMessage('agent', _("Publishing to CKAN… this may take a minute."));
             this._startPolling();
         }).fail(xhr => {
             this.setState({ error: requestError(xhr), publishStatus: 'error', inputLocked: false });
@@ -219,7 +250,16 @@ export default class CKANPublishPanel extends React.Component {
     }
 
     renderButton() {
-        const { ckanUrl } = this.state;
+        const { ckanUrl, publishStatus } = this.state;
+
+        // Reload during a publish: the button shows it is still running.
+        if (publishStatus === 'publishing' && !this.state.panelOpen) {
+            return (
+                <button className="btn btn-sm btn-secondary" onClick={this.handleOpenPanel}>
+                    <i className="fa fa-circle-notch fa-spin" /> {_("Publishing to CKAN…")}
+                </button>
+            );
+        }
 
         if (ckanUrl) {
             return (
@@ -228,16 +268,16 @@ export default class CKANPublishPanel extends React.Component {
                         href={ckanUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="btn btn-sm btn-success"
+                        className="btn btn-sm btn-primary"
                     >
-                        <i className="fa fa-check" /> Published to CKAN ↗
+                        <i className="fa fa-check" /> {_("Published to CKAN")} ↗
                     </a>
                     {' '}
                     <button
-                        className="btn btn-sm btn-default"
+                        className="btn btn-sm btn-secondary"
                         onClick={this.handleOpenPanel}
                     >
-                        Re-publish
+                        {_("Re-publish")}
                     </button>
                 </span>
             );
@@ -245,125 +285,157 @@ export default class CKANPublishPanel extends React.Component {
 
         return (
             <button className="btn btn-sm btn-primary" onClick={this.handleOpenPanel}>
-                <i className="fa fa-upload" /> Publish to CKAN
+                <i className="fa fa-upload" /> {_("Publish to CKAN")}
             </button>
         );
     }
 
-    renderPanel() {
-        const { messages, inputText, publishStatus, publishMessage, ckanUrl, error, loading, inputLocked, agreePublic } = this.state;
-        const needsConsent = !this.props.task.public;
-
-        const modal = (
-            <div style={styles.backdrop} onClick={() => this.setState({ panelOpen: false })}>
-            <div style={styles.panel} onClick={e => e.stopPropagation()}>
-                <div style={styles.header}>
-                    <strong>Publish to CKAN</strong>
-                    <button
-                        style={styles.closeBtn}
-                        onClick={() => this.setState({ panelOpen: false })}
-                    >
-                        ✕
-                    </button>
-                </div>
-
-                <div style={styles.chatArea} ref={el => { this._chatArea = el; }}>
-                    {messages.map((m, i) => (
-                        <div
-                            key={i}
-                            style={m.role === 'user' ? styles.userMsg : styles.agentMsg}
-                        >
-                            {m.role === 'user'
-                                ? <div style={styles.msgText}>{m.text}</div>
-                                : renderMarkdown(m.text)
-                            }
-                        </div>
-                    ))}
-                    {loading && (
-                        <div style={styles.agentMsg}>
-                            <i className="fa fa-circle-notch fa-spin" /> Thinking…
-                        </div>
-                    )}
-                    {publishStatus === 'publishing' && publishMessage && (
-                        <div style={styles.phaseMsg}>
-                            <i className="fa fa-circle-notch fa-spin" /> {publishMessage}
-                        </div>
-                    )}
-                    {publishStatus === 'success' && ckanUrl && (
-                        <div style={styles.successMsg}>
-                            Published ✓ —{' '}
-                            <a href={ckanUrl} target="_blank" rel="noopener noreferrer">
-                                View on CKAN →
-                            </a>
-                        </div>
-                    )}
-                    {error && (
-                        <div style={styles.errorMsg}>Error: {error}</div>
-                    )}
-                </div>
-
-                <div style={styles.inputRow}>
-                    <textarea
-                        style={styles.textarea}
-                        value={inputText}
-                        onChange={e => this.setState({ inputText: e.target.value })}
-                        onKeyDown={this.handleKeyDown}
-                        placeholder="Type a correction or press Enter to send…"
-                        disabled={inputLocked || loading}
-                        rows={2}
-                    />
-                    <button
-                        className="btn btn-sm btn-default"
-                        onClick={this.handleSend}
-                        disabled={inputLocked || loading || !inputText.trim()}
-                        style={styles.sendBtn}
-                    >
-                        Send
-                    </button>
-                </div>
-
-                <div style={styles.confirmRow}>
-                    {needsConsent && (
-                        <label style={styles.consent}>
-                            <input
-                                type="checkbox"
-                                checked={agreePublic}
-                                onChange={e => this.setState({ agreePublic: e.target.checked })}
-                                disabled={inputLocked || publishStatus === 'publishing'}
-                            />
-                            {' '}Publishing makes this task public: anyone with the CKAN links can open
-                            its map and 3D view and download its outputs, without signing in.
-                        </label>
-                    )}
-                    <button
-                        className="btn btn-sm btn-success"
-                        onClick={this.handleConfirm}
-                        disabled={inputLocked || loading || publishStatus === 'publishing' || (needsConsent && !agreePublic)}
-                    >
-                        {publishStatus === 'publishing'
-                            ? <span><i className="fa fa-circle-notch fa-spin" /> Publishing…</span>
-                            : 'Confirm & Publish'}
-                    </button>
-                    {publishStatus === 'error' && (
-                        <button
-                            className="btn btn-sm btn-warning"
-                            onClick={() => this.setState({ publishStatus: 'idle', inputLocked: false, error: '' })}
-                            style={{ marginLeft: 8 }}
-                        >
-                            Retry
-                        </button>
-                    )}
-                </div>
-            </div>
-            </div>
-        );
-        return ReactDOM.createPortal(modal, document.body);
+    handleClosePanel = () => {
+        this.setState({ panelOpen: false });
     }
 
-    componentDidUpdate(_, prevState) {
+    renderPanel() {
+        const { messages, inputText, publishStatus, publishMessage, ckanUrl, error, loading, inputLocked, agreePublic, ready } = this.state;
+        const needsConsent = !this.props.task.public;
+        const publishing = publishStatus === 'publishing';
+        const confirmable = canConfirm({
+            ready, loading, locked: inputLocked, publishing, needsConsent, agreed: agreePublic,
+        });
+
+        // The core modal (role="dialog", focus kept inside, Esc closes). It sits in
+        // document.body, so clicks in it do not reach the task row behind it.
+        const dialog = (
+            <div onClick={e => e.stopPropagation()}>
+                <FormDialog
+                    show={true}
+                    title={_("Publish to CKAN")}
+                    showFooter={false}
+                    onHide={this.handleClosePanel}
+                    getFormData={() => ({})}
+                    saveAction={() => null}
+                >
+                    <div className="ckan-publish-dialog" tabIndex="-1" ref={el => { this._dialogEl = el; }}>
+                        <div style={styles.chatArea} ref={el => { this._chatArea = el; }} aria-live="polite">
+                            {messages.map((m, i) => (
+                                <div
+                                    key={i}
+                                    style={m.role === 'user' ? styles.userMsg : styles.agentMsg}
+                                >
+                                    {m.role === 'user'
+                                        ? <div style={styles.msgText}>{m.text}</div>
+                                        : renderMarkdown(m.text)
+                                    }
+                                </div>
+                            ))}
+                            {loading && (
+                                <div style={styles.agentMsg}>
+                                    <i className="fa fa-circle-notch fa-spin" /> {_("Thinking…")}
+                                </div>
+                            )}
+                            {publishing && publishMessage && (
+                                <div style={styles.phaseMsg}>
+                                    <i className="fa fa-circle-notch fa-spin" /> {publishMessage}
+                                </div>
+                            )}
+                            {publishStatus === 'success' && ckanUrl && (
+                                <div style={styles.successMsg}>
+                                    {_("Published")} ✓ —{' '}
+                                    <a href={ckanUrl} target="_blank" rel="noopener noreferrer">
+                                        {_("View on CKAN")} →
+                                    </a>
+                                </div>
+                            )}
+                            {error && (
+                                <div className="alert alert-danger" role="alert" style={styles.errorMsg}>{error}</div>
+                            )}
+                        </div>
+
+                        <div style={styles.inputRow}>
+                            <textarea
+                                style={styles.textarea}
+                                value={inputText}
+                                onChange={e => this.setState({ inputText: e.target.value })}
+                                onKeyDown={this.handleKeyDown}
+                                aria-label={_("Your reply")}
+                                placeholder={ready
+                                    ? _("The record is ready. Review it, then confirm below.")
+                                    : _("Type a correction or press Enter to send…")}
+                                disabled={inputLocked || loading || ready}
+                                rows={2}
+                            />
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-secondary"
+                                onClick={this.handleSend}
+                                disabled={inputLocked || loading || ready || !inputText.trim()}
+                                style={styles.sendBtn}
+                            >
+                                {_("Send")}
+                            </button>
+                        </div>
+
+                        <div style={styles.confirmRow}>
+                            {ready && (
+                                <p className="help-block">
+                                    {_("To change the record, close this window and start again.")}
+                                </p>
+                            )}
+                            {needsConsent && (
+                                <label style={styles.consent}>
+                                    <input
+                                        type="checkbox"
+                                        checked={agreePublic}
+                                        onChange={e => this.setState({ agreePublic: e.target.checked })}
+                                        disabled={inputLocked || publishing}
+                                    />
+                                    {' '}{_("Publishing makes this task public: anyone with the CKAN links can open its map and 3D view and download its outputs, without signing in.")}
+                                </label>
+                            )}
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={this.handleConfirm}
+                                disabled={!confirmable}
+                                title={!ready && !publishing ? _("Available when the record is ready") : undefined}
+                            >
+                                {publishing
+                                    ? <span><i className="fa fa-circle-notch fa-spin" /> {_("Publishing…")}</span>
+                                    : _("Confirm & Publish")}
+                            </button>
+                            {publishStatus === 'error' && (
+                                <button
+                                    type="button"
+                                    className="btn btn-sm btn-secondary"
+                                    onClick={() => this.setState({ publishStatus: 'idle', inputLocked: false, error: '' })}
+                                    style={{ marginLeft: 8 }}
+                                >
+                                    {_("Try again")}
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                </FormDialog>
+            </div>
+        );
+        return ReactDOM.createPortal(dialog, document.body);
+    }
+
+    componentDidUpdate(prevProps, prevState) {
         if (prevState.messages.length !== this.state.messages.length && this._chatArea) {
             this._chatArea.scrollTop = this._chatArea.scrollHeight;
         }
+        if (this.state.panelOpen) this._keepFocusInDialog();
+    }
+
+    // A control that turns itself off (Send while the agent answers, or once the record is
+    // ready) takes the keyboard focus with it, and Esc then stops closing the dialog. Put the
+    // focus back on the reply field, or on the dialog itself while the field is off.
+    _keepFocusInDialog() {
+        const box = this._dialogEl;
+        if (!box || box.contains(document.activeElement)) return;
+        if (document.activeElement && document.activeElement !== document.body) return;
+        const reply = box.querySelector('textarea:not([disabled])');
+        (reply || box).focus();
     }
 
     render() {
@@ -381,46 +453,6 @@ export default class CKANPublishPanel extends React.Component {
 const styles = {
     wrapper: {
         display: 'inline-block',
-    },
-    backdrop: {
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        width: '100vw',
-        height: '100vh',
-        background: 'rgba(0,0,0,0.35)',
-        zIndex: 1000000,   // above WebODM navbar (99999) and modal (999999)
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    panel: {
-        position: 'relative',
-        width: 520,
-        maxWidth: '92vw',
-        maxHeight: '85vh',
-        background: '#fff',
-        border: '1px solid #ccc',
-        borderRadius: 6,
-        boxShadow: '0 8px 32px rgba(0,0,0,0.22)',
-        zIndex: 1000001,
-        display: 'flex',
-        flexDirection: 'column',
-    },
-    header: {
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '8px 12px',
-        borderBottom: '1px solid #eee',
-        background: '#f8f8f8',
-        borderRadius: '4px 4px 0 0',
-    },
-    closeBtn: {
-        background: 'none',
-        border: 'none',
-        cursor: 'pointer',
-        fontSize: 16,
     },
     chatArea: {
         flex: 1,

@@ -1,11 +1,11 @@
 import Utils from './Utils';
 import { _, interpolate } from './gettext';
+import { SUPPORT_EMAIL } from './Support';
 
 // Message for "no usable processing nodes" (WS1.3, setup-9). Returns HTML for the form's
 // error area; node labels and URLs are escaped by Utils.html. Researchers are told to ask for
 // help; the administrator's steps stay behind a "For administrators" fold-out.
 
-const SUPPORT_EMAIL = "dso@tacc.utexas.edu";
 
 export function noNodesMessage(nodes){
   const tried = Array.isArray(nodes) && nodes.length > 0
