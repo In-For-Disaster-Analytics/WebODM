@@ -2,7 +2,7 @@
 
 ## Status
 
-**Implementing.** Release 1 deployed to production on 2026-12-04 (PR #82; see Decisions, "Release 1 deployment"). Release 2 deployed on 2026-12-05 (PR #84), with the task lifecycle flag on (see Decisions, "Release 2 deployment"). Release 3 to come. Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
+**Implemented.** Release 1 deployed to production on 2026-12-04 (PR #82; see Decisions, "Release 1 deployment"). Release 2 deployed on 2026-12-05 (PR #84), with the task lifecycle flag on (see Decisions, "Release 2 deployment"). Release 3 deployed on 2026-12-05 (PR #85; see Decisions, "Release 3 deployment"). Every finding in Appendix A is ticked; the work deferred from WS3.1 and the follow-ups are listed under "Release 3 deployment". Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
 review (architect, skeptic, security) of revision 1. Revision 3 regroups the work into as
 few PRs and deploys as possible, at Will's request: three releases, each one PR and one
 deploy. The changes are summarised under Decisions.
@@ -1551,6 +1551,46 @@ Deviations and choices made while building Release 1:
   `SplatsDialog` and `ComputePlanText` (fork-owned) carry no `Fork (UX-nn)` marker; a newer
   queued or running version sits behind the completed head (UX-37, for the release notes).
 
+### 2026-12-05 · Release 3 deployment
+
+- **Shipped early, on Will's word (2026-12-05, "ok push and deploy").** The plan held Release
+  3 until the Release 2 watch ended (2026-12-12) and Will's development-queue run had passed;
+  Will chose to ship it now. Release 3 does not touch the lifecycle code, and the watch
+  continues to 2026-12-12.
+- **Before:** the final full browser check run on `8d8b38fb` had 391 passed and 0 failed. A
+  look-only check on production found nothing queued, running or pending and no active splat
+  run. The `.env` and a database dump were backed up on the host
+  (`~/backups/*-pre-ux-release3-20261205-0412*`).
+- **Deploy.** PR #85 merged as `e7f54ec3`. Production ran `./webodm.sh liveupdate` (a
+  fast-forward from `2365b8fa`, images built, no build errors) and `./webodm.sh restart` at
+  about 04:20 UTC, then cleared the `theme_css` fragment. No migration.
+- **Checks after (look-only):** all containers up; no traceback in the webapp or worker logs;
+  both processing nodes online. The public login page carries the `--wo-` token block with
+  the production Theme values (`--wo-header-bg: #222222`, `--wo-text: #222222`,
+  `--wo-btn-primary: #2c3e50`) and the Roboto preload; `fork.css?v=r3`, `Roboto.css?v=r3`, the
+  Roboto 400 latin file and its licence are served, and `fork.css` has no `--fork-` left. The
+  served bundles contain the Release 3 strings (task list, map and 3D views, the key-handler
+  fix, the terrain hint, the splat cost line). Production rebuilt the CKAN and Upstream
+  plugin bundles from source during the image build, so the bundles built in the audit
+  container are not used there; the served ones contain the new strings.
+- **Release 3 exit criteria.** Every ID in Appendix A is ticked. The theme token spec is
+  implemented and the Theme form warns about pairs below 4.5:1. "Plugins use the tokens" is
+  not met: Will chose the trimmed scope (WS3.1 Q13, Q16), which defers plugin conversion.
+- **Follow-ups (not a further release in this plan):**
+  - WS3.1 deferred scope: plugin colours on `--wo-*` (`ckan`, `embeddings`, `upstream`, then
+    `guidedgcp`), the z-index map, TACC's button layout, removing Inter, TACC's icon set
+    (after a licence and glyph check), the 3D viewer.
+  - Server-side halves: a terrain coverage field (the browser hint knows only UTM 13–15),
+    the CKAN Confirm gate on the server, an asset size field for the Downloads panel.
+  - A11Y-3: an axe sweep of the pages outside the map and 3D views (the ~81 links were not
+    re-measured).
+  - User guide: check it for the renamed and moved controls ("Copy as new task", "Choose
+    settings and start", the "Add data" menu, the Downloads panel, version groups, the
+    Sensors control).
+  - Close #65 and #66 after the watch (2026-12-12) if nothing is stuck in "Cancel requested".
+  - Still owed by Will: a development-queue task with the flag on; the signed-in user guide
+    walk-through; a signed-in look at the changed screens.
+
 ## User feedback / decisions
 
 - 2026-12-04, Will: "I think we should build a plan to fix your audit."
@@ -1610,7 +1650,7 @@ Deviations and choices made while building Release 1:
 
 ## Appendix A · Finding register
 
-IDs are `<area>-<n>`, numbered in the order of the audit page's tables (severity first). Ticked 2026-12-04 at the Release 2 merge: Release 1 (WS0.1 to WS0.4, deployed) and the WS1.x findings (Release 2). WS0.5 and WS0.6 ticked 2026-12-05, when `WO_TASK_LIFECYCLE_V2` was turned on in production. Not yet ticked: view-4 and A11Y-3, whose other half is Release 3 work (WS2.5, WS2.2).
+IDs are `<area>-<n>`, numbered in the order of the audit page's tables (severity first). Ticked 2026-12-04 at the Release 2 merge: Release 1 (WS0.1 to WS0.4, deployed) and the WS1.x findings (Release 2). WS0.5 and WS0.6 ticked 2026-12-05, when `WO_TASK_LIFECYCLE_V2` was turned on in production. view-4, A11Y-3 and the Release 3 findings (WS2.1 to WS2.5, WS3.1) ticked 2026-12-05 at the Release 3 merge (PR #85).
 Evidence: "Local stack" = reproduced on the local audit stack; "Production" = seen on production
 (rows also confirmed there are marked "+ prod"). "Done" is ticked as PRs merge.
 
@@ -1623,11 +1663,11 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 | setup-3 | High | The wizard picks its processing node at random. | Upstream | S | Production | WS0.4 | ☑ |
 | setup-4 | High | Missing HPC access does not stop Start. | Fork | S | Code | WS0.2 | ☑ |
 | setup-5 | Medium | Review shows internal flags. | Fork | S | Local stack + prod | WS1.3 | ☑ |
-| setup-6 | Medium | The 280 px map and the Name and Node fields repeat on every step. | Fork | M | Local stack + prod | WS2.1 | ☐ |
+| setup-6 | Medium | The 280 px map and the Name and Node fields repeat on every step. | Fork | M | Local stack + prod | WS2.1 | ☑ |
 | setup-7 | Medium | Queue limits are hidden. | Fork | S | Code | WS1.3 | ☑ |
-| setup-8 | Medium | A failed create discards the files and choices. | Upstream | S | Local stack | WS2.1 | ☐ |
+| setup-8 | Medium | A failed create discards the files and choices. | Upstream | S | Local stack | WS2.1 | ☑ |
 | setup-9 | Medium | "No usable processing nodes" gives researchers admin instructions | Upstream | S | Local stack | WS1.3 | ☑ |
-| setup-10 | Medium | Allocation wording and gating. | Mixed | M | Code | WS2.1 | ☐ |
+| setup-10 | Medium | Allocation wording and gating. | Mixed | M | Code | WS2.1 | ☑ |
 | setup-11 | Low | The wizard's Cancel is red and sits beside Back and Next | Fork | S | Local stack + prod | WS1.3 | ☑ |
 
 ### Wait (5)
@@ -1664,8 +1704,8 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 | iterate-2 | High | Compute-only changes never reach the restart advice. | Fork | M | Code | WS1.3 | ☑ |
 | iterate-3 | Medium | Every edit takes four steps. | Fork | S | Code | WS1.3 | ☑ |
 | iterate-4 | Medium | The restart advice contradicts its own button. | Fork | S | Code | WS1.3 | ☑ |
-| iterate-5 | Medium | Versions can't be compared (#43), and the newest hides the finished one. | Fork | M–L | Local stack | WS2.1 | ☐ |
-| iterate-6 | Low | Two ideas of a copy | Mixed | S | Code | WS2.1 | ☐ |
+| iterate-5 | Medium | Versions can't be compared (#43), and the newest hides the finished one. | Fork | M–L | Local stack | WS2.1 | ☑ |
+| iterate-6 | Low | Two ideas of a copy | Mixed | S | Code | WS2.1 | ☑ |
 
 ### Guided GCPs (11)
 
@@ -1676,12 +1716,12 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 | gcp-3 | Medium | A draft with no heights is described as a horizontal-only correction. | Fork | S | Production | WS1.6 | ☑ |
 | gcp-4 | Medium | Opening Guided GCPs on the GCP run starts from nothing. | Fork | S | Production | WS1.6 | ☑ |
 | gcp-5 | Medium | Guided GCPs is offered where it can't finish | Fork | S | Local stack + prod | WS1.6 | ☑ |
-| gcp-6 | Medium | The work sits 7,000 px down the page. | Fork | M | Production | WS2.4 | ☐ |
+| gcp-6 | Medium | The work sits 7,000 px down the page. | Fork | M | Production | WS2.4 | ☑ |
 | gcp-7 | Medium | Grey buttons look disabled. | Fork | S | Production | WS1.6 | ☑ |
 | gcp-8 | Medium | The viewer does not take focus. | Fork | S | Production | WS1.6 | ☑ |
 | gcp-9 | Low | Camera dots cover the ground you pick on. | Fork | S | Production | WS1.6 | ☑ |
 | gcp-10 | Low | Point names break mid-word | Fork | S | Production | WS1.6 | ☑ |
-| gcp-11 | Low | Guided GCP feedback appears off screen. | Fork | S | Code | WS2.4 | ☐ |
+| gcp-11 | Low | Guided GCP feedback appears off screen. | Fork | S | Code | WS2.4 | ☑ |
 
 ### View and export (14)
 
@@ -1689,17 +1729,17 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 |---|---|---|---|---|---|---|---|
 | view-1 | High | The main DSM and DTM Export button produces a coloured image, not elevations. | Upstream | S | Code, re-checked + prod | WS1.4 | ☑ |
 | view-2 | High | Two measure tools with the same icon. | Fork | S–M | Local stack + prod | WS1.4 | ☑ |
-| view-3 | High | The layer panel fails with a keyboard or screen reader. | Upstream | M | Code | WS2.2 | ☐ |
-| view-4 | High | Splat training: "Cancel" stops a paid Lonestar6 run in one click, and its cost is never shown before Train. | Fork | S–M | Code + prod | WS0.2 + WS2.5 | ☐ |
+| view-3 | High | The layer panel fails with a keyboard or screen reader. | Upstream | M | Code | WS2.2 | ☑ |
+| view-4 | High | Splat training: "Cancel" stops a paid Lonestar6 run in one click, and its cost is never shown before Train. | Fork | S–M | Code + prod | WS0.2 + WS2.5 | ☑ |
 | view-5 | High | Splat failures vanish and versions are deleted silently. | Fork | S | Code | WS1.7 | ☑ |
-| view-6 | High | The 3D sidebar can't be used from the keyboard | Upstream | M | Code | WS2.2 | ☐ |
-| view-7 | Medium | The top-right corner is overloaded. | Mixed | M | Local stack + prod | WS2.2 | ☐ |
+| view-6 | High | The 3D sidebar can't be used from the keyboard | Upstream | M | Code | WS2.2 | ☑ |
+| view-7 | Medium | The top-right corner is overloaded. | Mixed | M | Local stack + prod | WS2.2 | ☑ |
 | view-8 | Medium | A missing mesh is unexplained (#48) | Upstream | S | Local stack + prod | WS1.4 | ☑ |
-| view-9 | Medium | Downloads are hard to find on the map (#41). | Upstream | M | Code | WS2.2 | ☐ |
+| view-9 | Medium | Downloads are hard to find on the map (#41). | Upstream | M | Code | WS2.2 | ☑ |
 | view-10 | Medium | Fullscreen hides Share, 3D, Snapshot, the opacity slider and the dialogs. | Upstream | S | Inferred | WS1.4 | ☑ |
-| view-11 | Medium | No legend or scale bar. | Upstream | M | Code | WS2.2 | ☐ |
+| view-11 | Medium | No legend or scale bar. | Upstream | M | Code | WS2.2 | ☑ |
 | view-12 | Medium | Surface Model and Terrain Model share one icon | Upstream | S | Local stack + prod | WS1.4 | ☑ |
-| view-13 | Medium | Terrain is unexplained. | Fork | M | Code | WS2.2 | ☐ |
+| view-13 | Medium | Terrain is unexplained. | Fork | M | Code | WS2.2 | ☑ |
 | view-14 | Medium | 3D load failures are silent or crash. | Mixed | S | Code | WS1.4 | ☑ |
 
 ### Share and publish (5)
@@ -1708,9 +1748,9 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 |---|---|---|---|---|---|---|---|
 | share-1 | High | Opening Share makes the task or project public. | Upstream | S–M | Code, re-checked | WS0.1 | ☑ |
 | share-2 | High | CKAN publish makes the task public before it publishes, and never reverts. | Fork | M | Code, re-checked | WS0.1 | ☑ |
-| share-3 | Medium | CKAN Confirm is enabled before the proposal is ready | Fork | M | Code | WS2.3 | ☐ |
-| share-4 | Medium | The Upstream ⚙ appears on every map | Fork | M | Code | WS2.3 | ☐ |
-| share-5 | Low | Shared links lack context. | Fork | S–M | Code | WS2.3 | ☐ |
+| share-3 | Medium | CKAN Confirm is enabled before the proposal is ready | Fork | M | Code | WS2.3 | ☑ |
+| share-4 | Medium | The Upstream ⚙ appears on every map | Fork | M | Code | WS2.3 | ☑ |
+| share-5 | Low | Shared links lack context. | Fork | S–M | Code | WS2.3 | ☑ |
 
 ### Navigation and plugins (7)
 
@@ -1718,7 +1758,7 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 |---|---|---|---|---|---|---|---|
 | nav-1 | High | GCP Interface is a blank page on production. | Fork | S | Production | WS0.3 | ☑ |
 | nav-2 | Medium | Researchers see Processing Nodes and Embeddings. | Mixed | S–M | Local stack | WS1.5 | ☑ |
-| nav-3 | Medium | CKAN and Embeddings dialogs bypass the core modal. | Fork | M | Code | WS2.3 | ☐ |
+| nav-3 | Medium | CKAN and Embeddings dialogs bypass the core modal. | Fork | M | Code | WS2.3 | ☑ |
 | nav-4 | Medium | Error pages don't help. | Upstream | S | Code | WS1.5 | ☑ |
 | nav-5 | Medium | The shared project's "Delete" only hides it | Upstream | S | Local stack | WS1.5 | ☑ |
 | nav-6 | Medium | Two GCP tools, and Diagnostic, for everyone. | Mixed | S | Production | WS1.5 | ☑ |
@@ -1740,9 +1780,9 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 | SEC-10 | Low | `ALLOWED_HOSTS` is `*` (`settings.py:72`) | Upstream | S | Code (security re-review) | WS0.1 | ☑ |
 | A11Y-1 | High | Every page blocks pinch-zoom (`maximum-scale=1`, `base.html:25`) | Upstream | S | Local stack + prod (axe) | WS1.1 | ☑ |
 | A11Y-2 | High | The focus ring is hidden (`a:focus{outline:none}`) | Upstream | S | Code | WS1.1 | ☑ |
-| A11Y-3 | Medium | About 81 `javascript:void(0)` links act as unnamed buttons | Mixed | M | Local stack (axe) | WS1.1 + WS2.2 | ☐ |
+| A11Y-3 | Medium | About 81 `javascript:void(0)` links act as unnamed buttons | Mixed | M | Local stack (axe) | WS1.1 + WS2.2 | ☑ |
 | STYLE-1 | High | Five theme colour pairs fail contrast (secondary buttons 2.56, links 3.15, muted 3.10, success 2.41, warnings 2.05) | Mixed | S | Local stack + prod | WS1.1 | ☑ |
-| STYLE-2 | Medium | No shared style variables: 39 hex colours, 27 font sizes, 34 `!important`, 4 icon systems | Mixed | L | Code | WS3.1 | ☐ |
+| STYLE-2 | Medium | No shared style variables: 39 hex colours, 27 font sizes, 34 `!important`, 4 icon systems | Mixed | L | Code | WS3.1 | ☑ |
 
 ## Appendix B · Workstream index
 
