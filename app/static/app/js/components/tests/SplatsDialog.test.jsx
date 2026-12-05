@@ -146,4 +146,52 @@ describe('<SplatsDialog />', () => {
       window.interpolate = realInterpolate;
     }
   });
+  describe('cost line before Train (WS2.5)', () => {
+    const profiles = [
+      {id: 'gpu-small', label: 'Small A100', queue: 'gpu-a100-small', cores_per_node: 32, memory_mb: 262144, max_minutes: 2880, default: true},
+      {id: 'gpu-dev', label: 'Dev A100', queue: 'gpu-a100-dev', cores_per_node: 32, memory_mb: 262144, max_minutes: 120, default: false},
+      {id: 'odd', label: 'Odd node', queue: 'mystery-queue', cores_per_node: 8, memory_mb: 16384, max_minutes: 600, default: false},
+      {id: 'standard', label: 'Standard GPU node', queue: '', cores_per_node: 0, memory_mb: 0, max_minutes: 0, default: false},
+    ];
+    const open = () => {
+      global.$ = require('jquery');
+      jest.spyOn(global.$, 'ajax').mockImplementation(() => global.$.Deferred().promise());
+      const wrapper = mount(<SplatsDialog task={task} projectId={1} canEdit={true} onClose={() => {}} />);
+      wrapper.setState({checkingShots: false, ls6: {enabled: true, run: null, node_sizes: profiles}});
+      return wrapper;
+    };
+    const realInterpolate = window.interpolate;
+    beforeEach(() => {
+      window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+    });
+    afterEach(() => { window.interpolate = realInterpolate; jest.restoreAllMocks(); });
+
+    it('shows node, limit and SU for the default node size', () => {
+      const wrapper = open();
+      expect(wrapper.find('.splat-cost-line').text()).toBe('Small A100 · ≤ 48 h · up to ~72.0 SU');
+      expect(wrapper.find('.splat-cost-warning').exists()).toBe(false);
+    });
+
+    it('follows the chosen node size', () => {
+      const wrapper = open();
+      wrapper.setState({nodeProfile: 'gpu-dev', train: {...wrapper.state('train'), num_iterations: 1000}});
+      expect(wrapper.find('.splat-cost-line').text()).toBe('Dev A100 · ≤ 2 h · up to ~6.0 SU');
+    });
+
+    it('leaves the SU part out when the queue has no known rate', () => {
+      const wrapper = open();
+      wrapper.setState({nodeProfile: 'odd'});
+      expect(wrapper.find('.splat-cost-line').text()).toBe('Odd node · ≤ 10 h · rate unknown');
+      wrapper.setState({nodeProfile: 'standard'});
+      expect(wrapper.find('.splat-cost-line').text()).toBe('Standard GPU node · rate unknown');
+    });
+
+    it('warns when the estimate exceeds the node size time limit', () => {
+      const wrapper = open();
+      wrapper.setState({nodeProfile: 'gpu-dev', train: {...wrapper.state('train'), num_iterations: 30000, image_size: 3840}});
+      expect(wrapper.find('.splat-cost-warning').text()).toContain('longer than the 2 h limit');
+      wrapper.setState({train: {...wrapper.state('train'), num_iterations: 1000, image_size: 1920}});
+      expect(wrapper.find('.splat-cost-warning').exists()).toBe(false);
+    });
+  });
 });

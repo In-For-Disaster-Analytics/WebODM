@@ -103,6 +103,11 @@ const previousValues = previous => {
   return { queue, nodes, maxMinutes };
 };
 
+// Cost in SU (service units) of `nodes` nodes held for `minutes`, rounded up to 0.1; null when the
+// queue's rate is unknown. The one estimator: the wizard's compute plan and the splat dialog use it.
+const estimateSU = (nodes, minutes, rate) =>
+  Number.isFinite(rate) ? Math.ceil(nodes * (minutes / 60) * rate * 10) / 10 : null;
+
 const roundUpTo = (minutes, step) => Math.ceil(minutes / step) * step;
 
 // The run time to suggest for the quality choice while the factors are uncalibrated (#38): the
@@ -127,6 +132,7 @@ const ComputeRecommender = {
   runtimeFactor,
   uncalibratedMultiplier,
   qualitySuggestion,
+  estimateSU,
 
   // options: { queue, nodes, maxMinutes } — the node's tapis-* option objects (may be undefined)
   // preset: { name, options: [{name, value}] } — supplies pc-quality / fast-orthophoto / no-gpu
@@ -256,7 +262,7 @@ const ComputeRecommender = {
 
     // 8. Cost estimate in SU (service units), rounded up to 0.1.
     const rate = queueInfo && Number.isFinite(queueInfo.suPerNodeHour) ? queueInfo.suPerNodeHour : null;
-    const estimatedSU = rate === null ? null : Math.ceil(nodes * (maxMinutes / 60) * rate * 10) / 10;
+    const estimatedSU = estimateSU(nodes, maxMinutes, rate);
 
     return {
       queue,

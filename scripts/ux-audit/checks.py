@@ -379,6 +379,44 @@ def ws02_splat_stop():
         check('view-4 "Stop training" sends one cancel', len(stops) == 1, stops)
 
 
+# --- WS2.5: splat cost before Train -----------------------------------------
+def ws25_splat_cost():
+    sizes = [
+        {'id': 'gpu-small', 'label': 'Small A100', 'queue': 'gpu-a100-small', 'cores_per_node': 32, 'memory_mb': 262144,
+         'max_minutes': 2880, 'default': True},
+        {'id': 'gpu-dev', 'label': 'Dev A100', 'queue': 'gpu-a100-dev', 'cores_per_node': 32, 'memory_mb': 262144,
+         'max_minutes': 120, 'default': False},
+        {'id': 'odd', 'label': 'Odd node', 'queue': 'mystery-queue', 'cores_per_node': 8, 'memory_mb': 16384,
+         'max_minutes': 600, 'default': False}]
+
+    def runs(route):
+        if route.request.method == 'GET':
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(
+                {'enabled': True, 'run': None, 'runs': [], 'active_run_id': None, 'node_sizes': sizes}))
+        else:
+            route.continue_()
+
+    with browser('researcher') as page:
+        page.route(re.compile(r'/splats/runs(\?.*)?$'), runs)
+        row = open_task(page, 'Ridge north')
+        row.locator('.action-buttons button', has_text='Splats').first.click()
+        page.wait_for_timeout(3000)
+        page.locator('.splat-tabs a', has_text='Train').first.click()
+        line = page.locator('.splat-cost-line')
+        check('view-4 the line shows node, limit and SU',
+              line.inner_text().strip() == 'Small A100 \u00b7 \u2264 48 h \u00b7 up to ~72.0 SU', line.all_inner_texts())
+        check('view-4 no warning for the default balanced run', not page.locator('.splat-cost-warning').is_visible())
+        shot(page, 'ws25-splat-cost', selector='.splats-dialog .modal-dialog', out=OUT_CHECKS)
+        page.locator('.splat-node-size select').select_option('odd')
+        check('view-4 an unknown rate is said, not guessed', 'rate unknown' in line.inner_text(), line.all_inner_texts())
+        page.locator('.splat-node-size select').select_option('gpu-dev')
+        page.locator('.splat-presets button', has_text='Best').click()
+        warning = page.locator('.splat-cost-warning')
+        check('view-4 the Best preset on a 2 h node warns about the limit',
+              warning.is_visible() and 'longer than the 2 h limit' in warning.inner_text(), warning.all_inner_texts())
+        shot(page, 'ws25-splat-cost-warning', selector='.splats-dialog .modal-dialog', out=OUT_CHECKS)
+
+
 # --- WS0.3: frame header ---------------------------------------------------
 
 def _report_frame(frame_options):
@@ -1575,6 +1613,7 @@ GROUPS = {
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
     'ws03': [ws03_report_frame, ws03_ckan_preview],
     'ws04': [ws04_default_node],
+    'ws25': [ws25_splat_cost],
     'ws12': [ws12_failure_advice],
     'ws11': [ws11_zoom, ws11_colours, ws11_focus_ring, ws11_icon_names],
     'ws13': [ws13_new_wizard, ws13_no_nodes, ws13_edit, ws13_edit_full_restart],

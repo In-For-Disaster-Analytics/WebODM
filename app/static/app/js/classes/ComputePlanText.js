@@ -107,6 +107,16 @@ const ComputePlanText = {
     }
   },
 
+  // The splat dialog's line before Train: "Node size · ≤ 48 h · up to ~72.0 SU". Parts that are
+  // not known are left out; an unknown rate says so. The allocation is not named: ClusterODX
+  // charges splat jobs to its own configured allocation, which WebODM is not told.
+  splatCost({ label, maxMinutes, estimatedSU }) {
+    const parts = [label];
+    if (maxMinutes > 0) parts.push(interpolate(_("≤ %(time)s"), { time: hours(maxMinutes) }));
+    parts.push(this.su({ estimatedSU }));
+    return parts.join(" · ");
+  },
+
   su(plan) {
     if (plan.estimatedSU === null || plan.estimatedSU === undefined) return _("rate unknown");
     return interpolate(_("up to ~%(su)s SU"), { su: plan.estimatedSU.toFixed(1) });

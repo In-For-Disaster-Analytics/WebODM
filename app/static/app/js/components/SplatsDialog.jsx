@@ -11,6 +11,9 @@ import Trans from './Trans';
 import ResizeModes from '../classes/ResizeModes';
 import Storage from '../classes/Storage';
 import Utils from '../classes/Utils';
+import ComputeRecommender from '../classes/ComputeRecommender';
+import ComputePlanText from '../classes/ComputePlanText';
+import HpcQueueCatalog from '../classes/HpcQueueCatalog';
 import { _, interpolate } from '../classes/gettext';
 
 const MAX_FILE_SIZE = 128 * 1024 * 1024 * 1024;
@@ -486,6 +489,38 @@ class SplatsDialog extends React.Component {
     </p>;
   }
 
+  // The chosen node size: the selected one, else the server's default, else the first.
+  selectedNodeSize = () => {
+    const sizes = this.nodeSizes();
+    return sizes.find(n => n.id === this.state.nodeProfile) || sizes.find(n => n.default) || sizes[0] || null;
+  }
+
+  // Time limit and cost for the chosen node size, from the node size's queue
+  // (HpcQueueCatalog rate) and its max_minutes. A size with no known queue shows no SU figure.
+  trainCost = () => {
+    const size = this.selectedNodeSize();
+    if (!size) return null;
+    const maxMinutes = parseInt(size.max_minutes, 10) || 0;
+    const info = HpcQueueCatalog.lookup(size.queue);
+    const estimatedSU = info && maxMinutes > 0 ? ComputeRecommender.estimateSU(1, maxMinutes, info.suPerNodeHour) : null;
+    const overLimit = maxMinutes > 0 && this.estimateSeconds() / 60 > maxMinutes;
+    return {label: size.label, maxMinutes, estimatedSU, overLimit};
+  }
+
+  renderTrainCost() {
+    const cost = this.trainCost();
+    if (!cost) return null;
+    return <div className="splat-train-cost">
+      <p className="splat-cost-line" title={_("The most the run can use: its time limit on one node.")}>
+        {ComputePlanText.splatCost(cost)}
+      </p>
+      {cost.overLimit ? <p className="splat-cost-warning text-warning">
+        <i className="fa fa-exclamation-triangle fa-fw"></i> {interpolate(_("This run is estimated at %(time)s, longer than the %(limit)s limit of this node size. It may be stopped before it finishes. Choose a larger node size or a faster quality preset."),
+          {time: this.formatDuration(this.estimateSeconds()), limit: ComputePlanText.hours(cost.maxMinutes)})}
+      </p> : null}
+    </div>;
+  }
+
   nodeSizes = () => {
     return (this.state.ls6 && this.state.ls6.node_sizes) || [];
   }
@@ -833,6 +868,7 @@ class SplatsDialog extends React.Component {
         {canTrain ? this.renderTrainingSettings(active) : null}
         {canTrain && !active ? this.renderMakeActive() : null}
         {canTrain && !active ? this.renderRetentionNotice(ls6.runs) : null}
+        {canTrain && !active ? this.renderTrainCost() : null}
         {canTrain ? <div className="splat-train-actions">
           <button type="button" className="btn btn-primary" onClick={this.handleTrainLs6} disabled={ls6Busy || active}>
             <i className={ls6Busy ? "fa fa-circle-notch fa-spin fa-fw" : "fa fa-bolt fa-fw"}></i> {_("Train on LS6")}
