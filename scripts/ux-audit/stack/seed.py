@@ -301,8 +301,16 @@ def ref(t):
     return {'project': t.project.id, 'task': str(t.id)}
 
 
+# A spare node for the staff node-page checks. Opening /processingnode/<id>/ refreshes the node
+# from its host, which would replace the Lonestar6 node's seeded tapis-* options with the plain
+# NodeODM ones and drop the wizard's Compute step for every later check. This node points at a
+# port nothing listens on, so its page shows "seems to be offline" and changes nothing else.
+spare_node, _ = ProcessingNode.objects.get_or_create(hostname=NODE_HOST, port=3999,
+                                                     defaults={'label': 'spare (page checks)'})
+
 seed = {
     'base': os.environ.get('UX_AUDIT_BASE', ''),
+    'spare_node': spare_node.id,
     'sessions': {u.username: session(u) for u in (researcher, colleague, editor, viewer, other, staff)},
     'tasks': {'ridge_v1': ref(t1), 'ridge_v2': ref(t2), 'running': ref(t3), 'oom': ref(t5),
               'church_no_mesh': ref(t6), 'meadow_v1': ref(tv1), 'meadow_v2': ref(tv2), 'meadow_v3': ref(tv3), 'shared': ref(t7), 'public': ref(t8),

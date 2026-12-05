@@ -951,6 +951,12 @@ def _node_id(page):
     return body[0]['id'] if status == 200 and body else 1
 
 
+def _page_node_id(page):
+    """The node whose page the checks open. Opening a node page refreshes that node from its host,
+    so the checks use the seeded spare node and leave the Lonestar6 node's options alone."""
+    return seed().get('spare_node') or _node_id(page)
+
+
 def ws15_menu():
     for role in ('researcher', 'editor', 'viewer', 'other'):
         with browser(role) as page:
@@ -978,7 +984,7 @@ def ws15_node_pages():
         status, body = api(page, 'GET', '/api/processingnodes/')
         check('nav-2 the node API still answers a researcher with the node the wizard needs',
               status == 200 and isinstance(body, list) and len(body) >= 1, (status, body))
-        node = _node_id(page)
+        node = _page_node_id(page)
         r = page.request.get(base() + '/processingnode/{}/'.format(node), fail_on_status_code=False)
         check('nav-2 a researcher gets a 403 on the node page', r.status == 403, r.status)
         _wizard(page)
@@ -1006,7 +1012,7 @@ def ws15_error_pages():
               and page.locator('.fork-error-page a[href="mailto:dso@tacc.utexas.edu"]').count() == 1)
         check('nav-4 it keeps the sidebar', page.locator('#side-menu').is_visible())
         shot(page, 'ws15-404-signed-in', out=OUT_CHECKS)
-        res = page.goto(base() + '/processingnode/{}/'.format(_node_id(page)), wait_until='networkidle')
+        res = page.goto(base() + '/processingnode/{}/'.format(_page_node_id(page)), wait_until='networkidle')
         check('nav-4 a 403 says the same, with the sidebar',
               res.status == 403 and 'ask the owner to share' in page.locator('.fork-error-page').inner_text()
               and page.locator('#side-menu').is_visible(), res.status)
