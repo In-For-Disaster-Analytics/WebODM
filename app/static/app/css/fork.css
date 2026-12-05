@@ -8,45 +8,45 @@
  */
 
 :root {
-    --fork-link: #3D6ACC;                 /* TACC Core-Styles link blue; links on white: 5.08 (was #3498DB, 3.15) */
-    --fork-link-strong: #003399;          /* TACC Core-Styles main blue; links on tinted boxes: 8.4 or more */
-    --fork-muted: #5F6B76;                /* muted text on white: 5.09 (was #8D8D8D, 3.10) */
-    --fork-warning: #9A5B00;              /* plan warnings on white: 5.06 (was #F39C12, 2.05) */
-    --fork-success: #0E7C66;              /* white on this: 5.13 (was white on #18BC9C, 2.41) */
-    --fork-success-hover: #0B6654;
-    --fork-secondary-bg: #E9EDF0;         /* secondary buttons, tags, badges: 9.33 (was white on #95A5A6, 2.56) */
-    --fork-secondary-bg-hover: #D8DEE3;
-    --fork-secondary-border: #C5CDD3;
-    --fork-secondary-text: #2C3E50;
-    --fork-focus: #3D6ACC;
-    --fork-error: #A12B20;                /* failure text and border on --fork-error-bg: 6.26 */
-    --fork-error-bg: #FBEAE8;
+    --wo-link: #3D6ACC;                 /* TACC Core-Styles link blue; links on white: 5.08 (was #3498DB, 3.15) */
+    --wo-link-strong: #003399;          /* TACC Core-Styles main blue; links on tinted boxes: 8.4 or more */
+    --wo-muted: #5F6B76;                /* muted text on white: 5.09 (was #8D8D8D, 3.10) */
+    --wo-warning: #9A5B00;              /* plan warnings on white: 5.06 (was #F39C12, 2.05) */
+    --wo-success: #0E7C66;              /* white on this: 5.13 (was white on #18BC9C, 2.41) */
+    --wo-success-hover: #0B6654;
+    --wo-btn-default-bg: #E9EDF0;         /* secondary buttons, tags, badges: 9.33 (was white on #95A5A6, 2.56) */
+    --wo-btn-default-bg-hover: #D8DEE3;
+    --wo-btn-default-border: #C5CDD3;
+    --wo-btn-default-text: #2C3E50;
+    --wo-focus: #3D6ACC;
+    --wo-error: #A12B20;                /* failure text and border on --wo-error-bg: 6.26 */
+    --wo-error-bg: #FBEAE8;
 }
 
 /* Links */
 a, a:hover, a:focus {
-    color: var(--fork-link);
+    color: var(--wo-link);
 }
 .leaflet-popup-content-wrapper a {
-    color: var(--fork-link) !important;
+    color: var(--wo-link) !important;
 }
 
 /* On tinted boxes the link blue drops below 4.5:1 (4.2 on Bootstrap's alert colours), so
    links there use TACC's main blue. */
 .alert a:not(.btn), .view-notice a, .fork-about-help a,
 .pagination li > a:hover, .pagination li > a:focus {
-    color: var(--fork-link-strong);
+    color: var(--wo-link-strong);
 }
 
 /* Muted text (the theme dims it with opacity, which lowers the contrast further) */
 .text-muted {
-    color: var(--fork-muted);
+    color: var(--wo-muted);
     opacity: 1;
 }
 
 /* Muted wording the wizard dims with opacity (review summary labels) */
 .task-wizard .wizard-review dl dt {
-    color: var(--fork-muted);
+    color: var(--wo-muted);
     opacity: 1;
 }
 
@@ -58,7 +58,7 @@ p a:not(.btn), .alert a:not(.btn), .help-block a, .project-list-item .project-li
 
 /* Plan warnings */
 .text-warning {
-    color: var(--fork-warning);
+    color: var(--wo-warning);
 }
 
 /* Secondary buttons, tags and version badges */
@@ -72,41 +72,41 @@ p a:not(.btn), .alert a:not(.btn), .help-block a, .project-list-item .project-li
 .pagination > .active > a:hover, .pagination > .active > span:hover,
 .pagination > .active > a:focus, .pagination > .active > span:focus,
 .pagination li > a:hover, .pagination li > a:focus {
-    background-color: var(--fork-secondary-bg);
-    border-color: var(--fork-secondary-border);
-    color: var(--fork-secondary-text);
+    background-color: var(--wo-btn-default-bg);
+    border-color: var(--wo-btn-default-border);
+    color: var(--wo-btn-default-text);
 }
 .btn-default:hover, .open > .dropdown-toggle.btn-default:hover,
 .btn-default:active, .open > .dropdown-toggle.btn-default:active,
 .btn-default:focus, .open > .dropdown-toggle.btn-default:focus {
-    background-color: var(--fork-secondary-bg-hover);
-    border-color: var(--fork-secondary-border);
+    background-color: var(--wo-btn-default-bg-hover);
+    border-color: var(--wo-btn-default-border);
 }
 .tag-badge a, .tag-badge a:hover {
-    color: var(--fork-secondary-text);
+    color: var(--wo-btn-default-text);
 }
 .leaflet-bar a.selected {
-    background-color: var(--fork-secondary-text) !important;
+    background-color: var(--wo-btn-default-text) !important;
     color: #fff !important;
 }
 
 /* Success buttons and the "Recommended" badge */
 .btn-success, .btn-success:active, .btn-success.active, .open > .dropdown-toggle.btn-success,
 .label-success {
-    background-color: var(--fork-success);
-    border-color: var(--fork-success);
+    background-color: var(--wo-success);
+    border-color: var(--wo-success);
     color: #fff;
 }
 .btn-success:hover, .btn-success:focus, .btn-success:active:hover,
 .open > .dropdown-toggle.btn-success:hover, .open > .dropdown-toggle.btn-success:focus {
-    background-color: var(--fork-success-hover);
-    border-color: var(--fork-success-hover);
+    background-color: var(--wo-success-hover);
+    border-color: var(--wo-success-hover);
     color: #fff;
 }
 
 /* Progress fill (the bar already prints its percentage) */
 .progress-bar-success {
-    background-color: var(--fork-success);
+    background-color: var(--wo-success);
 }
 
 /*
@@ -119,7 +119,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 textarea:focus-visible, summary:focus-visible,
 [role="button"]:focus-visible, [tabindex]:focus-visible, .btn:focus-visible,
 a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus-visible {
-    outline: 3px solid var(--fork-focus);
+    outline: 3px solid var(--wo-focus);
     outline-offset: 2px;
     box-shadow: 0 0 0 2px #fff;
 }
@@ -136,7 +136,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .task-failure-advice .task-warning > i {
     margin-top: 3px;
-    color: var(--fork-warning);
+    color: var(--wo-warning);
 }
 .task-failure-advice .failure-body {
     flex: 1;
@@ -173,7 +173,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 /* Quality warning and the recommended alternative (setup-2, iterate-1). */
 .task-wizard .output-options-step .quality-warning,
 .task-wizard .compute-plan-step .plan-alternative {
-    color: var(--fork-warning);
+    color: var(--wo-warning);
     margin: 6px 0 10px;
 }
 .task-wizard .compute-plan-step .plan-alternative a {
@@ -183,7 +183,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .alert .no-nodes-admin summary {
     display: list-item;   /* Bootstrap's `summary {display:block}` hides the disclosure arrow */
     cursor: pointer;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 
 /* WS1.4 — outputs and viewers */
@@ -197,9 +197,9 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     z-index: 1000;
     max-width: min(560px, 90%);
     margin: 0;
-    color: var(--fork-secondary-text);
-    background-color: var(--fork-secondary-bg);
-    border-color: var(--fork-secondary-border);
+    color: var(--wo-btn-default-text);
+    background-color: var(--wo-btn-default-bg);
+    border-color: var(--wo-btn-default-border);
 }
 
 /* The disabled "Textured model: not produced" option reads as unavailable, not as a button */
@@ -232,9 +232,9 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .fork-about-help {
     padding: 12px 16px;
-    border: 1px solid var(--fork-secondary-border);
-    background: var(--fork-secondary-bg);
-    color: var(--fork-secondary-text);
+    border: 1px solid var(--wo-btn-default-border);
+    background: var(--wo-btn-default-bg);
+    color: var(--wo-btn-default-text);
 }
 .fork-about-help h3 {
     margin-top: 0;
@@ -268,22 +268,22 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     height: 6px;
     margin-top: 2px;
     border-radius: 3px;
-    background: var(--fork-secondary-bg);
+    background: var(--wo-btn-default-bg);
     overflow: hidden;
 }
 .fork-status-bar > span {
     display: block;
     height: 100%;
-    background: var(--fork-success);
+    background: var(--wo-success);
 }
 .fork-status-updated,
 .fork-status-line {
     margin-top: 2px;
     font-size: 80%;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .fork-status-updated.stale {
-    color: var(--fork-warning);
+    color: var(--wo-warning);
     font-weight: bold;
 }
 .fork-status-secondary {
@@ -315,7 +315,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .fork-hpc-access-help {
     margin-top: 24px;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .hpc-access-checklist {
     margin: 16px 0;
@@ -326,7 +326,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     gap: 12px;
     padding: 12px 16px;
     margin-bottom: 8px;
-    border: 1px solid var(--fork-secondary-border);
+    border: 1px solid var(--wo-btn-default-border);
     background: #fff;
 }
 .hpc-access-row-body {
@@ -349,24 +349,24 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     margin-left: 8px;
     font-size: 13px;
     font-weight: 600;
-    color: var(--fork-secondary-text);
+    color: var(--wo-btn-default-text);
 }
 .hpc-access-row-ready .hpc-access-icon,
 .hpc-access-system-ready i,
 .hpc-access-success {
-    color: var(--fork-success);
+    color: var(--wo-success);
 }
 .hpc-access-row-action .hpc-access-icon,
 .hpc-access-system-action i {
-    color: var(--fork-warning);
+    color: var(--wo-warning);
 }
 .hpc-access-row-unavailable .hpc-access-icon {
-    color: var(--fork-error);
+    color: var(--wo-error);
 }
 .hpc-access-row-unknown .hpc-access-icon,
 .hpc-access-system-unknown i,
 .hpc-access-row-checking .hpc-access-icon {
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .hpc-access-systems li,
 .hpc-access-allocations li {
@@ -377,11 +377,11 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .hpc-access-recent {
     margin-left: 8px;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .hpc-access-status .btn:focus,
 .hpc-access-status a:focus {
-    outline: 3px solid var(--fork-focus);
+    outline: 3px solid var(--wo-focus);
     outline-offset: 2px;
 }
 
@@ -398,16 +398,16 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .task-wizard .wizard-blocked {
     margin-top: 6px;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .task-wizard .wizard-upload-note {
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 /* What changed between two versions */
 .task-version-diff {
     margin: 2px 0 6px 24px;
     padding: 4px 10px;
-    border-left: 2px solid var(--fork-secondary-border);
+    border-left: 2px solid var(--wo-btn-default-border);
     font-size: 90%;
 }
 .task-version-diff ul {
@@ -431,16 +431,16 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     margin: 4px 0 8px;
 }
 .sharePopup .share-ckan-link a:focus {
-    outline: 3px solid var(--fork-focus);
+    outline: 3px solid var(--wo-focus);
     outline-offset: 2px;
 }
 /* The CKAN publish dialog sits in the core modal; its reply field and Confirm stay in view (share-3, nav-3) */
 .ckan-publish-dialog .help-block {
-    color: var(--fork-muted);
+    color: var(--wo-muted);
     margin: 0 0 6px;
 }
 .ckan-publish-dialog .btn:focus {
-    outline: 3px solid var(--fork-focus);
+    outline: 3px solid var(--wo-focus);
     outline-offset: 2px;
 }
 .ckan-publish-dialog:focus {
@@ -488,7 +488,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .downloads-panel a:focus-visible,
 #potree_menu [role="button"]:focus-visible,
 #potree_quick_buttons [role="button"]:focus-visible {
-    outline: 3px solid var(--fork-focus);
+    outline: 3px solid var(--wo-focus);
     outline-offset: 2px;
 }
 #potree_menu [role="button"] {
@@ -524,8 +524,8 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     padding: 4px;
     list-style: none;
     background: #fff;
-    color: var(--fork-secondary-text);
-    border: 1px solid var(--fork-secondary-border);
+    color: var(--wo-btn-default-text);
+    border: 1px solid var(--wo-btn-default-border);
     border-radius: 4px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
@@ -543,7 +543,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     cursor: pointer;
 }
 .leaflet-control-add-data .add-data-item:hover {
-    background-color: var(--fork-secondary-bg);
+    background-color: var(--wo-btn-default-bg);
 }
 .leaflet-control-add-data .add-data-item-name,
 .leaflet-control-add-data .add-data-item-hint {
@@ -555,7 +555,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .leaflet-control-add-data .add-data-item-hint,
 .leaflet-control-add-data .add-data-note {
     font-size: 12px;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .leaflet-control-add-data .add-data-note {
     padding: 4px 8px 2px;
@@ -580,7 +580,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     padding: 6px 8px;
     border-radius: 4px;
     background: rgba(255, 255, 255, 0.92);
-    color: var(--fork-secondary-text);
+    color: var(--wo-btn-default-text);
     font-size: 12px;
 }
 .map-legend .map-legend-entry + .map-legend-entry {
@@ -595,14 +595,14 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .map-legend .map-legend-ramp {
     height: 10px;
     margin: 2px 0;
-    border: 1px solid var(--fork-secondary-border);
+    border: 1px solid var(--wo-btn-default-border);
 }
 .map-legend .map-legend-values {
     display: flex;
     justify-content: space-between;
 }
 .leaflet-control-scale-line {
-    color: var(--fork-secondary-text);
+    color: var(--wo-btn-default-text);
 }
 
 /* Downloads panel (DownloadsPanel.jsx, view-9) */
@@ -623,8 +623,8 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     overflow-y: auto;
     text-align: left;
     background: #fff;
-    color: var(--fork-secondary-text);
-    border: 1px solid var(--fork-secondary-border);
+    color: var(--wo-btn-default-text);
+    border: 1px solid var(--wo-btn-default-border);
     border-radius: 4px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
@@ -632,7 +632,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     margin: 8px 0 4px;
     font-size: 13px;
     font-weight: bold;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .downloads-panel .downloads-group ul {
     margin: 0;
@@ -646,7 +646,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     padding: 2px 0;
 }
 .downloads-panel .downloads-item-missing {
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .downloads-panel .downloads-item-hint {
     margin: 0 0 4px 22px;

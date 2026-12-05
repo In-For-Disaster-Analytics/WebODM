@@ -207,15 +207,15 @@
     margin-left: 6px;
     font-weight: normal;
     vertical-align: middle;
-    background-color: var(--fork-error-bg);
-    color: var(--fork-error);
-    border: 1px solid var(--fork-error);
-    a{ color: var(--fork-error); text-decoration: none; }
+    background-color: var(--wo-error-bg);
+    color: var(--wo-error);
+    border: 1px solid var(--wo-error);
+    a{ color: var(--wo-error); text-decoration: none; }
     .splat-failed-dismiss{
         background: none;
         border: 0;
         padding: 0 0 0 4px;
-        color: var(--fork-error);
+        color: var(--wo-error);
         cursor: pointer;
     }
 }

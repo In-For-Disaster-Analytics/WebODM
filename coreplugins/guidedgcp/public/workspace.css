@@ -129,14 +129,14 @@
 /* Buttons: the fork stylesheet (fork.css) already fixes the grey default and green success
    buttons site-wide; Apply to task uses the warning button, which the theme leaves white on orange. */
 .guided-gcp .btn-warning, .guided-gcp .btn-warning:hover, .guided-gcp .btn-warning:focus, .guided-gcp .btn-warning:active {
-    background-color: var(--fork-warning, #9a5b00); border-color: var(--fork-warning, #9a5b00); color: #fff;
+    background-color: var(--wo-warning, #9a5b00); border-color: var(--wo-warning, #9a5b00); color: #fff;
 }
 .guided-gcp .btn-warning:hover, .guided-gcp .btn-warning:focus { filter: brightness(.9); }
 .guided-gcp .btn-default, .gcp-viewer .btn-default {
-    background-color: var(--fork-secondary-bg, #e9edf0); border-color: var(--fork-secondary-border, #c5cdd3); color: var(--fork-secondary-text, #2c3e50);
+    background-color: var(--wo-btn-default-bg, #e9edf0); border-color: var(--wo-btn-default-border, #c5cdd3); color: var(--wo-btn-default-text, #2c3e50);
 }
-.guided-gcp .btn-default:hover, .gcp-viewer .btn-default:hover { background-color: var(--fork-secondary-bg-hover, #d8dee3); }
-.gcp-viewer .btn-success { background-color: var(--fork-success, #0e7c66); border-color: var(--fork-success, #0e7c66); color: #fff; }
+.guided-gcp .btn-default:hover, .gcp-viewer .btn-default:hover { background-color: var(--wo-btn-default-bg-hover, #d8dee3); }
+.gcp-viewer .btn-success { background-color: var(--wo-success, #0e7c66); border-color: var(--wo-success, #0e7c66); color: #fff; }
 .gcp-viewer :focus-visible { outline: 3px solid #8fd9ff; outline-offset: 2px; }
 .gcp-viewer:focus { outline: none; }
 

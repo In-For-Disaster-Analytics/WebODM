@@ -1118,7 +1118,7 @@ the workstream's issue on the fork.
   `splatFailedRun` state, three lines in `probeSplatRun`, the `splatFailedChip()` method and
   one call next to `splatRunChip()`, each marked `Fork (UX-17, view-5)`. The storage lives in
   the fork module `classes/SplatFailure.js`; the styles are in `css/TaskListItem.scss` and
-  the `--fork-error*` properties in `app/static/app/css/fork.css`. The poll
+  the `--wo-error*` properties in `app/static/app/css/fork.css`. The poll
   (`GET .../splats/runs?active=1`, fork code in `app/api/splats.py`) returns `failed_run`.
 - **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/SplatFailure.js](../../app/static/app/js/classes/SplatFailure.js), [app/api/splats.py](../../app/api/splats.py), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
 - **Upgrade checks:** After a failed run, the chip appears next to the task name; its X hides
