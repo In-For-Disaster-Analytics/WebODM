@@ -1446,7 +1446,11 @@ Deviations and choices made while building Release 1:
   exists", which is harmless, as before. `/hpc-access/` sends signed-out visitors to sign in,
   the bundles link to the user guide, and the webapp and worker logs have no tracebacks.
 - **Theme.** The Theme colours were exported first (a backup on the host). The link colour
-  (`tertiary`) changed from #3498DB to #3D6ACC, and the sign-in page now uses it.
+  (`tertiary`) changed from #3498DB to #3D6ACC. Correction (2026-12-05, found while drafting
+  the WS3.1 spec): nothing changed on screen. The Theme CSS uses `tertiary` only for links,
+  `.progress-bar-success` and map popup links, and `fork.css` loads after it and overrides
+  all three, so core links have shown #3D6ACC since the Release 2 deploy. The record now
+  matches what renders. WS3.1 decides what `tertiary` drives (its Q2).
 - **Lifecycle flag (rollout step 6).** A second look-only check found nothing queued, running
   or pending. `WO_TASK_LIFECYCLE_V2=YES` was added to `.env`, and production restarted at
   about 02:17 UTC. Both the webapp and the worker read YES.
