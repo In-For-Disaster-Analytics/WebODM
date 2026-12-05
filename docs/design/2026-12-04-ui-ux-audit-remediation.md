@@ -1031,8 +1031,8 @@ Proposed answers come from the reviews. Will decides.
    - allocations: `https://tacc.utexas.edu/use-tacc/allocations/`;
    - task options: `https://docs.opendronemap.org/arguments/`.
 6. **Upstream PRs.** Resolved (Will, 2026-12-04): none to official WebODM.
-7. **Upstream merge timing.** Is an upstream WebODM merge planned soon? If so, WS3.1 may
-   wait for it and become a fourth release.
+7. **Upstream merge timing.** Resolved (Will, 2026-12-05): no upstream merge soon, so WS3.1
+   ships in Release 3, as the merge rehearsal recommended.
 8. **Who builds.** Resolved (Will, 2026-12-04): Claude builds all three releases.
 9. **Task notifications.** Resolved (Will, 2026-12-04): no email; the tab title and a browser
    notification only.
@@ -1459,6 +1459,27 @@ Deviations and choices made while building Release 1:
   - a real task on the development queue in a signed-in session, with the flag on;
   - the signed-in walk-through of the user guide;
   - a signed-in, look-only check of the changed screens.
+
+### 2026-12-05 · Release 3 started
+
+- **Approved by Will (2026-12-05, "i approve").** Release 2's workstream issues #67 to #75
+  are closed with a pointer to PR #84. #65 and #66 (WS0.5, WS0.6) stay open until the
+  lifecycle watch ends on 2026-12-12. Release 3 starts now. WS3.1 ships in it (Open
+  question 7).
+- **How it is built.** As in Release 2: one worktree and one local commit per workstream
+  (`ux/r3-ws21` to `ux/r3-ws25`, from `ux/release-3`), each with its own audit stack, then
+  cherry-picked onto `ux/release-3`. WS3.1 is Major, so its spec,
+  `docs/design/2026-12-05-theme-tokens.md`, needs Will's approval before any code, and it is
+  built after the WS2.x commits land, because it touches every stylesheet.
+- **UX ids reserved:** WS2.1 UX-37 to UX-40; WS2.2 UX-41 to UX-45; WS2.3 UX-46 to UX-48;
+  WS2.4 UX-49; WS2.5 UX-50.
+- **The six items deferred from Release 2's QA are assigned:**
+  - WS2.1: the unused `TaskListItem` state, the "safer first try" line, and
+    `max-concurrency` in the Review summary;
+  - WS2.2: `Toggle` as a real button, and the `ViewNotice` reset;
+  - WS2.3: one `SUPPORT_EMAIL` constant.
+- **Release 3 ships only after** the Release 2 watch ends (2026-12-12) and Will's run on the
+  development queue has passed.
 
 ## User feedback / decisions
 
