@@ -75,6 +75,9 @@ describe('<TaskFailureAdvice /> (fork UX-03, WS1.2)', () => {
     mockTail(['nothing recognisable']);
     const w = shallow(<TaskFailureAdvice task={task} optionsDocsLink="https://docs.opendronemap.org/arguments/" />);
     expect(w.find('.failure-summary').text()).toMatch(/code 1/);
-    expect(w.find('.failure-links a').prop('href')).toBe('https://docs.opendronemap.org/arguments/');
+    const hrefs = w.find('.failure-links a').map(a => a.prop('href'));
+    expect(hrefs[0]).toBe('https://docs.opendronemap.org/arguments/');
+    // and the user guide's failure page, last
+    expect(hrefs[hrefs.length - 1]).toBe('https://in-for-disaster-analytics.github.io/WEBODM_USERGUIDE/when-a-run-fails/');
   });
 });

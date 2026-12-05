@@ -115,8 +115,8 @@ describe('FailureAdvice.adviceFor', () => {
       expect(step(CLASS.TIME_LIMIT, '')).toMatch(/more run time, or choose the normal queue/);
     });
   });
-  it('has no user guide link until the guide exists', () => {
-    expect(USER_GUIDE_FAILURES_URL).toBe('');
+  it('links the user guide\'s failure page', () => {
+    expect(USER_GUIDE_FAILURES_URL).toBe('https://in-for-disaster-analytics.github.io/WEBODM_USERGUIDE/when-a-run-fails/');
   });
 });
 

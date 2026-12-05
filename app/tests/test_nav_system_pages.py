@@ -89,11 +89,18 @@ class TestMenus(NavTestCase):
             self.assertIn('href="/hpc-access/"><i class="fa fa-server fa-fw"></i> HPC access', html, user.username)
             self.assertIn('Help</a>', html, user.username)
 
-    def test_help_opens_the_about_page_support_section_until_there_is_a_guide(self):
-        self.assertEqual(fork_nav.USER_GUIDE_URL, '')
-        self.assertEqual(fork_nav.help_url(), '/about/#help')
-        html = self.get(self.researcher, '/about/').content.decode()
-        self.assertIn('href="/about/#help"', html)
+    def test_help_opens_the_about_page_support_section_without_a_guide(self):
+        original = fork_nav.USER_GUIDE_URL
+        fork_nav.USER_GUIDE_URL = ''
+        try:
+            self.assertEqual(fork_nav.help_url(), '/about/#help')
+            html = self.get(self.researcher, '/about/').content.decode()
+            self.assertIn('href="/about/#help"', html)
+        finally:
+            fork_nav.USER_GUIDE_URL = original
+
+    def test_help_opens_the_published_guide(self):
+        self.assertEqual(fork_nav.help_url(), 'https://in-for-disaster-analytics.github.io/WEBODM_USERGUIDE/')
 
     def test_help_opens_the_guide_when_one_is_set(self):
         original = fork_nav.USER_GUIDE_URL
@@ -181,7 +188,7 @@ class TestHpcAccessPage(NavTestCase):
             self.assertIn('data-username="{}"'.format(user.username), html, user.username)
             self.assertIn('Lonestar6', html)
             self.assertIn('mailto:dso@tacc.utexas.edu', html)
-            self.assertIn('href="/about/#help"', html)
+            self.assertIn('href="https://in-for-disaster-analytics.github.io/WEBODM_USERGUIDE/">WebODM user guide</a>', html)
             self.assertIn('id="side-menu"', html)
 
     def test_the_sidebar_entry_points_at_the_page(self):

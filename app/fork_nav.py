@@ -6,9 +6,9 @@ Kept out of the upstream templates and views so those only carry small call site
 
 SUPPORT_EMAIL = 'dso@tacc.utexas.edu'
 
-# The WebODM user guide (WS1.9) does not exist yet. Set this to its address and the Help
-# entry opens it; while it is empty, Help opens the support section of the About page.
-USER_GUIDE_URL = ''
+# The WebODM user guide (WS1.9, repo In-For-Disaster-Analytics/WEBODM_USERGUIDE). The Help
+# entry opens it; set it to '' and Help opens the support section of the About page instead.
+USER_GUIDE_URL = 'https://in-for-disaster-analytics.github.io/WEBODM_USERGUIDE/'
 ABOUT_HELP_URL = '/about/#help'
 
 # The HPC access status page (app/views/fork_hpc_access.py).

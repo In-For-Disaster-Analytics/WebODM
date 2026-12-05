@@ -9,9 +9,9 @@ import TaskCancel from './TaskCancel';
 export const SUPPORT_EMAIL = 'dso@tacc.utexas.edu';
 export const LS6_DOCS_URL = 'https://docs.tacc.utexas.edu/hpc/lonestar6/';
 export const ALLOCATIONS_URL = 'https://tacc.utexas.edu/use-tacc/allocations/';
-// The WebODM user guide (WS1.9) does not exist yet. Set this to its "when a task fails"
-// page and the advice block links to it; while it is empty, no link is shown.
-export const USER_GUIDE_FAILURES_URL = '';
+// The WebODM user guide's "When a run fails" page (WS1.9). The advice block links to it;
+// set it to '' and no link is shown.
+export const USER_GUIDE_FAILURES_URL = 'https://in-for-disaster-analytics.github.io/WEBODM_USERGUIDE/when-a-run-fails/';
 
 const CLASS = {
   CREDENTIALS: 'credentials',
