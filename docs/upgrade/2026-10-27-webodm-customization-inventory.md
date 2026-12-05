@@ -110,6 +110,8 @@ Navigation (stable IDs):
 - [UX-46 — Share links: the map view and the CKAN record](#ux-46)
 - [UX-47 — Publishing and plugin dialogs: CKAN, Upstream, Embeddings](#ux-47)
 - [UX-48 — One support address constant](#ux-48)
+- [UX-49 — Theme-derived `--wo-*` token block in the base template](#ux-49)
+- [UX-50 — Theme admin: contrast warning on save](#ux-50)
 
 <a id="auth-01"></a>
 
@@ -1870,6 +1872,54 @@ the workstream's issue on the fork.
   constants only.
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-49"></a>
+
+### UX-49 — Theme-derived `--wo-*` token block in the base template
+
+- **State:** Present (Release 3, WS3.1 phase A).
+- **What it does:** Every page that extends `app/base.html` gets one `:root` block of ten CSS
+  custom properties taken from the Theme record: `--wo-text`, `--wo-bg`, `--wo-btn-primary`,
+  `--wo-header-bg`, `--wo-header-text`, `--wo-border`, `--wo-panel`, `--wo-notice-success`,
+  `--wo-notice-failed`, `--wo-dialog-warning`. Each value is written as `#rrggbb`. A stored
+  value that is not a colour gives that field's model default; a missing `SETTINGS` or theme
+  gives the model default and a logged warning. The fixed tokens (links, muted, danger,
+  on-accent, focus, error, spacing and text scales, font) live in `fork.css`; no `--wo-*`
+  name is defined in both places. Nothing in phase A reads the Theme tokens yet, so the look
+  is unchanged.
+- **Why:** Audit finding STYLE-2 (no shared style variables); spec
+  `docs/design/2026-12-05-theme-tokens.md`.
+- **How:** Upstream file `app/templates/app/base.html`: one `<style>` with an `{% include %}`
+  placed after the `{% endcache %}` of the `theme_css` block, not inside it, so a fallback
+  value is never cached; marked `Fork (UX-49, STYLE-2)`. Fork files: the tag
+  `app/templatetags/wo_tokens.py`, the template `app/templates/app/wo_theme_tokens.css`, the
+  pure helpers `app/theme_contrast.py`, and the token block in `app/static/app/css/fork.css`.
+  `theme.css` is untouched.
+- **Source:** [app/templates/app/base.html](../../app/templates/app/base.html), [app/templatetags/wo_tokens.py](../../app/templatetags/wo_tokens.py), [app/templates/app/wo_theme_tokens.css](../../app/templates/app/wo_theme_tokens.css), [app/theme_contrast.py](../../app/theme_contrast.py), [app/static/app/css/fork.css](../../app/static/app/css/fork.css), [app/tests/test_theme_render.py](../../app/tests/test_theme_render.py)
+- **Upgrade checks:** The include is still after the `theme_css` `{% endcache %}`; run
+  `app.tests.test_theme`, `app.tests.test_theme_render` and the Jest suite
+  `ForkStylesheets` (one definition per token, every read defined, fallbacks, no `rem`).
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-50"></a>
+
+### UX-50 — Theme admin: contrast warning on save
+
+- **State:** Present (Release 3, WS3.1 phase A).
+- **What it does:** Saving a Theme in the admin shows one warning for each text/background
+  pair that renders and is below 4.5:1 (primary on secondary, white on button primary, header
+  text on header background, primary on highlight, success and failed). The save is never
+  blocked. Tertiary, Button Default and Button Danger are not checked.
+- **Why:** Audit finding STYLE-1: five Theme colour pairs failed 4.5:1 and nothing in the form
+  said so.
+- **How:** Upstream file `app/admin.py`: the `ThemeAdmin.save_model` override (about 4 lines)
+  and one import, each marked `Fork (UX-50, STYLE-1)`. The maths is in the fork module
+  `app/theme_contrast.py`.
+- **Source:** [app/admin.py](../../app/admin.py), [app/theme_contrast.py](../../app/theme_contrast.py), [app/tests/test_theme.py](../../app/tests/test_theme.py), [app/tests/test_theme_contrast.py](../../app/tests/test_theme_contrast.py)
+- **Upgrade checks:** Run `app.tests.test_theme` (`TestThemeAdminWarning`) and
+  `app.tests.test_theme_contrast`. If upstream adds its own `ThemeAdmin.save_model`, call
+  `super()` first and keep the loop.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -1918,3 +1968,4 @@ the workstream's issue on the fork.
 - 2026-12-05: Added UX-37 (task versions), UX-38 (failed create keeps the wizard; staged imports use it) and UX-39 (wizard header, allocation wording, Review); UX-03 loses the unused `checkForCommonErrors` state; UX-04's allocation messages say "TACC" (WS2.1).
 - 2026-12-05: Added UX-46 (share links: map view and CKAN record), UX-47 (publishing and plugin dialogs, with the `FormDialog` role) and UX-48 (one support address constant); extended UX-01 (SharePopup) and UX-25 (500 page) (WS2.3).
 - 2026-12-05: Added UX-41 to UX-45 and extended UX-06, UX-07 and UX-21 for map and 3D usability: keyboard layer panel and toggles, sidebar buttons in the 3D view, void-link buttons, one "Add data" menu, analysis toolbar, Downloads panel, scale bar, legend and snapshot contents (WS2.2).
+- 2026-12-05: Added UX-49 (Theme-derived `--wo-*` token block in `base.html`) and UX-50 (Theme admin contrast warning); `--fork-*` custom properties renamed to `--wo-*` (WS3.1 phase A).
