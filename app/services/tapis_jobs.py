@@ -298,3 +298,19 @@ def reset_create_attempts(task):
     """Clears the counter (back to null, as for a task never submitted)."""
     Task.objects.filter(pk=task.pk).update(create_attempts=None)
     task.create_attempts = None
+
+
+# The submission could not be confirmed (Fork, UX-34, spec section E): the create request got no
+# usable answer, so a Tapis job may exist that WebODM has no id for. ``Task.create_unconfirmed_at``
+# holds the task: the loop never submits it again while the column is set.
+
+def mark_create_unconfirmed(task):
+    """Holds the task as UNCONFIRMED: no second submit while the first may exist. Writes only that column."""
+    now = timezone.now()
+    Task.objects.filter(pk=task.pk).update(create_unconfirmed_at=now)
+    task.create_unconfirmed_at = now
+
+
+def is_create_unconfirmed(task):
+    """True while the task is held as UNCONFIRMED (read from the database)."""
+    return Task.objects.filter(pk=task.pk, create_unconfirmed_at__isnull=False).exists()

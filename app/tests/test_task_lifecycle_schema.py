@@ -27,6 +27,7 @@ class TestTaskLifecycleFields(BootTestCase):
         task = Task.objects.get(pk=self.task.pk)
         self.assertIsNone(task.tapis_job_id)
         self.assertIsNone(task.create_attempts)
+        self.assertIsNone(task.create_unconfirmed_at)
 
     def test_task_columns_round_trip(self):
         Task.objects.filter(pk=self.task.pk).update(tapis_job_id="job-1", create_attempts=3)
@@ -72,6 +73,7 @@ class TestTaskLifecycleMigration(TransactionTestCase):
         migrated_task = new_apps.get_model('app', 'Task').objects.get(pk=task.pk)
         self.assertIsNone(migrated_task.tapis_job_id)
         self.assertIsNone(migrated_task.create_attempts)
+        self.assertIsNone(migrated_task.create_unconfirmed_at)
         self.assertTrue(new_apps.get_model('app', 'SplatRun').objects.get(task_id=task.pk).make_active)
 
         with connection.cursor() as cursor:

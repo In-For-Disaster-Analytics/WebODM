@@ -1404,7 +1404,10 @@ the workstream's issue on the fork.
   `node_notice`. The UI is `app/static/app/js/classes/TaskNodeRequests.js`, with a call
   site in `TaskListItem.jsx`. Release 2 (WS0.5): `classify_create_failure` and
   `CreateFailure` in `nodeodm/node_requests.py` class a failed create (task/new) as a
-  connection failure, a definite rejection or an unknown outcome; both wrapper create paths
+  connection failure, a definite rejection, a retryable refusal or an unknown outcome. A 200
+  answer with an `error` is classed by its text; `request_never_sent` counts only a request
+  that never reached the node (connect timeout, connection not made, certificate not
+  verified) as a connection failure; both wrapper create paths
   (`create_task` and `create_task_from_path`) raise `CreateFailure`, a plain `Exception`, so
   the task loop handles a failed create as before until it reads the class. Cancel and
   remove answers still pass through as they are; a cancel counts as confirmed only for
@@ -1442,17 +1445,19 @@ the workstream's issue on the fork.
 
 ### UX-34 — Task lifecycle fields
 
-- **State:** Present (Release 2, WS0.5). Nothing reads or writes the new fields yet; the
-  task lifecycle work that uses them is behind `WO_TASK_LIFECYCLE_V2` (UX-35).
+- **State:** Present (Release 2, WS0.5). The task lifecycle behaviour that uses the new
+  fields is behind `WO_TASK_LIFECYCLE_V2` (UX-35), except the write discipline and the
+  REMOVE guard.
 - **What it does:** Adds `Task.tapis_job_id` (the Tapis job of the task's run, once known)
-  and `Task.create_attempts` (how many times creating the task on the node was tried), both
+  `Task.create_attempts` (how many times creating the task on the node was tried) and
+  `Task.create_unconfirmed_at` (when a create got no usable answer, so a job may exist), all
   nullable, and `SplatRun.make_active` (whether a new splat version becomes the active one,
   default true; WS1.7).
 - **Why:** Release 2 plan, WS0.5 and WS1.7: the task row shows the Lonestar6 job and its
   state, create retries are bounded, and a splat re-run can leave the current version active.
-- **How:** Upstream file `app/models/task.py`: two fields marked `Fork (UX-34)`. The fork
+- **How:** Upstream file `app/models/task.py`: three fields marked `Fork (UX-34)`. The fork
   model `app/models/splat_run.py` gets `make_active`. Migration `0066_task_lifecycle` adds
-  the three columns and keeps a database default of `true` on `make_active`, so rows
+  the four columns and keeps a database default of `true` on `make_active`, so rows
   written by the previous release still insert. The fork module `app/services/tapis_jobs.py`
   stores the job ID (written once, with `update_fields`), maps the Tapis status the node
   reports to display states (FINISHED, CANCELLED and FAILED are final; BLOCKED is active; an
@@ -1481,9 +1486,23 @@ the workstream's issue on the fork.
   `/resume/` runs the same node check as GET `/resume/` (`resume_check`, one cache key) and
   answers 409 with the node's reason when the task is not resumable; the GET answer then
   carries `gated`, and the row's "Resume Processing" is disabled with the reason.
-- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py), [app/services/node_requests.py](../../app/services/node_requests.py), [app/tests/test_task_cancel_lifecycle.py](../../app/tests/test_task_cancel_lifecycle.py), [app/tests/test_task_lifecycle_api.py](../../app/tests/test_task_lifecycle_api.py)
-- **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema`, `app.tests.test_tapis_jobs` and
-  `app.tests.test_task_process_writes`. When merging upstream's `process()`, every `self.save()`
+  With the flag on, for tasks on a Tapis-backed node (WP9 to WP11; plain nodes keep upstream
+  behaviour): a failed create is handled by its class (UX-32). A request that never reached
+  the node fails the task at once; a definite rejection fails it with the reason; a refusal
+  made before any submission (the concurrency limit, no nodes, busy) is tried again up to
+  `WO_TASK_CREATE_MAX_ATTEMPTS` times, at least `WO_TASK_CREATE_RETRY_SECONDS` apart,
+  counted in `Task.create_attempts`; any other outcome (a server error, a read timeout, a
+  dropped connection, no usable answer) sets `Task.create_unconfirmed_at` and the task is
+  never submitted again by the loop, and a restart of it is dropped. A cancel of such a task
+  is kept as "Cancel requested". An offline node no longer clears a queued task's node task
+  or fails a running one: the task is held, and a queued task is submitted again only when
+  the node reported Tapis status `NOT_FOUND`. A poll answered with an error is held, with the
+  cached status marked stale, instead of failing the task. A refused `rerun-from` restart
+  keeps the node task and the options and shows the reason. A restart, a resume and the
+  outage resubmit clear `tapis_job_id`, `create_attempts` and `create_unconfirmed_at`.
+- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py), [app/services/node_requests.py](../../app/services/node_requests.py), [app/tests/test_task_cancel_lifecycle.py](../../app/tests/test_task_cancel_lifecycle.py), [app/tests/test_task_lifecycle_api.py](../../app/tests/test_task_lifecycle_api.py), [app/tests/test_task_create_and_outage.py](../../app/tests/test_task_create_and_outage.py)
+- **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema`, `app.tests.test_tapis_jobs`,
+  `app.tests.test_task_process_writes` and `app.tests.test_task_create_and_outage`. When merging upstream's `process()`, every `self.save()`
   there must become a `save_worker_fields(...)` call again; a plain `save()` brings back lost cancels. The migration number may
   collide with upstream's at upgrade time; renumber per UPGRADE-01.
 - **Upgrade disposition:** Unreviewed.
@@ -1583,3 +1602,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-36 adds the read-only Lonestar6 job and status fields to the task API (WP12); the node ID hidden set (UX-31) also strips the job ID from error text for users without access.
 - 2026-12-04: UX-34 adds cancel reconciliation and status polling behind the lifecycle flag (WP8); UX-32 exposes the raw `/info` answer.
 - 2026-12-04: UX-34 adds the REMOVE guard and the resume gate (WP13, WP11 API and UI); UX-36 adds the cancel state to the task API and the row.
+- 2026-12-04: UX-34 adds the create retry and unconfirmed hold, the outage hold and the refused-restart hold behind the lifecycle flag (WP9 to WP11), with the column `Task.create_unconfirmed_at`; UX-32 adds the retryable create class and `request_never_sent`.

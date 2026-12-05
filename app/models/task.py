@@ -49,7 +49,7 @@ from app.video import extract_subtitles, srt_file_for_video, extract_gps_from_sr
 from nodeodm import status_codes
 from nodeodm.url_security import redact_text
 from nodeodm.models import ProcessingNode, is_primary_clusterodm_node
-from nodeodm.node_requests import NodeAuthRefused  # Fork (UX-32)
+from nodeodm.node_requests import NodeAuthRefused, CreateFailure  # Fork (UX-32, UX-34)
 from app.services import node_requests  # Fork (UX-32)
 from pyodx.exceptions import NodeResponseError, NodeConnectionError, NodeServerError, GenericError
 from webodm import settings
@@ -295,6 +295,7 @@ class Task(models.Model):
     # Fork (UX-34): Tapis job and create attempts
     tapis_job_id = models.CharField(max_length=64, null=True, blank=True, db_index=True, help_text=_("The Tapis job ID of this task's run on the processing node, once known"), verbose_name=_("Tapis job ID"))
     create_attempts = models.IntegerField(null=True, blank=True, help_text=_("Number of times creating the task on the processing node was attempted"), verbose_name=_("Create attempts"))
+    create_unconfirmed_at = models.DateTimeField(null=True, blank=True, help_text=_("When a create request got no usable answer, so a job may exist on the processing node. While this is set the task is held and not submitted again."), verbose_name=_("Create unconfirmed at"))
     active_splat_run = models.ForeignKey('app.SplatRun', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
                                          help_text=_("The splat version shown for this task; its model is materialized at splats/model.rad"))
     partial = models.BooleanField(default=False, help_text=_("A flag indicating whether this task is currently waiting for information or files to be uploaded before being considered for processing."), verbose_name=_("Partial"))
@@ -824,15 +825,28 @@ class Task(models.Model):
 
                 # Processing node assigned, but is offline and no errors
                 if self.processing_node and not self.processing_node.is_online():
+                    # Fork (UX-34): a Tapis task with a node task is held, never reassigned or failed,
+                    # unless the node confirmed that its Tapis job does not exist (D9)
+                    if node_requests.outage_hold(self):
+                        logger.info("Processing node {} is offline, holding {}".format(self.processing_node, self))
+
                     # If we are queued up
                     # detach processing node, and reassignment
                     # will be processed at the next tick
-                    if self.status == status_codes.QUEUED:
+                    elif self.status == status_codes.QUEUED:
                         logger.info("Processing node {} went offline, reassigning {}...".format(self.processing_node, self))
                         self.uuid = ''
                         self.processing_node = None
                         self.status = None
-                        self.save_worker_fields('uuid', 'processing_node', 'status')  # Fork (UX-34)
+                        outage_fields = ['uuid', 'processing_node', 'status']
+                        if node_requests.lifecycle_v2():
+                            # Fork (UX-34): a new job will be submitted: it has no job ID and no attempts yet
+                            self.tapis_job_id = None
+                            self.create_attempts = None
+                            self.create_unconfirmed_at = None
+                            outage_fields += ['tapis_job_id', 'create_attempts', 'create_unconfirmed_at']
+                        self.save_worker_fields(*outage_fields)  # Fork (UX-34)
+                        node_requests.forget_job_status(self)  # Fork (UX-34)
 
                     elif self.status == status_codes.RUNNING:
                         # Task was running and processing node went offline
@@ -846,6 +860,10 @@ class Task(models.Model):
             if self.processing_node:
                 # Need to process some images (UUID not yet set and task doesn't have pending actions)?
                 if not self.uuid and self.pending_action is None and self.status is None:
+
+                    # Fork (UX-34): an unconfirmed submission is never sent again; a refused create waits
+                    if node_requests.create_on_hold(self):
+                        return
 
                     # Get JWT token for the user this task runs under, if available
                     jwt_token = self._get_tapis_jwt_token()
@@ -892,6 +910,12 @@ class Task(models.Model):
                             # If we can't create a task because the node is offline
                             # We want to fail instead of trying again
                             raise NodeServerError(gettext('Connection error: %(error)s') % {'error': str(e)})
+                        elif (isinstance(e, CreateFailure) and node_requests.lifecycle_v2()
+                                and node_requests.is_tapis_task(self)):
+                            # Fork (UX-34): by class: fail with the reason, wait and try again, or hold
+                            # as unconfirmed (never a second submit while the first may exist)
+                            node_requests.handle_create_failure(self, e)
+                            return
                         else:
                             # Re-raise other exceptions
                             raise
@@ -931,6 +955,9 @@ class Task(models.Model):
                         self.status = status_codes.CANCELED
                         # Fork (UX-34): clear only the CANCEL action; a REMOVE set meanwhile is kept
                         self.save_worker_fields('status', clear_pending=pending_actions.CANCEL)
+                    elif node_requests.hold_unconfirmed_cancel(self):
+                        # Fork (UX-34): the submission is unconfirmed, a job may exist: "Cancel requested"
+                        logger.info("{} has an unconfirmed submission; its cancel is held".format(self))
                     else:
                         # Tasks with no processing node or UUID need no special action
                         self.status = status_codes.CANCELED
@@ -940,7 +967,10 @@ class Task(models.Model):
 
                 elif self.pending_action == pending_actions.RESTART:
                     logger.info("Restarting {}".format(self))
-                    if self.processing_node:
+                    if self.processing_node and not self.uuid and node_requests.create_unconfirmed(self):
+                        # Fork (UX-34): a submission that was never confirmed is not started again from here
+                        self.save_worker_fields(clear_pending=pending_actions.RESTART)
+                    elif self.processing_node:
 
                         jwt_token = self._get_tapis_jwt_token()
                         # Fork (UX-32): no Tapis session: keep the status, show "needs Tapis login"
@@ -968,6 +998,10 @@ class Task(models.Model):
                                     self.set_failure(gettext('Authentication expired: Your Tapis session has expired. Please refresh the page to re-authenticate.'))
                                     return
 
+                                # Fork (UX-34): a refused rerun-from keeps the node task and its options
+                                if node_requests.hold_refused_restart(self, e):
+                                    return
+
                                 logger.warning("Could not restart {}, will start a new one: {}".format(self, str(e)))
                                 need_to_reprocess = True
                         else:
@@ -975,6 +1009,12 @@ class Task(models.Model):
 
                         restart_fields = ['processing_time', 'status', 'last_error', 'running_progress',
                                           'needs_tapis_login', 'cancel_requested_at']  # Fork (UX-34)
+                        if node_requests.lifecycle_v2():
+                            # Fork (UX-34): the new run is a new job: no job ID and no create attempts yet
+                            self.tapis_job_id = None
+                            self.create_attempts = None
+                            self.create_unconfirmed_at = None
+                            restart_fields += ['tapis_job_id', 'create_attempts', 'create_unconfirmed_at']
                         if need_to_reprocess:
                             restart_fields += ['uuid', 'options', 'upload_progress']  # Fork (UX-34)
                             logger.info("{} needs to be reprocessed".format(self))
@@ -1048,10 +1088,16 @@ class Task(models.Model):
                     self.running_progress = 0
                     self.needs_tapis_login = False  # Fork (UX-32)
                     self.cancel_requested_at = None
+                    resume_fields = ['uuid', 'resume_info', 'processing_time', 'status', 'last_error',
+                                     'running_progress', 'needs_tapis_login', 'cancel_requested_at']
+                    if node_requests.lifecycle_v2():
+                        # Fork (UX-34): the new version is a new job: no job ID and no create attempts yet
+                        self.tapis_job_id = None
+                        self.create_attempts = None
+                        self.create_unconfirmed_at = None
+                        resume_fields += ['tapis_job_id', 'create_attempts', 'create_unconfirmed_at']
                     # Fork (UX-34): clear only the RESUME action; a cancel or remove set meanwhile is kept
-                    self.save_worker_fields('uuid', 'resume_info', 'processing_time', 'status', 'last_error',
-                                            'running_progress', 'needs_tapis_login', 'cancel_requested_at',
-                                            clear_pending=pending_actions.RESUME)
+                    self.save_worker_fields(*resume_fields, clear_pending=pending_actions.RESUME)
                     node_requests.forget_job_status(self)  # Fork (UX-34): the new run has its own job
 
                 elif self.pending_action == pending_actions.REMOVE:
@@ -1724,7 +1770,7 @@ class Task(models.Model):
     POLL_FIELDS = ('processing_time', 'status', 'running_progress', 'last_error')
     # Fork (UX-34): columns written by the API or by the node request states; completion never writes them
     REQUEST_FIELDS = frozenset(['pending_action', 'partial', 'submitted_by', 'cancel_requested_at', 'needs_tapis_login',
-                                'tapis_job_id', 'create_attempts'])
+                                'tapis_job_id', 'create_attempts', 'create_unconfirmed_at'])
 
     def completion_fields(self):
         """Every column except the primary key and the ones in REQUEST_FIELDS (Fork UX-34)."""

@@ -19,6 +19,19 @@ The rules, for tasks on a Tapis-backed node:
   ``GIVE_UP_SECONDS``.
 * After a declined poll the task is not polled (and nothing is logged) for
   ``DECLINED_BACKOFF_SECONDS``.
+
+With ``WO_TASK_LIFECYCLE_V2`` on, for Tapis-backed tasks only (Fork UX-34, spec sections E, F, G):
+
+* A failed create is handled by its class (``handle_create_failure``): a definite rejection fails
+  the task with the reason; a refusal made before any submission that may succeed later (the
+  concurrency limit) is tried again, at most ``WO_TASK_CREATE_MAX_ATTEMPTS`` times and at least
+  ``WO_TASK_CREATE_RETRY_SECONDS`` apart; a connection failure fails the task at once; any other
+  failure may have left a job behind, so the task is held as UNCONFIRMED and never submitted again.
+* A node outage (``outage_hold``) never clears the node task of a queued task and never fails a
+  running one. A queued task is submitted again only when the node says its Tapis job does not
+  exist. A poll that fails, or that gets an error answer, keeps the task as it is.
+* A restart that the node refuses for a ``rerun-from`` stage keeps the node task and its options
+  (``hold_refused_restart``) instead of starting a full run.
 """
 import logging
 import time
@@ -29,11 +42,12 @@ from django.core.cache import cache, caches
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext
-from pyodx.exceptions import GenericError
+from pyodx.exceptions import GenericError, NodeConnectionError, NodeServerError
 
 from app import pending_actions
 from nodeodm import status_codes
-from nodeodm.node_requests import NodeAuthRefused, is_retryable_status, is_tapis_backed_node
+from nodeodm.node_requests import (NodeAuthRefused, CREATE_CONNECTION, CREATE_REJECTED, CREATE_RETRYABLE,
+                                   is_retryable_status, is_tapis_backed_node)
 
 logger = logging.getLogger('app.logger')
 
@@ -383,6 +397,8 @@ def forget_job_status(task):
         from app.services import tapis_jobs
         tapis_jobs.clear_status(task.id)
         cache.delete(_outcome_key(task))
+        cache.delete(_create_retry_key(task))
+        _create_retry_after.pop(task.pk, None)
 
 
 def poll_task_info(task, lines, jwt_token):
@@ -403,9 +419,16 @@ def poll_task_info(task, lines, jwt_token):
     from app.services import tapis_jobs
     try:
         info, raw = node.get_task_info_with_raw(task.uuid, lines, jwt_token)
-    except Exception:
+    except Exception as e:
         tapis_jobs.record_poll_failure(task.id)
+        if isinstance(e, (NodeConnectionError, NodeServerError)):
+            note_unreachable(task)
+        if isinstance(e, NodeServerError):
+            # An error answer (HTTP 200 with an error, or an unknown task) says nothing about the job:
+            # hold the task and read again at the next tick, never fail it (G4, D9)
+            raise NodeConnectionError("The processing node could not report the task: {}".format(e)) from e
         raise
+    clear_unreachable(task)
     # /tapis gives the job ID, queue and submit time; asked while any of them is unknown
     if ((not task.tapis_job_id or not tapis_jobs.job_details_known(task.id))
             and cache.add('node-job-id-lookup:{}'.format(task.id), 1, JOB_ID_LOOKUP_SECONDS)):
@@ -472,3 +495,195 @@ def remove_on_node(task):
     logger.warning("Remove of {} is not confirmed by the processing node (HTTP {})".format(task, status))
     _remove_not_confirmed(task, keep_pending=is_retryable_status(status))
     return False
+
+
+# -- create attempts (task lifecycle, flag on) -------------------------------------------
+
+_create_retry_after = {}  # used only when the cache is a dummy one (debug runs)
+
+
+def _create_retry_key(task):
+    return 'node-create-retry:{}'.format(task.id)
+
+
+def _create_retry_seconds():
+    return max(1, int(getattr(settings, 'WO_TASK_CREATE_RETRY_SECONDS', 60)))
+
+
+def _create_max_attempts():
+    return max(1, int(getattr(settings, 'WO_TASK_CREATE_MAX_ATTEMPTS', 5)))
+
+
+def _create_retry_waiting(task):
+    if type(caches['default']).__name__ == 'DummyCache':
+        return time.monotonic() < _create_retry_after.get(task.pk, 0)
+    return cache.get(_create_retry_key(task)) is not None
+
+
+def _wait_before_create_retry(task):
+    seconds = _create_retry_seconds()
+    cache.set(_create_retry_key(task), 1, seconds)
+    _create_retry_after[task.pk] = time.monotonic() + seconds
+
+
+def create_unconfirmed(task):
+    """Flag on, Tapis-backed task: True while its submission is held as UNCONFIRMED."""
+    if not (lifecycle_v2() and is_tapis_task(task)):
+        return False
+    from app.services import tapis_jobs
+    return tapis_jobs.is_create_unconfirmed(task)
+
+
+def create_on_hold(task):
+    """
+    Flag on, Tapis-backed task: True when the task must not be submitted at this tick. Either
+    the submission is UNCONFIRMED (the display status is refreshed for as long as it is held), or
+    the wait before the next attempt has not passed. The count itself is in the database, so a
+    cache flush can shorten a wait but never lengthen the number of attempts.
+    """
+    if create_unconfirmed(task):
+        from app.services import tapis_jobs
+        tapis_jobs.record_status(task.id, {'tapisStatus': tapis_jobs.UNCONFIRMED})
+        return True
+    return lifecycle_v2() and is_tapis_task(task) and _create_retry_waiting(task)
+
+
+def handle_create_failure(task, failure):
+    """
+    A create request failed with a ``CreateFailure`` (flag on, Tapis-backed task). Raises
+    ``NodeServerError`` when the task must fail, with the reason; returns when the task waits
+    for another attempt or is held. By class:
+
+    * connection (the request never reached the node: refused, not resolved, connect
+      timeout, certificate not verified): fails at once;
+    * rejected (a definite refusal: 4xx, or a 200 error that is not a retryable refusal): fails
+      with the reason;
+    * retryable (refused before any submission, e.g. the concurrency limit): counts an attempt
+      in ``Task.create_attempts``, tries again no sooner than ``WO_TASK_CREATE_RETRY_SECONDS``,
+      and fails with the reason after ``WO_TASK_CREATE_MAX_ATTEMPTS`` attempts;
+    * unknown (a server error, a read timeout, a dropped connection, no usable answer): the job
+      may exist, so the task is held as UNCONFIRMED (``Task.create_unconfirmed_at``) and is not
+      submitted again.
+    """
+    from app.services import tapis_jobs
+    reason = str(failure)
+    failure_class = getattr(failure, 'failure_class', None)
+    if failure_class == CREATE_CONNECTION:
+        raise NodeServerError(gettext('Connection error: %(error)s') % {'error': reason})
+    if failure_class == CREATE_REJECTED:
+        raise NodeServerError(reason)
+    if failure_class == CREATE_RETRYABLE:
+        attempts = tapis_jobs.increment_create_attempts(task)
+        limit = _create_max_attempts()
+        if attempts >= limit:
+            cache.delete(_create_retry_key(task))
+            _create_retry_after.pop(task.pk, None)
+            raise NodeServerError(gettext('The task could not be started after %(count)d attempts: %(error)s')
+                                  % {'count': attempts, 'error': reason})
+        _wait_before_create_retry(task)
+        logger.warning("Task {} was refused by the processing node (attempt {} of {}); trying again in {} s: {}".format(
+            task.id, attempts, limit, _create_retry_seconds(), reason))
+        return
+    tapis_jobs.mark_create_unconfirmed(task)
+    tapis_jobs.record_status(task.id, {'tapisStatus': tapis_jobs.UNCONFIRMED})
+    logger.error("Task {}: the processing node did not confirm the submission, so a job may exist. The task is held "
+                 "and will not be submitted again: {}".format(task.id, reason))
+    save_fields(task, last_error=gettext(
+        'Lonestar6 did not confirm that the job was submitted. The task is not submitted again, so that no '
+        'second job is started. Ask an administrator to check Tapis.'))
+
+
+def hold_unconfirmed_cancel(task):
+    """
+    A cancel of a Tapis-backed task that has no node task (flag on, Q9). When its submission is
+    UNCONFIRMED a job may exist that cannot be cancelled by id: the cancel is kept as requested
+    (``cancel_requested_at``, shown as "Cancel requested") and the status is not changed; staff
+    clear it once Tapis has been checked. Returns True when the cancel was held.
+    """
+    if task.uuid or not create_unconfirmed(task):
+        return False
+    save_fields(task, clear_pending=pending_actions.CANCEL,
+                cancel_requested_at=task.cancel_requested_at or timezone.now())
+    return True
+
+
+# -- node outage (task lifecycle, flag on) ------------------------------------------------
+
+UNREACHABLE_SECONDS = 7 * 24 * 3600
+NOT_FOUND_STATUS = 'NOT_FOUND'
+
+
+def _unreachable_key(task):
+    return 'node-unreachable-since:{}'.format(task.id)
+
+
+def note_unreachable(task):
+    """Keeps the time of the first failed contact with the node (until a read succeeds)."""
+    cache.add(_unreachable_key(task), timezone.now().isoformat(), UNREACHABLE_SECONDS)
+
+
+def clear_unreachable(task):
+    cache.delete(_unreachable_key(task))
+
+
+def unreachable_since(task):
+    """ISO time of the first failed contact with the node, or None."""
+    return cache.get(_unreachable_key(task))
+
+
+def job_confirmed_not_found(task):
+    """
+    True when the node reported that Tapis has no such job: the last status the node reported
+    (fresh or stale; a job that does not exist does not come back) is ``NOT_FOUND``. A node
+    that does not send it, a miss in the cache, or a status that says anything else is "not
+    confirmed". A 404 or an error answer from the node itself is never this.
+    """
+    from app.services import tapis_jobs
+    entry = tapis_jobs.get_status(task.id)
+    raw = entry.get('tapis_status') if entry else None
+    return isinstance(raw, str) and raw.strip().upper() == NOT_FOUND_STATUS
+
+
+def outage_hold(task):
+    """
+    The task's processing node is offline (flag on). Returns True when the task is held as it
+    is: a Tapis-backed task with a node task, queued or running. Nothing is cleared and nothing
+    is failed. A running task is shown as unreachable since ``unreachable_since``. A queued task
+    is not held (False: the caller sends it again) only when the node confirmed that Tapis has no
+    such job. Everything else, including a task with no stored job ID (legacy) and a status that
+    cannot be confirmed, is held for staff (D9).
+    """
+    if not (lifecycle_v2() and is_tapis_task(task) and task.uuid):
+        return False
+    if task.status not in (status_codes.QUEUED, status_codes.RUNNING):
+        return False
+    if task.status == status_codes.QUEUED and job_confirmed_not_found(task):
+        return False
+    note_unreachable(task)
+    return True
+
+
+# -- restart refused by the node (task lifecycle, flag on) ---------------------------------
+
+def hold_refused_restart(task, error):
+    """
+    The node refused a restart of a Tapis-backed task (flag on). Returns True when the task is
+    held: with a ``rerun-from`` stage the node task and the options are kept and the reason is
+    shown, instead of starting a full run (spec section F). An answer that names the owner
+    (``not_owner``) leads to the sign-in state, as a declined request does. Returns False when
+    the restart has no stage: the caller starts a new run, as before.
+    """
+    if not (lifecycle_v2() and is_tapis_task(task)):
+        return False
+    if '(not_owner)' in str(error):
+        hold_for_login(task, pending_actions.RESTART)
+        return True
+    stages = [o.get('value') for o in (task.options or []) if isinstance(o, dict) and o.get('name') == 'rerun-from']
+    if not stages:
+        return False
+    logger.warning("{} was not restarted from {}: {}".format(task, stages[0], error))
+    save_fields(task, clear_pending=pending_actions.RESTART,
+                last_error=gettext('Lonestar6 will not resume from %(stage)s: %(reason)s. '
+                                   'Restart from the beginning to rerun everything.')
+                % {'stage': stages[0], 'reason': str(error)})
+    return True

@@ -144,7 +144,7 @@ class TaskSerializer(serializers.ModelSerializer):
         model = models.Task
         # Fork (UX-36): the Tapis job ID and the create attempt counter are not serialized by
         # default; add_tapis_fields adds the job ID when the lifecycle flag is on and the user may see it
-        exclude = ('orthophoto_extent', 'dsm_extent', 'dtm_extent', 'tapis_job_id', 'create_attempts', )
+        exclude = ('orthophoto_extent', 'dsm_extent', 'dtm_extent', 'tapis_job_id', 'create_attempts', 'create_unconfirmed_at', )
         read_only_fields = ('processing_time', 'status', 'last_error', 'created_at', 'pending_action', 'available_assets', 'size', 'ckan_url',
                             'parent_task', 'parent_task_ref', 'parent_task_uuid', 'parent_task_name', 'parent_options',
                             'version', 'images_from_parent', 'resume_info', 'active_splat_run',

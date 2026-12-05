@@ -16,7 +16,7 @@ from pyodx.exceptions import NodeServerError, NodeConnectionError
 from pyodx.types import TaskStatus
 from .url_security import redact_query_params, redact_text, redact_url
 from .node_requests import (NodeAuthRefused, RETRY_STATUS_CODES, is_unknown_task_answer, is_unknown_task_error,  # Fork (UX-32, UX-33)
-                            service_headers, CreateFailure, classify_create_failure)
+                            service_headers, CreateFailure, classify_create_failure, request_never_sent)
 
 logger = logging.getLogger('app.logger')
 
@@ -152,10 +152,11 @@ class JWTNodeWrapper:
         return [SimpleNamespace(**option) for option in data if isinstance(option, dict)]
     
     @staticmethod
-    def _create_failure(message, status_code=None, connection_error=False):
+    def _create_failure(message, status_code=None, connection_error=False, error_text=None):
         """Fork (UX-32): log a failed create and build the error that carries its class."""
         logger.error(message)
-        return CreateFailure(classify_create_failure(status_code, connection_error=connection_error),
+        return CreateFailure(classify_create_failure(status_code, connection_error=connection_error,
+                                                     error_text=error_text),
                              message, status_code)
 
     def _task_from_create_response(self, response, what):
@@ -169,7 +170,7 @@ class JWTNodeWrapper:
 
         if response.status_code != 200:
             raise self._create_failure(f"Failed to {what}: HTTP {response.status_code} - {response.text}",
-                                       response.status_code)
+                                       response.status_code, error_text=response.text)
         try:
             result = response.json()
         except ValueError as e:
@@ -179,8 +180,9 @@ class JWTNodeWrapper:
         if 'uuid' in result:
             logger.info(f"Successfully created task with UUID: {result['uuid']}")
             return TaskResult(result['uuid'])
-        if 'error' in result:
-            raise self._create_failure(f"ClusterODM returned error: {result['error']}", 200)
+        if isinstance(result, dict) and result.get('error'):
+            raise self._create_failure(f"ClusterODM returned error: {result['error']}", 200,
+                                       error_text=str(result['error']))
         raise self._create_failure(f"No UUID in response: {result}", 200)
 
     def create_task(self, images, options, name=None, progress_callback=None):
@@ -248,12 +250,10 @@ class JWTNodeWrapper:
             # Make the request
             try:
                 response = requests.post(endpoint, files=files, data=data, timeout=self.timeout)
-            except requests.exceptions.ConnectionError as e:
-                raise self._create_failure(f"Failed to connect to ClusterODM: {str(e)}", connection_error=True)
-            except requests.exceptions.Timeout as e:
-                raise self._create_failure(f"Request to ClusterODM timed out: {str(e)}", connection_error=True)
             except requests.exceptions.RequestException as e:
-                raise self._create_failure(f"Request failed: {str(e)}")
+                # Fork (UX-34): only a request that never reached the node is a connection failure
+                raise self._create_failure(f"Request to ClusterODM failed: {str(e)}",
+                                           connection_error=request_never_sent(e))
             
             # Log detailed response information
             logger.info(f"=== HTTP RESPONSE DETAILS ===")
@@ -329,10 +329,10 @@ class JWTNodeWrapper:
 
             try:
                 response = requests.post(endpoint, data=data, timeout=self.timeout)
-            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
-                raise self._create_failure(f"Request to ClusterODM failed: {str(e)}", connection_error=True)
             except requests.exceptions.RequestException as e:
-                raise self._create_failure(f"Request failed: {str(e)}")
+                # Fork (UX-34): only a request that never reached the node is a connection failure
+                raise self._create_failure(f"Request to ClusterODM failed: {str(e)}",
+                                           connection_error=request_never_sent(e))
 
             return self._task_from_create_response(response, "create task from path")
 

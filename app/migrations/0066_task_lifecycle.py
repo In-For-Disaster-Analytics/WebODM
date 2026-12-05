@@ -19,6 +19,11 @@ class Migration(migrations.Migration):
             field=models.IntegerField(blank=True, help_text='Number of times creating the task on the processing node was attempted', null=True, verbose_name='Create attempts'),
         ),
         migrations.AddField(
+            model_name='task',
+            name='create_unconfirmed_at',
+            field=models.DateTimeField(blank=True, help_text='When a create request got no usable answer, so a job may exist on the processing node. While this is set the task is held and not submitted again.', null=True, verbose_name='Create unconfirmed at'),
+        ),
+        migrations.AddField(
             model_name='splatrun',
             name='make_active',
             field=models.BooleanField(default=True, help_text="Whether this version becomes the task's active version when it is ready"),
