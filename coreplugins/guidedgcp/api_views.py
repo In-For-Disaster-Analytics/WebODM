@@ -178,6 +178,13 @@ def _apply_fresh(task, record, content):
 
 
 _REAPPLY_STATUSES = (status_codes.FAILED, status_codes.CANCELED)
+
+
+def _requested(value):
+    """A request flag: true, 1 or the strings 1, true, yes, on. A form-encoded "false" is not."""
+    if isinstance(value, str):
+        return value.strip().lower() in ('1', 'true', 'yes', 'on')
+    return value is True or value == 1
 _SUPPORT_FILES = {'geo.txt', 'image_groups.txt', 'align.las', 'align.laz', 'align.tif'}
 _OLD_GCP_FILES = {'gcp_list.txt', 'gcp_list.csv'}
 _STALE_OPTIONS = {'rerun', 'rerun-all', 'rerun-from', 'gcp', 'geo', 'align'}
@@ -437,7 +444,7 @@ class ApplyView(GuidedGCPView):
                 if existing:
                     target = Task.objects.filter(pk=existing, project=task.project).first()
                     # A failed or canceled copy can be replaced by applying the draft again
-                    if target is not None and request.data.get('reapply') and target.status in _REAPPLY_STATUSES:
+                    if target is not None and _requested(request.data.get('reapply')) and target.status in _REAPPLY_STATUSES:
                         target = None
                     if target is not None:
                         return Response({

@@ -361,8 +361,8 @@ class HpcAccessStatus extends React.Component {
 
 $(function(){
     $("[data-hpc-access-status]").each(function(){
-        let props = $(this).data();
-        delete(props.hpcAccessStatus);
+        // Read the attributes as text: jQuery's .data() would turn a name such as "1e3" into a number
+        const props = {username: $(this).attr('data-username') || '', supportEmail: $(this).attr('data-support-email') || ''};
         window.ReactDOM.render(<HpcAccessStatus {...props}/>, $(this).get(0));
     });
 });

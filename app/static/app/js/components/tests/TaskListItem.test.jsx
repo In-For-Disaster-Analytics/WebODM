@@ -381,6 +381,15 @@ describe('<TaskListItem />', () => {
       expect(item.note).toBe('Not available: its checkpoint has expired.');
     });
 
+    it('counts "last updated" from the restart when an ended task becomes active again (wait-4)', () => {
+      const w = mount(failed);
+      w.setState({ lastUpdated: 1000, refreshFailures: 3 });
+      w.setState({ task: Object.assign({}, w.state('task'), { status: 20 }) });
+      expect(Date.now() - w.state('lastUpdated')).toBeLessThan(5000);
+      expect(w.state('refreshFailures')).toBe(0);
+      w.instance().componentWillUnmount();
+    });
+
     it('asks to sign in again when the node refused the token, and keeps Resume offered (§F)', () => {
       const w = mount(failed);
       w.setState({ resumeCheck: { resumable: false, reason: 'signin_required', gated: false, signin_self: true } });

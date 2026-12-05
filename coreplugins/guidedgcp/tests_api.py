@@ -371,9 +371,12 @@ class GuidedGCPApiTests(BootTestCase):
         target = Task.objects.get(pk=first)
         target.status = status_codes.FAILED
         target.save(update_fields=['status'])
-        # Without the explicit request the saved copy is still returned
+        # Without the explicit request the saved copy is still returned; "false" is not a request
         plain = self.call(api_views.ApplyView, 'post', {'revision': revision}, self.owner)
         self.assertEqual(plain.data['task_id'], first)
+        for refused in ('false', '0', False, ''):
+            declined = self.call(api_views.ApplyView, 'post', {'revision': revision, 'reapply': refused}, self.owner)
+            self.assertEqual(declined.data['task_id'], first, refused)
         again = self.call(api_views.ApplyView, 'post', {'revision': revision, 'reapply': True}, self.owner)
         self.assertEqual(again.status_code, 200, getattr(again, 'data', None))
         self.assertNotEqual(again.data['task_id'], first)

@@ -99,7 +99,7 @@ describe('<SplatsDialog />', () => {
       const wrapper = mount(<SplatsDialog task={task} projectId={1} canEdit={true} onClose={() => {}} />);
       const old = {id: 'old', state: 'ready', backend: 'direct_tapis', preset: 'fast', settings: {num_iterations: 1000}, created_at: '2026-01-02T03:04:05Z'};
       wrapper.setState({checkingShots: false, ls6: {enabled: true, keep_versions: 5, run: null, runs: [old], would_remove: ['old']}});
-      expect(wrapper.find('.splat-retention-notice').text()).toMatch(/^Keeps the 5 newest trained versions.*This run removes .*1000 iterations/);
+      expect(wrapper.find('.splat-retention-notice').text()).toMatch(/^Keeps the version shown in the 3D view and the 5 newest other trained versions.*This run removes .*1000 iterations/);
       wrapper.setState({ls6: {enabled: true, keep_versions: 5, run: null, runs: [old], would_remove: []}});
       expect(wrapper.find('.splat-retention-notice').text()).toMatch(/removes no versions\.$/);
     }finally{

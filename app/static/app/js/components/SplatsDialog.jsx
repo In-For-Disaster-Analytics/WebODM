@@ -482,7 +482,7 @@ class SplatsDialog extends React.Component {
       .map(r => `${new Date(r.created_at).toLocaleString()} (${this.versionLabel(r)})`);
     const removes = named.length ? named.join("; ") : _("no versions");
     return <p className="splat-retention-notice">
-      {interpolate(_("Keeps the %(count)s newest trained versions, plus pinned and uploaded ones. This run removes %(removes)s."), {count: keep, removes: removes})}
+      {interpolate(_("Keeps the version shown in the 3D view and the %(count)s newest other trained versions, plus pinned and uploaded ones. This run removes %(removes)s."), {count: keep, removes: removes})}
     </p>;
   }
 

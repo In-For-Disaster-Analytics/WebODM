@@ -231,6 +231,14 @@ class TaskListItem extends React.Component {
     if (this.shouldRefresh()) this.refreshTimeout = setTimeout(() => this.refresh(), this.props.refreshInterval || 3000);
   }
 
+  // Fork (UX-29, wait-4): a task that starts refreshing again (restart, resume) counts "last
+  // updated" from then, not from its last refresh before it ended
+  componentDidUpdate(prevProps, prevState){
+    if (!isTaskActive(prevState.task) && isTaskActive(this.state.task)){
+      this.setState({lastUpdated: Date.now(), refreshFailures: 0});
+    }
+  }
+
   componentWillUnmount(){
     this.unloadTimer();
     if (this.refreshRequest) this.refreshRequest.abort();
