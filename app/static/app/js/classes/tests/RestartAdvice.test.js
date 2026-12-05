@@ -56,7 +56,7 @@ describe('advise: replace mode', () => {
   });
 
   it('every reason code has its own text', () => {
-    ['no_manifest', 'legacy_manifest', 'partial', 'write_failed', 'expired', 'optimize_disk_space', 'inconsistent', 'disabled', 'not_owner', 'not_tapis'].forEach(reason => {
+    ['no_manifest', 'legacy_manifest', 'partial', 'write_failed', 'expired', 'optimize_disk_space', 'inconsistent', 'disabled', 'not_owner', 'not_tapis', 'signin_required'].forEach(reason => {
       const text = adviceText(run({ resume: { resumable: false, reason }, changed: opts('dtm') }).lines[0]);
       expect(text).toBe('Full run: ' + reasonText(reason) + '.');
       expect(reasonText(reason)).not.toBe(reasonText('something-new'));
@@ -152,5 +152,74 @@ describe('advise: new version mode', () => {
 
   it('not restartable: no version', () => {
     expect(run({ runMode: 'version', restartable: false, changed: opts('dtm') }).action).toBeNull();
+  });
+});
+
+describe('advise: compute changes (WS1.3, iterate-2)', () => {
+  it('a run time change alone is a change: replace mode offers a full restart', () => {
+    const result = run({ computeChanged: ['maxMinutes'] });
+    expect(codes(result)).toEqual(['compute_changed']);
+    expect(adviceText(result.lines[0])).toBe('Run time changed: restart to apply.');
+    expect(result.action).toEqual({ type: 'restart', restartFrom: null, resumeClass: null });
+    expect(result.fullAction).toBeNull();
+  });
+
+  it('version mode says the change, not "no options were changed"', () => {
+    const result = run({ runMode: 'version', computeChanged: ['maxMinutes'] });
+    expect(result.action).toEqual({ type: 'version', restartFrom: null, resumeClass: null });
+    expect(codes(result)).toEqual(['compute_changed']);
+    expect(adviceText(result.lines[0])).not.toMatch(/no options were changed/);
+  });
+
+  it('names every changed field', () => {
+    expect(adviceText({ code: 'compute_changed', fields: ['queue', 'nodes', 'allocation'] })).toBe('Queue, Node count, Allocation changed: restart to apply.');
+  });
+
+  it('beside an option change the stage still comes from the option', () => {
+    const result = run({ changed: opts('dtm'), computeChanged: ['maxMinutes'] });
+    expect(result.action).toEqual({ type: 'restart', restartFrom: 'odm_dem', resumeClass: null });
+    expect(codes(result)).toEqual(['compute_changed', 'partial', 'until']);
+  });
+
+  it('not restartable: the change is saved only', () => {
+    const result = run({ restartable: false, computeChanged: ['maxMinutes'] });
+    expect(result.action).toBeNull();
+    expect(codes(result)).toEqual(['not_restartable']);
+  });
+
+  it('no compute change leaves the advice as before', () => {
+    expect(run({ computeChanged: [] }).action).toBeNull();
+  });
+});
+
+describe('advise: full restart offered beside the advice (WS1.3, iterate-4)', () => {
+  it('a FAILED task with a partial restart also gets a full one', () => {
+    const result = run({ task: task({ status: 30 }), changed: opts('dtm') });
+    expect(codes(result)).toContain('failed_safety');
+    expect(result.action.restartFrom).toBe('odm_dem');
+    expect(result.fullAction).toEqual({ type: 'restart', restartFrom: null, resumeClass: null });
+  });
+
+  it('removed outputs in replace mode: no restart action, but the full one the advice mentions', () => {
+    const result = run({ changed: opts('dsm'), removedOutputs: ['dsm'] });
+    expect(result.action).toBeNull();
+    expect(result.fullAction).toEqual({ type: 'restart', restartFrom: null, resumeClass: null });
+  });
+
+  it('an option with no stage in replace mode gets the full restart it recommends', () => {
+    const result = run({ changed: opts('max-concurrency') });
+    expect(codes(result)).toContain('no_stage');
+    expect(result.fullAction).toEqual({ type: 'restart', restartFrom: null, resumeClass: null });
+  });
+
+  it('a version is a version', () => {
+    const result = run({ runMode: 'version', task: task({ status: 30 }), changed: opts('dtm') });
+    expect(result.fullAction).toEqual({ type: 'version', restartFrom: null, resumeClass: null });
+  });
+
+  it('no button when the primary action already is the full run, or nothing recommends it', () => {
+    expect(run({ runMode: 'version', changed: opts('max-concurrency') }).fullAction).toBeNull();
+    expect(run({ changed: opts('dtm') }).fullAction).toBeNull();
+    expect(run({ restartable: false, changed: opts('dtm') }).fullAction).toBeNull();
   });
 });

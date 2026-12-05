@@ -36,11 +36,13 @@ from django.db.models import Q
 from app import models, pending_actions
 from nodeodm import status_codes
 from nodeodm.models import ProcessingNode
+from nodeodm.node_requests import RESUME_SIGNIN_REQUIRED  # Fork (UX-34)
 from worker import tasks as worker_tasks
 from .common import get_and_check_project, get_asset_download_filename, check_project_perms
 from .task_write_access import check_task_write_access  # fork (UX-02)
 from .task_node_ids import (can_see_node_ids, hide_node_ids, node_ids_of, strip_node_ids,  # fork (UX-31)
-                            uuid_input_allowed, HIDDEN_ORDERING_FIELDS)
+                            uuid_input_allowed, HIDDEN_ORDERING_FIELDS,
+                            lifecycle_enabled, add_tapis_fields, add_cancel_state, add_staff_clear)  # Fork (UX-36)
 from app.services import node_requests  # fork (UX-32)
 from .permissions import HasRequiredAllocation
 from .tags import TagsField
@@ -80,9 +82,25 @@ class TaskSerializer(serializers.ModelSerializer):
     def to_representation(self, obj):
         # Fork (UX-31): node identifiers only for users who can change the task
         data = super().to_representation(obj)
-        if not can_see_node_ids(self.context.get('request'), obj.project):
+        sees_ids = can_see_node_ids(self.context.get('request'), obj.project)
+        if not sees_ids:
             hide_node_ids(data, obj)
+        elif lifecycle_enabled():  # Fork (UX-36): cached Lonestar6 status, read only
+            add_tapis_fields(data, obj)
+        if lifecycle_enabled():  # Fork (UX-36): the state of a pending cancel, shown to every viewer
+            add_cancel_state(data, obj, sees_ids)
+            add_staff_clear(data, obj, self.context.get('request'))  # Fork (UX-36): staff only
         return data
+
+    def update(self, instance, validated_data):
+        # Fork (UX-34): write only the columns this request sets. A full save would write back,
+        # from the copy read at the start of the request, columns the worker or another request
+        # wrote meanwhile: the status, a pending cancel, the submission hold, the job ID.
+        for name, value in validated_data.items():
+            setattr(instance, name, value)
+        if validated_data:
+            instance.save(update_fields=list(validated_data))
+        return instance
 
     def validate_uuid(self, value):
         # Fork (UX-31): the node task id is set by the processing node, not by a request
@@ -136,7 +154,9 @@ class TaskSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = models.Task
-        exclude = ('orthophoto_extent', 'dsm_extent', 'dtm_extent', )
+        # Fork (UX-36): the Tapis job ID and the create attempt counter are not serialized by
+        # default; add_tapis_fields adds the job ID when the lifecycle flag is on and the user may see it
+        exclude = ('orthophoto_extent', 'dsm_extent', 'dtm_extent', 'tapis_job_id', 'create_attempts', 'create_unconfirmed_at', )
         read_only_fields = ('processing_time', 'status', 'last_error', 'created_at', 'pending_action', 'available_assets', 'size', 'ckan_url',
                             'parent_task', 'parent_task_ref', 'parent_task_uuid', 'parent_task_name', 'parent_options',
                             'version', 'images_from_parent', 'resume_info', 'active_splat_run',
@@ -186,20 +206,27 @@ class TaskViewSet(viewsets.ViewSet):
         return [permission() for permission in permission_classes]
 
     def set_pending_action(self, pending_action, request, pk=None, project_pk=None, perms=('change_project', )):
-        try:
-            task = self.queryset.get(pk=pk, project=project_pk)
-            check_project_perms(request, task.project, perms)
-        except (ObjectDoesNotExist, ValidationError):
-            raise exceptions.NotFound()
+        # Fork (UX-34): the row is read under a lock, so a REMOVE that is pending cannot be
+        # replaced by another action that read the row before it (REMOVE wins over CANCEL)
+        with transaction.atomic():
+            try:
+                task = self.queryset.select_for_update(of=('self', )).get(pk=pk, project=project_pk)
+                check_project_perms(request, task.project, perms)
+            except (ObjectDoesNotExist, ValidationError):
+                raise exceptions.NotFound()
 
-        task.pending_action = pending_action
-        task.partial = False # Otherwise this will not be processed
-        if pending_action == pending_actions.RESTART:
-            # Whoever restarts a task runs it under their own Tapis identity
-            task.submitted_by = request.user
-        task.last_error = None
-        # update_fields: do not overwrite the request states the worker writes
-        task.save(update_fields=['pending_action', 'partial', 'submitted_by', 'last_error'])
+            if task.pending_action == pending_actions.REMOVE and pending_action != pending_actions.REMOVE:
+                return Response({'error': _("This task is being removed, so the request was not accepted.")},
+                                status=status.HTTP_409_CONFLICT)
+
+            task.pending_action = pending_action
+            task.partial = False # Otherwise this will not be processed
+            if pending_action == pending_actions.RESTART:
+                # Whoever restarts a task runs it under their own Tapis identity
+                task.submitted_by = request.user
+            task.last_error = None
+            # update_fields: do not overwrite the request states the worker writes
+            task.save(update_fields=['pending_action', 'partial', 'submitted_by', 'last_error'])
 
         # Process task right away
         worker_tasks.process_task.delay(task.id)
@@ -221,6 +248,27 @@ class TaskViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['post'])
     def compact(self, *args, **kwargs):
         return self.set_pending_action(pending_actions.COMPACT, *args, perms=('delete_project', ), **kwargs)
+
+    # Fork (UX-34): staff end a task held for them, after checking the job in Tapis (D11)
+    @action(detail=True, methods=['post'])
+    def staff_clear(self, request, pk=None, project_pk=None):
+        if not request.user.is_staff:
+            raise exceptions.PermissionDenied()
+        try:
+            task = self.queryset.get(pk=pk, project=project_pk)
+        except (ObjectDoesNotExist, ValidationError):
+            raise exceptions.NotFound()
+        if str(request.data.get('confirm', '')).lower() not in ('1', 'true', 'yes'):
+            return Response({'error': _("Confirm the clear: check the job in Tapis first.")},
+                            status=status.HTTP_400_BAD_REQUEST)
+        cleared = node_requests.staff_clear(task, request.user)
+        if cleared == node_requests.STAFF_CLEAR_BUSY:
+            return Response({'error': _("This task is being processed right now. Try again in a minute.")},
+                            status=status.HTTP_409_CONFLICT)
+        if cleared is None:
+            return Response({'error': _("This task is not held, so there is nothing to clear.")},
+                            status=status.HTTP_409_CONFLICT)
+        return Response({'success': True})
 
     @action(detail=True, methods=['get'])
     def output(self, request, pk=None, project_pk=None):
@@ -446,17 +494,34 @@ class TaskViewSet(viewsets.ViewSet):
         except (ObjectDoesNotExist, ValidationError):
             raise exceptions.NotFound()
 
+        data = self.resume_check(task)
+        if lifecycle_enabled():
+            # Fork (UX-34): true when POST would refuse, so the row can say why instead of offering it
+            data = dict(data, gated=self.resume_refused(task, data))
+            if data.get('reason') == RESUME_SIGNIN_REQUIRED:
+                # Fork (UX-34, §F): whose session it is: the check uses the token of the user the
+                # task runs under, who may not be the one asking
+                data['signin_self'] = request.user.pk == task._tapis_token_user().pk
+        return Response(data)
+
+    def resume_check(self, task):
+        """What the node says about resuming this task, as the GET answers it (cached)."""
         if not task.has_tapis_node():
-            return Response({'resumable': False, 'reason': 'not_tapis'})
+            return {'resumable': False, 'reason': 'not_tapis'}
         if not task.uuid:
-            return Response({'resumable': False, 'reason': 'no_node_task'})
+            return {'resumable': False, 'reason': 'no_node_task'}
 
         cache_key = 'task-resume:{}:{}'.format(task.id, task.uuid)
         data = cache.get(cache_key)
         if data is None:
             info = task.processing_node.get_task_resume_info(task.uuid, task._get_tapis_jwt_token())
-            if info is None:
-                return Response({'resumable': False, 'reason': 'unavailable'})
+            signin = isinstance(info, dict) and info.get('reason') == RESUME_SIGNIN_REQUIRED
+            if info is None or (signin and not lifecycle_enabled()):
+                return {'resumable': False, 'reason': 'unavailable'}
+            if signin:
+                # Fork (UX-34, §F): the node refused the token, not the checkpoint. Not cached, so
+                # the first check after signing in again asks the node.
+                return {'resumable': False, 'reason': RESUME_SIGNIN_REQUIRED}
 
             data = {
                 'resumable': bool(info.get('resumable')),
@@ -470,7 +535,18 @@ class TaskViewSet(viewsets.ViewSet):
             }
             cache.set(cache_key, data, self.RESUME_CACHE_SECONDS)
 
-        return Response(data)
+        return data
+
+    @staticmethod
+    def resume_refused(task, data):
+        """
+        Fork (UX-34): True when the node itself answered that the task cannot be resumed.
+        A task that is not on a Tapis node, has no node task, or whose check could not be
+        answered ('unavailable', or the token was refused: 'signin_required') is not refused
+        here: the node and the task loop decide.
+        """
+        return bool(task.uuid and task.has_tapis_node() and data.get('resumable') is False and
+                    data.get('reason') not in ('unavailable', RESUME_SIGNIN_REQUIRED))
 
     def post_resume(self, request, pk, project_pk):
         try:
@@ -494,6 +570,12 @@ class TaskViewSet(viewsets.ViewSet):
         # id has nothing to restart, so it resumes from its parent's checkpoint instead.
         changed = []
         if task.uuid:
+            # Fork (UX-34): ask the node before any action is set; refuse with its reason
+            if lifecycle_enabled():
+                check = self.resume_check(task)
+                if self.resume_refused(task, check):
+                    return Response({'error': _("This task cannot be resumed."), 'reason': check.get('reason') or 'unknown'},
+                                    status=status.HTTP_409_CONFLICT)
             pending_action = pending_actions.RESTART
         elif task.parent_task_uuid:
             pending_action = pending_actions.RESUME

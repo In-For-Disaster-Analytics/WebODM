@@ -560,6 +560,27 @@ WO_DSO_AGENT_URL = os.environ.get('WO_DSO_AGENT_URL', '')
 # Externally reachable base URL for WebODM (used to build CKAN resource links).
 WO_URL           = os.environ.get('WO_URL', 'http://localhost:8000')
 
+# Fork (UX-35): task lifecycle on Tapis-backed processing nodes. The flag is off by default; the
+# numbers are read with a fallback to their default when the value is not an integer.
+WO_TASK_LIFECYCLE_V2 = str(os.environ.get('WO_TASK_LIFECYCLE_V2', 'NO')).strip().upper() in ('YES', 'TRUE', '1', 'ON')
+
+
+def _task_lifecycle_int(name, default):
+    try:
+        value = int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+# Minutes after a cancel request before the task shows "could not confirm" (resends continue)
+WO_TASK_CANCEL_BOUND_MINUTES = _task_lifecycle_int('WO_TASK_CANCEL_BOUND_MINUTES', 15)
+# Attempts to create a task on the node, and the minimum seconds between two attempts
+WO_TASK_CREATE_MAX_ATTEMPTS = _task_lifecycle_int('WO_TASK_CREATE_MAX_ATTEMPTS', 5)
+WO_TASK_CREATE_RETRY_SECONDS = _task_lifecycle_int('WO_TASK_CREATE_RETRY_SECONDS', 60)
+# Seconds a cached job status is kept for display
+WO_TASK_STATUS_TTL_SECONDS = _task_lifecycle_int('WO_TASK_STATUS_TTL_SECONDS', 600)
+
 # Guided GCPs plugin: camera-projected GCP suggestions. Validated against LS6 output on
 # 2026-12-03 (coreplugins/guidedgcp/validation/README.md); set NO to fall back to EXIF ranking.
 WO_GUIDED_GCP_PROJECTION_VALIDATED = os.environ.get('WO_GUIDED_GCP_PROJECTION_VALIDATED', 'YES') == 'YES'
@@ -683,8 +704,8 @@ DOCS_LINK = "https://docs.webodm.org"
 # Link to Splat docs
 SPLAT_DOCS_LINK = "https://docs.webodm.org/gaussian-splats/#software"
 
-# Link to task options docs
-TASK_OPTIONS_DOCS_LINK = ""
+# Link to task options docs (fork: the ODM options reference, UX-03)
+TASK_OPTIONS_DOCS_LINK = "https://docs.opendronemap.org/arguments/"
 
 # Whether to show deprecation messages
 DEPRECATION_WARNINGS = True

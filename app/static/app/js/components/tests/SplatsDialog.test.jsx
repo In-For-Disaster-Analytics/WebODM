@@ -89,4 +89,61 @@ describe('<SplatsDialog />', () => {
       expect(instance.versionLabel({backend: 'clusterodx', settings: {num_iterations: 7000}, node_profile: 'nodesplat-a100-node'})).toContain('Full A100 node');
       expect(instance.versionLabel({backend: 'clusterodx', settings: {num_iterations: 7000}, node_profile: 'nodesplat-v1'})).not.toContain('Standard');
     });
+  
+  it('names the versions the next run removes before Train (view-5)', () => {
+    global.$ = require('jquery');
+    const realInterpolate = window.interpolate;
+    window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+    jest.spyOn(global.$, 'ajax').mockImplementation(() => global.$.Deferred().promise());
+    try{
+      const wrapper = mount(<SplatsDialog task={task} projectId={1} canEdit={true} onClose={() => {}} />);
+      const old = {id: 'old', state: 'ready', backend: 'direct_tapis', preset: 'fast', settings: {num_iterations: 1000}, created_at: '2026-01-02T03:04:05Z'};
+      wrapper.setState({checkingShots: false, ls6: {enabled: true, keep_versions: 5, run: null, runs: [old], would_remove: ['old']}});
+      expect(wrapper.find('.splat-retention-notice').text()).toMatch(/^Keeps the version shown in the 3D view and the 5 newest other trained versions.*This run removes .*1000 iterations/);
+      wrapper.setState({ls6: {enabled: true, keep_versions: 5, run: null, runs: [old], would_remove: []}});
+      expect(wrapper.find('.splat-retention-notice').text()).toMatch(/removes no versions\.$/);
+    }finally{
+      window.interpolate = realInterpolate;
+    }
   });
+
+  it('lets the user keep the shown version, and says what that run removes (WS1.7)', () => {
+    global.$ = require('jquery');
+    const realInterpolate = window.interpolate;
+    window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+    const ajax = jest.spyOn(global.$, 'ajax').mockImplementation(() => global.$.Deferred().promise());
+    try{
+      const wrapper = mount(<SplatsDialog task={task} projectId={1} canEdit={true} onClose={() => {}} />);
+      const old = {id: 'old', state: 'ready', backend: 'direct_tapis', preset: 'fast', settings: {num_iterations: 1000}, created_at: '2026-01-02T03:04:05Z'};
+      const mid = {id: 'mid', state: 'ready', backend: 'direct_tapis', preset: 'best', settings: {num_iterations: 3000}, created_at: '2026-01-03T03:04:05Z'};
+      const ls6 = {enabled: true, keep_versions: 5, run: null, runs: [mid, old], would_remove: ['old'], would_remove_kept_active: ['mid']};
+
+      // No version shown yet: the new one is shown whatever the choice, so none is offered
+      wrapper.setState({checkingShots: false, ls6: {...ls6, active_run_id: null}});
+      expect(wrapper.find('.splat-make-active').exists()).toBe(false);
+      expect(wrapper.find('.splat-retention-notice').text()).toContain('1000 iterations');
+
+      wrapper.setState({ls6: {...ls6, active_run_id: 'old'}});
+      const box = wrapper.find('.splat-make-active input');
+      expect(box.prop('checked')).toBe(true);
+      expect(wrapper.find('.splat-retention-notice').text()).toContain('1000 iterations');
+
+      box.simulate('change', {target: {checked: false}});
+      expect(wrapper.state('makeActive')).toBe(false);
+      expect(wrapper.find('.splat-retention-notice').text()).toContain('3000 iterations');
+      expect(wrapper.find('.splat-retention-notice').text()).not.toContain('1000 iterations');
+
+      ajax.mockClear();
+      wrapper.instance().handleTrainLs6();
+      const post = ajax.mock.calls.map(c => c[0]).find(o => o.type === 'POST' && /\/runs$/.test(o.url));
+      expect(post.data.make_active).toBe(0);
+
+      wrapper.setState({makeActive: true});
+      ajax.mockClear();
+      wrapper.instance().handleTrainLs6();
+      expect(ajax.mock.calls.map(c => c[0]).find(o => o.type === 'POST' && /\/runs$/.test(o.url)).data.make_active).toBe(1);
+    }finally{
+      window.interpolate = realInterpolate;
+    }
+  });
+});

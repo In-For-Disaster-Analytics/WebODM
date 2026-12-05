@@ -18,7 +18,9 @@ module.exports = {
     Dashboard: ['./app/static/app/js/Dashboard.jsx'],
     MapView: ['./app/static/app/js/MapView.jsx'],
     ModelView: ['./app/static/app/js/ModelView.jsx'],
-    PluginBrowser: ['./app/static/app/js/PluginBrowser.jsx']
+    PluginBrowser: ['./app/static/app/js/PluginBrowser.jsx'],
+    // Fork (UX-22, nav-2): HPC access status page
+    HpcAccessStatus: ['./app/static/app/js/HpcAccessStatus.jsx']
   },
 
   output: {

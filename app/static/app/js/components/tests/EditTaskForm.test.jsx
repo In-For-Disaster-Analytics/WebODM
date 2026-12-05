@@ -37,6 +37,23 @@ describe('<EditTaskForm />', () => {
     }
   });
 
+  it('tells a researcher with no usable node to contact support, not to edit permissions (setup-9)', () => {
+    window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+    const getJSON = jest.spyOn($, 'getJSON').mockImplementation((url, cb) => {
+      if (url.indexOf('/api/processingnodes/') === 0) cb([]);
+      return {fail(){ return this; }, abort(){}};
+    });
+    try{
+      const wrapper = shallow(<EditTaskForm />);
+      const error = wrapper.state('error');
+      expect(error).toMatch(/Your account cannot reach a processing node yet/);
+      expect(error).toMatch(/dso@tacc\.utexas\.edu/);
+      expect(error).toMatch(/<details class="no-nodes-admin">/);
+    }finally{
+      getJSON.mockRestore();
+    }
+  });
+
   it('adds default Tapis options to task submissions', () => {
     const wrapper = shallow(<EditTaskForm />);
     const result = wrapper.instance().withDefaultTapisOptions([], [

@@ -72,6 +72,19 @@ const runtimeFactor = (preset, factors = RUNTIME_FACTORS) => {
   return Number.isFinite(factor) && factor > 0 ? factor : 1.0;
 };
 
+// ODM's help text: each step up in point cloud quality costs about 4x in the dense stage.
+const QUALITY_STEP_MULTIPLIER = 4;
+const QUALITY_STEPS_ABOVE_LOW = { medium: 1, high: 2, ultra: 3 };
+
+// While RUNTIME_FACTORS are uncalibrated (#38), the multiplier to suggest for qualities above
+// Low, or null (Low, Lowest, Fast mode, or a calibrated factor for this quality). A quality
+// that is not written means ODM's own default, medium.
+const uncalibratedMultiplier = (preset, factors = RUNTIME_FACTORS) => {
+  if (runtimeFactor(preset, factors) !== 1.0 || isFastOrthophoto(preset)) return null;
+  const steps = QUALITY_STEPS_ABOVE_LOW[pointCloudQuality(preset) || 'medium'];
+  return steps ? Math.pow(QUALITY_STEP_MULTIPLIER, steps) : null;
+};
+
 const presetDisablesGpu = preset => {
   const value = presetOption(preset, 'no-gpu');
   return value === true || String(value).toLowerCase() === 'true';
@@ -92,9 +105,28 @@ const previousValues = previous => {
 
 const roundUpTo = (minutes, step) => Math.ceil(minutes / step) * step;
 
+// The run time to suggest for the quality choice while the factors are uncalibrated (#38): the
+// recommendation times the multiplier, rounded up to half an hour and never above `limitMinutes`
+// (the queue's and the processing node's limit). Null when there is nothing to suggest.
+// `capped` means the limit cut the suggestion; `atLimit` means the recommendation already
+// uses the whole limit, so there is no longer run time to suggest.
+const qualitySuggestion = (preset, baseMinutes, limitMinutes, factors = RUNTIME_FACTORS) => {
+  const multiplier = uncalibratedMultiplier(preset, factors);
+  const base = toInt(baseMinutes);
+  if (!multiplier || !base || base <= 0) return null;
+  const wanted = roundUpTo(base * multiplier, QUALITY_ROUND_MINUTES);
+  const limit = Number.isFinite(limitMinutes) && limitMinutes > 0 ? limitMinutes : null;
+  if (limit !== null && wanted > limit) {
+    return { multiplier, minutes: Math.max(limit, base), capped: true, atLimit: base >= limit };
+  }
+  return { multiplier, minutes: wanted, capped: false, atLimit: false };
+};
+
 const ComputeRecommender = {
   RUNTIME_FACTORS,
   runtimeFactor,
+  uncalibratedMultiplier,
+  qualitySuggestion,
 
   // options: { queue, nodes, maxMinutes } — the node's tapis-* option objects (may be undefined)
   // preset: { name, options: [{name, value}] } — supplies pc-quality / fast-orthophoto / no-gpu

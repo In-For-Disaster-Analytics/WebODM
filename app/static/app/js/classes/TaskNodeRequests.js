@@ -1,12 +1,25 @@
-import { _ } from './gettext';
+import { _, interpolate } from './gettext';
 import statusCodes from './StatusCodes';
 
 // Fork (UX-32): what to say when a request to the processing node was not completed.
 // `short` is for the task row, `text` for the expanded task.
 const notices = {
   cancelNotConfirmed: {
-    short: () => _("Cancel not confirmed"),
-    text: () => _("Cancel not confirmed; the Lonestar6 job may still be running. The cancel is sent again until the processing node confirms it.")
+    short: () => _("Cancel requested"),
+    text: () => _("Cancel requested. Lonestar6 has not confirmed that the job stopped. The cancel is sent again until it does.")
+  },
+  // Fork (UX-36): the node declined the cancel, or answered that it failed (task.cancel_state)
+  cancelDeclined: {
+    short: () => _("Sign in to finish cancel"),
+    text: () => _("Sign in to Tapis to finish the cancel. The cancel stays requested.")
+  },
+  cancelFailed: {
+    short: task => task.cancel_reason ?
+      interpolate(_("Cancel did not go through: %(reason)s. Retrying."), {reason: task.cancel_reason}) :
+      _("Cancel requested"),
+    text: task => task.cancel_reason ?
+      interpolate(_("Cancel did not go through: %(reason)s. Retrying."), {reason: task.cancel_reason}) :
+      _("Cancel requested. Lonestar6 has not confirmed that the job stopped. The cancel is sent again until it does.")
   },
   needsTapisLogin: {
     short: () => _("Needs Tapis login"),
@@ -22,13 +35,24 @@ const notices = {
   }
 };
 
-const pick = key => ({ key, short: notices[key].short(), text: notices[key].text() });
+const pick = (key, task = {}) => ({ key, short: notices[key].short(task), text: notices[key].text(task) });
+
+// Fork (UX-34): a task that ended (finished first, failed, canceled) has no cancel to wait for,
+// even if `cancel_requested_at` is still set
+const ENDED = [statusCodes.COMPLETED, statusCodes.FAILED, statusCodes.CANCELED];
 
 export default {
+  ENDED,
+
   // The notices to show for a task, most important first.
   forTask(task){
     const list = [];
-    if (task.cancel_requested_at && task.status !== statusCodes.CANCELED) list.push(pick('cancelNotConfirmed'));
+    if (task.cancel_requested_at && ENDED.indexOf(task.status) === -1){
+      // Fork (UX-36): `cancel_state` is sent only with the lifecycle flag on
+      const key = task.cancel_state === 'declined' ? 'cancelDeclined' :
+                  task.cancel_state === 'failed' ? 'cancelFailed' : 'cancelNotConfirmed';
+      list.push(pick(key, task));
+    }
     if (task.needs_tapis_login && task.status !== statusCodes.CANCELED) list.push(pick('needsTapisLogin'));
     if (task.node_notice && notices[task.node_notice]) list.push(pick(task.node_notice));
     return list;

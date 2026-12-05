@@ -6,15 +6,22 @@ describe('TaskNodeRequests.forTask (fork UX-32)', () => {
     expect(TaskNodeRequests.forTask({ status: 20 })).toEqual([]);
   });
 
-  it('says the cancel is not confirmed while it is only requested', () => {
+  it('says the cancel is requested, not done, while it is only requested', () => {
     const [notice] = TaskNodeRequests.forTask({ status: 20, cancel_requested_at: '2026-12-04T10:00:00Z' });
     expect(notice.key).toBe('cancelNotConfirmed');
-    expect(notice.short).toBe('Cancel not confirmed');
-    expect(notice.text).toMatch(/Lonestar6 job may still be running/);
+    expect(notice.short).toBe('Cancel requested');
+    expect(notice.text).toMatch(/Lonestar6 has not confirmed that the job stopped/);
   });
 
   it('says nothing once the task is canceled', () => {
     expect(TaskNodeRequests.forTask({ status: 50, cancel_requested_at: '2026-12-04T10:00:00Z' })).toEqual([]);
+  });
+
+  it('says nothing once the task finished first or failed (fork UX-34)', () => {
+    // a requested cancel can be overtaken by the job finishing; the column is kept for the record
+    expect(TaskNodeRequests.forTask({ status: 40, cancel_requested_at: '2026-12-04T10:00:00Z' })).toEqual([]);
+    expect(TaskNodeRequests.forTask({ status: 30, cancel_requested_at: '2026-12-04T10:00:00Z',
+                                      cancel_state: 'declined' })).toEqual([]);
   });
 
   it('shows the needs-login state', () => {
@@ -29,5 +36,31 @@ describe('TaskNodeRequests.forTask (fork UX-32)', () => {
   it('shows a notice from the server by its code, and ignores unknown codes', () => {
     expect(TaskNodeRequests.forTask({ status: 20, node_notice: 'request_declined' })[0].key).toBe('request_declined');
     expect(TaskNodeRequests.forTask({ status: 20, node_notice: 'other' })).toEqual([]);
+  });
+
+  describe('cancel state (fork UX-36)', () => {
+    const base = { status: 20, cancel_requested_at: '2026-12-04T10:00:00Z' };
+    beforeEach(() => {
+      global.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+      window.interpolate = global.interpolate;
+    });
+
+    it('tells the user to sign in when the node declined the cancel', () => {
+      const [notice] = TaskNodeRequests.forTask(Object.assign({ cancel_state: 'declined' }, base));
+      expect(notice.key).toBe('cancelDeclined');
+      expect(notice.text).toBe('Sign in to Tapis to finish the cancel. The cancel stays requested.');
+    });
+
+    it('gives the node reason when the cancel failed, and says it is retried', () => {
+      const [notice] = TaskNodeRequests.forTask(Object.assign({ cancel_state: 'failed', cancel_reason: 'Tapis refused' }, base));
+      expect(notice.key).toBe('cancelFailed');
+      expect(notice.short).toBe('Cancel did not go through: Tapis refused. Retrying.');
+    });
+
+    it('keeps "Cancel requested" for a failure with no reason, requested and not confirmed', () => {
+      expect(TaskNodeRequests.forTask(Object.assign({ cancel_state: 'failed', cancel_reason: null }, base))[0].short).toBe('Cancel requested');
+      expect(TaskNodeRequests.forTask(Object.assign({ cancel_state: 'requested' }, base))[0].key).toBe('cancelNotConfirmed');
+      expect(TaskNodeRequests.forTask(Object.assign({ cancel_state: 'not_confirmed' }, base))[0].key).toBe('cancelNotConfirmed');
+    });
   });
 });

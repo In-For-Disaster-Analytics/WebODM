@@ -71,7 +71,10 @@ class UpgradeCompatibilityTests(unittest.TestCase):
                 if app == 'app':
                     self.assertIn(dependency, dependencies, (name, dependency))
                     referenced.add(dependency)
-        self.assertEqual(set(dependencies) - referenced, {'0057_setting_organization_website'})
+        # Exactly one migration no other one depends on; a second leaf means two branches that
+        # need a merge migration. Not a fixed name, so each new migration does not break it.
+        leaves = set(dependencies) - referenced
+        self.assertEqual(len(leaves), 1, sorted(leaves))
 
 
 if __name__ == '__main__':

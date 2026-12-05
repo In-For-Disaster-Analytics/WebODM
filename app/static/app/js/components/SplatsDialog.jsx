@@ -102,6 +102,8 @@ class SplatsDialog extends React.Component {
       train: {...CLIENT_PRESETS[DEFAULT_PRESET], validate: false},
       // The LS6 node size; empty means the server's default node.
       nodeProfile: "",
+      // WS1.7 (view-5): whether the next run replaces the version shown in the 3D view
+      makeActive: true,
       showAdvancedTraining: false,
       signinUrl: null,
       checkingShots: true,
@@ -440,6 +442,7 @@ class SplatsDialog extends React.Component {
       .done(resp => {
         if (!this._mounted) return;
         this.setState(state => ({ls6Busy: false, ls6: {...state.ls6, runs: (state.ls6.runs || []).map(r => r.id === resp.run.id ? {...r, ...resp.run} : r)}}));
+        this.loadLs6(); // WS1.7: a pin changes what the next run removes
       })
       .fail(e => { if (this._mounted) this.setState({ls6Busy: false, error: this.ls6Error(e)}); });
   }
@@ -453,6 +456,34 @@ class SplatsDialog extends React.Component {
     // Only a non-default node is worth naming in the list.
     const node = this.nodeSizes().find(n => n.id === r.node_profile);
     return node && !node.default ? `${label}, ${node.label}` : label;
+  }
+
+  // WS1.7 (view-5): the choice only matters when a version is shown already; otherwise the new one is
+  keepsShownVersion = () => {
+    const ls6 = this.state.ls6 || {};
+    return !this.state.makeActive && !!ls6.active_run_id;
+  }
+
+  renderMakeActive() {
+    if (!(this.state.ls6 || {}).active_run_id) return null;
+    return <label className="splat-checkbox splat-make-active" title={_("Unchecked, the version shown now stays in the 3D view. You can show the new one later from Versions with Make active.")}>
+      <input type="checkbox" checked={this.state.makeActive} disabled={this.state.ls6Busy}
+        onChange={e => this.setState({makeActive: e.target.checked})} /> {_("Show the new version in the 3D view when it is ready")}
+    </label>;
+  }
+
+  // WS1.7 (view-5): which versions the next run deletes, named from the server's retention rules
+  renderRetentionNotice(runs) {
+    const { ls6 } = this.state;
+    const wouldRemove = this.keepsShownVersion() ? ls6.would_remove_kept_active : ls6.would_remove;
+    if (!Array.isArray(wouldRemove)) return null;
+    const keep = ls6.keep_versions || 5;
+    const named = wouldRemove.map(id => (runs || []).find(r => r.id === id)).filter(r => r)
+      .map(r => `${new Date(r.created_at).toLocaleString()} (${this.versionLabel(r)})`);
+    const removes = named.length ? named.join("; ") : _("no versions");
+    return <p className="splat-retention-notice">
+      {interpolate(_("Keeps the version shown in the 3D view and the %(count)s newest other trained versions, plus pinned and uploaded ones. This run removes %(removes)s."), {count: keep, removes: removes})}
+    </p>;
   }
 
   nodeSizes = () => {
@@ -629,7 +660,8 @@ class SplatsDialog extends React.Component {
              sh_degree: train.sh_degree, max_gaussians: train.max_gaussians,
              densify_until: train.densify_until, seed_points: train.seed_points,
              validate: train.validate ? 1 : 0, preset: this.currentPreset(),
-             node_profile: this.state.nodeProfile}})
+             node_profile: this.state.nodeProfile,
+             make_active: this.keepsShownVersion() ? 0 : 1}})
       .done(resp => { if (this._mounted) {
         this.applyLs6Run(resp.run);
         this.selectConsoleRun(resp.run.id);
@@ -799,6 +831,8 @@ class SplatsDialog extends React.Component {
           {run.progress ? ` (${run.progress.iteration} / ${run.progress.total})` : ''}</p> : null}
         {!this.props.canEdit ? <p>{_("You don't have permission to train a model for this task.")}</p> : null}
         {canTrain ? this.renderTrainingSettings(active) : null}
+        {canTrain && !active ? this.renderMakeActive() : null}
+        {canTrain && !active ? this.renderRetentionNotice(ls6.runs) : null}
         {canTrain ? <div className="splat-train-actions">
           <button type="button" className="btn btn-primary" onClick={this.handleTrainLs6} disabled={ls6Busy || active}>
             <i className={ls6Busy ? "fa fa-circle-notch fa-spin fa-fw" : "fa fa-bolt fa-fw"}></i> {_("Train on LS6")}

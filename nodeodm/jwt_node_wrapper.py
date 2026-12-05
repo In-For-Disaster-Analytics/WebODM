@@ -15,8 +15,8 @@ from pyodx import Node
 from pyodx.exceptions import NodeServerError, NodeConnectionError
 from pyodx.types import TaskStatus
 from .url_security import redact_query_params, redact_text, redact_url
-from .node_requests import (NodeAuthRefused, RETRY_STATUS_CODES, is_unknown_task_answer,  # Fork (UX-32, UX-33)
-                            service_headers)
+from .node_requests import (NodeAuthRefused, RETRY_STATUS_CODES, is_unknown_task_answer, is_unknown_task_error,  # Fork (UX-32, UX-33)
+                            service_headers, CreateFailure, classify_create_failure, request_never_sent)
 
 logger = logging.getLogger('app.logger')
 
@@ -151,6 +151,40 @@ class JWTNodeWrapper:
             raise NodeServerError("ClusterODM options response is not a list")
         return [SimpleNamespace(**option) for option in data if isinstance(option, dict)]
     
+    @staticmethod
+    def _create_failure(message, status_code=None, connection_error=False, error_text=None):
+        """Fork (UX-32): log a failed create and build the error that carries its class."""
+        logger.error(message)
+        return CreateFailure(classify_create_failure(status_code, connection_error=connection_error,
+                                                     error_text=error_text),
+                             message, status_code)
+
+    def _task_from_create_response(self, response, what):
+        """
+        Fork (UX-32): the task result of a create answer, or a CreateFailure that carries the
+        class of the failure. ``what`` names the request in messages ("create task").
+        """
+        class TaskResult:
+            def __init__(self, uuid):
+                self.uuid = uuid
+
+        if response.status_code != 200:
+            raise self._create_failure(f"Failed to {what}: HTTP {response.status_code} - {response.text}",
+                                       response.status_code, error_text=response.text)
+        try:
+            result = response.json()
+        except ValueError as e:
+            logger.error(f"Invalid JSON response: {redact_text(response.text)}")
+            raise self._create_failure(f"Invalid JSON response from ClusterODM: {str(e)}", 200)
+
+        if 'uuid' in result:
+            logger.info(f"Successfully created task with UUID: {result['uuid']}")
+            return TaskResult(result['uuid'])
+        if isinstance(result, dict) and result.get('error'):
+            raise self._create_failure(f"ClusterODM returned error: {result['error']}", 200,
+                                       error_text=str(result['error']))
+        raise self._create_failure(f"No UUID in response: {result}", 200)
+
     def create_task(self, images, options, name=None, progress_callback=None):
         """
         Create a new task on the processing node with JWT token support.
@@ -216,15 +250,10 @@ class JWTNodeWrapper:
             # Make the request
             try:
                 response = requests.post(endpoint, files=files, data=data, timeout=self.timeout)
-            except requests.exceptions.ConnectionError as e:
-                logger.error(f"Connection error when creating task: {str(e)}")
-                raise Exception(f"Failed to connect to ClusterODM: {str(e)}")
-            except requests.exceptions.Timeout as e:
-                logger.error(f"Timeout error when creating task: {str(e)}")
-                raise Exception(f"Request to ClusterODM timed out: {str(e)}")
             except requests.exceptions.RequestException as e:
-                logger.error(f"Request error when creating task: {str(e)}")
-                raise Exception(f"Request failed: {str(e)}")
+                # Fork (UX-34): only a request that never reached the node is a connection failure
+                raise self._create_failure(f"Request to ClusterODM failed: {str(e)}",
+                                           connection_error=request_never_sent(e))
             
             # Log detailed response information
             logger.info(f"=== HTTP RESPONSE DETAILS ===")
@@ -257,37 +286,9 @@ class JWTNodeWrapper:
                     # Not JSON response, treat as generic auth error
                     pass
 
-                error_msg = f"Authentication failed: HTTP 401 - {response.text}"
-                logger.error(error_msg)
-                raise Exception(error_msg)
+                raise self._create_failure(f"Authentication failed: HTTP 401 - {response.text}", 401)
 
-            if response.status_code == 200:
-                try:
-                    result = response.json()
-                except ValueError as e:
-                    logger.error(f"Invalid JSON response: {redact_text(response.text)}")
-                    raise Exception(f"Invalid JSON response from ClusterODM: {str(e)}")
-
-                if 'uuid' in result:
-                    # Create a task-like object that has the uuid attribute
-                    class TaskResult:
-                        def __init__(self, uuid):
-                            self.uuid = uuid
-
-                    logger.info(f"Successfully created task with UUID: {result['uuid']}")
-                    return TaskResult(result['uuid'])
-                elif 'error' in result:
-                    error_msg = f"ClusterODM returned error: {result['error']}"
-                    logger.error(error_msg)
-                    raise Exception(error_msg)
-                else:
-                    error_msg = f"No UUID in response: {result}"
-                    logger.error(error_msg)
-                    raise Exception(error_msg)
-            else:
-                error_msg = f"Failed to create task: HTTP {response.status_code} - {response.text}"
-                logger.error(error_msg)
-                raise Exception(error_msg)
+            return self._task_from_create_response(response, "create task")
                 
         except Exception as e:
             logger.error(f"Error creating task with JWT token: {str(e)}")
@@ -326,34 +327,14 @@ class JWTNodeWrapper:
             else:
                 data['options'] = '[]'
 
-            response = requests.post(endpoint, data=data, timeout=self.timeout)
+            try:
+                response = requests.post(endpoint, data=data, timeout=self.timeout)
+            except requests.exceptions.RequestException as e:
+                # Fork (UX-34): only a request that never reached the node is a connection failure
+                raise self._create_failure(f"Request to ClusterODM failed: {str(e)}",
+                                           connection_error=request_never_sent(e))
 
-            if response.status_code == 200:
-                try:
-                    result = response.json()
-                except ValueError as e:
-                    logger.error(f"Invalid JSON response: {redact_text(response.text)}")
-                    raise Exception(f"Invalid JSON response from ClusterODM: {str(e)}")
-
-                if 'uuid' in result:
-                    class TaskResult:
-                        def __init__(self, uuid):
-                            self.uuid = uuid
-
-                    logger.info(f"Successfully created task from path with UUID: {result['uuid']}")
-                    return TaskResult(result['uuid'])
-                elif 'error' in result:
-                    error_msg = f"ClusterODM returned error: {result['error']}"
-                    logger.error(error_msg)
-                    raise Exception(error_msg)
-                else:
-                    error_msg = f"No UUID in response: {result}"
-                    logger.error(error_msg)
-                    raise Exception(error_msg)
-            else:
-                error_msg = f"Failed to create task from path: HTTP {response.status_code} - {response.text}"
-                logger.error(error_msg)
-                raise Exception(error_msg)
+            return self._task_from_create_response(response, "create task from path")
 
         except Exception as e:
             logger.error(f"Error creating task from path with JWT token: {str(e)}")
@@ -610,12 +591,15 @@ class JWTNodeWrapper:
                     self.base_url = wrapper.base_url
                     self.auth_token = auth_token
                     self.timeout = timeout
+                    # Fork (UX-32): the raw /info answer; pyodx TaskInfo drops fields it does not know
+                    self.raw_info = task_info_data
 
                 def info(self, with_output=True):
                     if self._wrapper:
                         try:
                             fetched = self._wrapper._fetch_task_info(self.uuid, with_output)
                             self._info_data = fetched
+                            self.raw_info = fetched  # Fork (UX-32)
                         except Exception as e:
                             logger.warning(f"[JWTNodeWrapper] Failed to fetch task info with output: {str(e)}")
                     if 'output' not in self._info_data or self._info_data['output'] is None:
@@ -854,6 +838,8 @@ class JWTNodeWrapper:
                                     result = remove_response.json()
                                     logger.info(f"Task removal response: {result}")
                                     logger.info(f"============================================")
+                                    if self._wrapper.tapis_backed and is_unknown_task_error(result):  # Fork (UX-32)
+                                        return {"success": True, "message": "Task not found on ClusterODM, removed from WebODM"}
                                     return result
                                 except ValueError:
                                     # Some removal endpoints may return plain text instead of JSON
@@ -1013,6 +999,8 @@ class JWTNodeWrapper:
                     result = cancel_response.json()
                     logger.info(f"Task cancel response: {result}")
                     logger.info(f"============================================")
+                    if self.tapis_backed and is_unknown_task_error(result):  # Fork (UX-32)
+                        return {"success": True, "message": "Task not found on ClusterODM, considered canceled"}
                     return result
                 except ValueError:
                     logger.info(f"Task cancel response (text): {redact_text(cancel_response.text)}")

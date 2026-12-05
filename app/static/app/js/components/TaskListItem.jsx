@@ -14,18 +14,21 @@ import TaskPluginActionButtons from './TaskPluginActionButtons';
 import MoveTaskDialog from './MoveTaskDialog';
 import ManageMediaDialog from './ManageMediaDialog';
 import SplatsDialog from './SplatsDialog';
+import SplatFailure from '../classes/SplatFailure';
 import PipelineSteps from '../classes/PipelineSteps';
 import Css from '../classes/Css';
 import Tags from '../classes/Tags';
-import Trans from './Trans';
 import Utils from '../classes/Utils';
 import PdfPopup from './PdfPopup';
-import HpcAccess from '../classes/HpcAccess';
-import HpcAccessBanner from './HpcAccessBanner';
 import TaskCancel from '../classes/TaskCancel'; // fork (UX-03)
+import TaskFailureAdvice from './TaskFailureAdvice'; // fork (UX-03)
+import TaskStatus from './TaskStatus'; // fork (UX-29)
 import TaskNodeRequests from '../classes/TaskNodeRequests'; // fork (UX-32)
+import TaskRunStatus from './TaskRunStatus'; // fork (UX-36)
+import TaskNotices from '../classes/TaskNotices'; // fork (UX-36)
 import { unitSystem } from '../classes/Units';
 import { _, interpolate } from '../classes/gettext';
+import { reasonText } from '../classes/RestartAdvice'; // Fork (UX-34)
 
 class TaskListItem extends React.Component {
   static propTypes = {
@@ -65,6 +68,10 @@ class TaskListItem extends React.Component {
       showMediaDialog: false,
       showSplatsDialog: false,
       splatRun: null, // the in-progress LS6 training run, from a dedicated lightweight poll
+      splatFailedRun: null, // Fork (UX-17): the newest run when it failed and is not dismissed
+      resumeCheck: null, // Fork (UX-34): the node's answer on resuming this task, read when the Restart menu opens
+      lastUpdated: Date.now(), // Fork (UX-29, wait-4): when the row last refreshed successfully
+      refreshFailures: 0, // Fork (UX-29, wait-4): consecutive failed refreshes
     }
 
     for (let k in props.data){
@@ -138,7 +145,8 @@ class TaskListItem extends React.Component {
       .done(json => {
         const run = json && json.run && json.run.active ? json.run : null;
         const previous = this.state.splatRun;
-        this.setState({splatRun: run});
+        const failed = json && json.failed_run;
+        this.setState({splatRun: run, splatFailedRun: failed && !SplatFailure.isDismissed(failed.id) ? failed : null});
         if (run){
           this.splatRunTimeout = setTimeout(() => this.probeSplatRun(), 15000);
         }else if (previous){
@@ -154,16 +162,36 @@ class TaskListItem extends React.Component {
       });
   }
 
+  // Fork (UX-29): extension points for the Lonestar6 job lifecycle (WS0.5/WS0.6): queue,
+  // submitted-at, "Cancel requested" and "needs Tapis login". Return lines (nodes) for
+  // `statusExtraLines` and an optional block for `statusSecondary`; TaskStatus renders them
+  // under the status.
+  // Fork (UX-36): the Lonestar6 run state. Both render nothing unless the task JSON carries
+  // `tapis_state`, so a row without the new fields is unchanged. `cancelBoundExceeded` comes
+  // from `cancel_state`. A staff clear is shown through `last_error` ("Canceled by staff...").
+  statusExtraLines(){
+    const task = this.state.task;
+    const cancelBoundExceeded = task.cancel_state === 'not_confirmed';
+    return TaskRunStatus.stateText(task, {cancelBoundExceeded}) ?
+      [<TaskRunStatus key="run-state" task={task} part="state" cancelBoundExceeded={cancelBoundExceeded} />] : [];
+  }
+
+  statusSecondary(){
+    const task = this.state.task;
+    return TaskRunStatus.isAvailable(task) ? <TaskRunStatus task={task} part="details" /> : null;
+  }
+
   refresh(){
     // Fetch
     this.refreshRequest = $.getJSON(`/api/projects/${this.state.task.project}/tasks/${this.state.task.id}/`, json => {
       if (json.id){
         let oldStatus = this.state.task.status;
 
-        this.setState({task: json, actionButtonsDisabled: false});
+        this.setState({task: json, actionButtonsDisabled: false, lastUpdated: Date.now(), refreshFailures: 0}); // Fork (UX-29, wait-4)
 
         // Update timer if we switched to running
         if (oldStatus !== this.state.task.status){
+          TaskNotices.statusChanged(oldStatus, this.state.task); // Fork (UX-36): completion notice
           if (this.props.onStatusChanged) this.props.onStatusChanged(this.state.task);
 
           if (this.state.task.status === statusCodes.RUNNING){
@@ -193,6 +221,7 @@ class TaskListItem extends React.Component {
         // Assume this has been deleted
         if (this.props.onDelete) this.props.onDelete(this.state.task.id);
       }else{
+        this.setState(s => ({refreshFailures: s.refreshFailures + 1})); // Fork (UX-29, wait-4)
         this.setAutoRefresh();
       }
     });
@@ -202,12 +231,35 @@ class TaskListItem extends React.Component {
     if (this.shouldRefresh()) this.refreshTimeout = setTimeout(() => this.refresh(), this.props.refreshInterval || 3000);
   }
 
+  // Fork (UX-29, wait-4): a task that starts refreshing again (restart, resume) counts "last
+  // updated" from then, not from its last refresh before it ended
+  componentDidUpdate(prevProps, prevState){
+    if (!isTaskActive(prevState.task) && isTaskActive(this.state.task)){
+      this.setState({lastUpdated: Date.now(), refreshFailures: 0});
+    }
+  }
+
   componentWillUnmount(){
     this.unloadTimer();
     if (this.refreshRequest) this.refreshRequest.abort();
     if (this.refreshTimeout) clearTimeout(this.refreshTimeout);
     if (this.splatRunRequest) this.splatRunRequest.abort();
     if (this.splatRunTimeout) clearTimeout(this.splatRunTimeout);
+  }
+
+  // Fork (UX-17, view-5): the failure chip stays until dismissed; opening it shows the reason
+  splatFailedChip(){
+    const run = this.state.splatFailedRun;
+    if (!run) return "";
+    const dismiss = () => {
+      SplatFailure.dismiss(run.id);
+      this.setState({splatFailedRun: null});
+    };
+    const text = _("Splat training failed");
+    return <span className="splat-failed-badge label clickable" title={run.error ? `${text}: ${run.error}` : text}>
+      <a href="javascript:void(0)" onClick={() => this.setState({showSplatsDialog: true})}><i className="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i> {text}</a>
+      <button type="button" className="splat-failed-dismiss" title={_("Dismiss")} aria-label={_("Dismiss splat training failure")} onClick={dismiss}><i className="fa fa-times" aria-hidden="true"></i></button>
+    </span>;
   }
 
   splatRunChip(){
@@ -291,9 +343,9 @@ class TaskListItem extends React.Component {
 
         let url = `/api/projects/${this.state.task.project}/tasks/${this.state.task.id}/${action}/`;
         $.post(url,
-          {
+          Object.assign({
             uuid: this.state.task.uuid
-          }
+          }, options.data || {}) // Fork (UX-34): extra fields, such as the staff clear's confirm
         ).done(json => {
             if (json.success || json.id){
               this.refresh();
@@ -306,9 +358,11 @@ class TaskListItem extends React.Component {
               });
             }
         })
-        .fail(() => {
+        .fail(jqXHR => {
+            // Fork (UX-34): a refused request (409) says why
+            const refusal = jqXHR && jqXHR.status === 409 && jqXHR.responseJSON && jqXHR.responseJSON.error;
             this.setState({
-              actionError: options.defaultError || _("Cannot complete operation."),
+              actionError: refusal || options.defaultError || _("Cannot complete operation."),
               actionButtonsDisabled: false
             });
         })
@@ -434,6 +488,16 @@ class TaskListItem extends React.Component {
         }})();
   }
 
+  // Fork (UX-34): read what the node says about resuming, for the Resume Processing item.
+  // The answer carries `gated` only when the server enforces it (flag on).
+  loadResumeCheck = () => {
+    const { task } = this.state;
+    if (!task.uuid || [statusCodes.CANCELED, statusCodes.FAILED].indexOf(task.status) === -1) return;
+    $.getJSON(`/api/projects/${task.project}/tasks/${task.id}/resume/`)
+      .done(json => this.setState({resumeCheck: json && typeof json === 'object' ? json : null}))
+      .fail(() => this.setState({resumeCheck: null}));
+  }
+
   getRestartSubmenuItems(){
     const { task } = this.state;
 
@@ -454,9 +518,18 @@ class TaskListItem extends React.Component {
     if (items.length > 0 && [statusCodes.CANCELED, statusCodes.FAILED].indexOf(task.status) !== -1){
         // Add resume "pseudo button" to help users understand
         // how to resume a task that failed for memory/disk issues.
+        // Fork (UX-34): when the server will refuse a resume (`gated`, flag on), say why instead
+        const check = this.state.resumeCheck;
+        const refused = !!(check && check.gated);
+        // Fork (UX-34, §F): the node refused the sign-in, not the checkpoint (flag on only)
+        const signin = !!(check && check.reason === 'signin_required');
         items.unshift({
             label: _("Resume Processing"),
             icon: "fa fa-bolt",
+            disabled: refused,
+            note: refused ? interpolate(_("Not available: %(reason)s."), { reason: reasonText(check.reason) }) :
+                  signin ? (check.signin_self ? _("Sign in again to resume: your Tapis session has expired.") :
+                            _("To resume, the user who started this task needs to sign in again: their Tapis session has expired.")) : null,
             onClick: this.genRestartAction(task.can_rerun_from[task.can_rerun_from.length - 1])
         });
     }
@@ -575,14 +648,6 @@ class TaskListItem extends React.Component {
     
     let expanded = "";
     if (this.state.expanded){
-      let showMemoryErrorWarning = this.state.memoryError && task.status == statusCodes.FAILED && window.location.hostname.indexOf("webodm.net") === -1,
-          showTaskWarning = this.state.friendlyTaskError !== "" && task.status == statusCodes.FAILED,
-          showExitedWithCodeOneHints = task.last_error === "Process exited with code 1" &&
-                                       !showMemoryErrorWarning &&
-                                       !showTaskWarning &&
-                                       task.status == statusCodes.FAILED,
-          memoryErrorLink = this.isMacOS() ? "http://stackoverflow.com/a/39720010" : "https://docs.docker.com/docker-for-windows/#advanced";
-
       let actionButtons = [];
       const addActionButton = (label, className, icon, onClick, options = {}) => {
         actionButtons.push({
@@ -649,6 +714,7 @@ class TaskListItem extends React.Component {
 
           addActionButton(_("Restart"), "btn-primary", "glyphicon glyphicon-repeat", this.genRestartAction(rerunFrom, {confirm: _("Are you sure you want to restart this task?")}), {
             subItems: this.getRestartSubmenuItems(),
+            onOpen: this.loadResumeCheck, // Fork (UX-34)
             className: "pull-right"
           });
       }
@@ -685,7 +751,7 @@ class TaskListItem extends React.Component {
                             </button>);
               if (subItems.length > 0){
                   // The button expands sub items
-                  buttonHtml = (<button title={button.label} type="button" className={"btn btn-sm " + button.className} data-toggle="dropdown" disabled={disabled}>
+                  buttonHtml = (<button title={button.label} type="button" className={"btn btn-sm " + button.className} data-toggle="dropdown" disabled={disabled} onClick={button.options.onOpen}>
                         <i className={button.icon}></i>
                         <span className="hidden-xs hidden-sm">{button.label}</span>
                     </button>);
@@ -701,10 +767,11 @@ class TaskListItem extends React.Component {
                               disabled={disabled}
                               type="button"
                               className={"btn btn-sm dropdown-toggle "  + button.className}
+                              onClick={button.options.onOpen}
                               data-toggle="dropdown"><span className="caret"></span></button>,
                       <ul key="dropdown-menu" className="dropdown-menu">
-                        {subItems.map(subItem => <li key={subItem.label}>
-                            <a href="javascript:void(0);" onClick={subItem.onClick}><i className={subItem.icon + ' fa-fw '}></i>{subItem.label}</a>
+                        {subItems.map(subItem => <li key={subItem.label} className={subItem.disabled ? "disabled" : ""}>
+                            <a href="javascript:void(0);" onClick={subItem.disabled ? undefined : subItem.onClick} title={subItem.note || undefined}><i className={subItem.icon + ' fa-fw '}></i>{subItem.label}{subItem.note ? <small className="resume-note"> {subItem.note}</small> : null}</a>
                           </li>)}
                       </ul>]}
                   </div>);
@@ -768,10 +835,7 @@ class TaskListItem extends React.Component {
                       <td><strong>{_("Disk Usage:")}</strong></td>
                       <td>{Utils.bytesToSize(task.size * 1024 * 1024)}</td>
                     </tr>}
-                    <tr>
-                      <td><strong>{_("Task ID:")}</strong></td>
-                      <td>{task.id}</td>
-                    </tr>
+                    {/* Fork (UX-30, recover-8): Task ID is listed once, at the top, with the copy link */}
                     {task.uuid ?
                     <tr>
                       <td><strong>{_("Processing UUID:")}</strong></td>
@@ -809,24 +873,10 @@ class TaskListItem extends React.Component {
 
               {nodeNotices.map(n => <div key={n.key} className="task-warning node-request-notice"><i className="fa fa-exclamation-triangle"></i> {n.text}</div>) /* Fork (UX-32) */}
 
-              {task.status === statusCodes.FAILED && HpcAccess.errorLooksLikeMissingCredential(task.last_error) ?
-              <div className="task-warning hpc-access-task-warning">
-                <i className="fa fa-key"></i> {_("This task failed because your TACC account has no credential on the processing system yet.")}
-                <HpcAccessBanner compact={true} refreshOnMount={true} />
-              </div> : ""}
-
-              {showMemoryErrorWarning ?
-              <div className="task-warning"><i className="fa fa-support"></i> <Trans params={{ memlink: `<a href="${memoryErrorLink}" target='_blank'>${_("enough RAM allocated")}</a>`, cloudlink: `<a href='https://webodm.net' target='_blank'>${_("cloud processing node")}</a>` }}>{_("It looks like your processing node ran out of memory. If you are using docker, make sure that your docker environment has %(memlink)s. Alternatively, make sure you have enough physical RAM, reduce the number of images, make your images smaller, or reduce the max-concurrency parameter from the task's options. You can also try to use a %(cloudlink)s.")}</Trans></div> : ""}
-
-              {showTaskWarning ?
-              <div className="task-warning"><i className="fa fa-support"></i> <span dangerouslySetInnerHTML={{__html: this.state.friendlyTaskError}} /></div> : ""}
-
-              {showExitedWithCodeOneHints && window.__taskOptionsDocsLink ?
-              <div className="task-warning"><i className="fa fa-info-circle"></i> <div className="inline">
-                  <Trans params={{link: `<a href="${window.__taskOptionsDocsLink}" target="_blank">${window.__taskOptionsDocsLink.replace("https://", "")}</a>` }}>{_("\"Process exited with code 1\" means that part of the processing failed. Sometimes it's a problem with the dataset, sometimes it can be solved by tweaking the Task Options. Check the documentation at %(link)s")}</Trans>
-                </div>
-              </div>
-              : ""}
+              {/* Fork (UX-03, WS1.2): failure advice and error details, replacing the console-only hints */}
+              {task.status === statusCodes.FAILED ?
+              <TaskFailureAdvice task={task} optionsDocsLink={window.__taskOptionsDocsLink || ""}
+                onRestart={isRestartable(task, this.props.hasPermission("change")) ? this.genRestartAction(null, {confirm: _("Are you sure you want to restart this task?")}) : undefined} /> : ""}
             </div>
           </div>
           <div className="row clearfix">
@@ -859,14 +909,23 @@ class TaskListItem extends React.Component {
     let statusIcon = statusCodes.icon(task.status);
 
     // @param type {String} one of: ['neutral', 'done', 'error']
-    const getStatusLabel = (text, type = 'neutral', progress = 100) => {
-      let color = 'rgba(255, 255, 255, 0.0)';
-      if (type === 'done') color = this.backgroundSuccessColor;
-      else if (type === 'error') color = this.backgroundFailedColor;
-      return (<div 
-            className={"status-label theme-border-primary " + type} 
-            style={{background: `linear-gradient(90deg, ${color} ${progress}%, rgba(255, 255, 255, 0) ${progress}%)`}}
-            title={text}><i className={statusIcon}></i><span> {text}</span></div>);
+    // @param progress {Number} 0-100 for a determinate bar, or undefined for none
+    // Fork (UX-29, wait-2, wait-4, wait-5): TaskStatus draws the label
+    const getStatusLabel = (text, type = 'neutral', progress, shortText) => {
+      let fillColor;
+      if (type === 'done') fillColor = this.backgroundSuccessColor;
+      else if (type === 'error') fillColor = this.backgroundFailedColor;
+      return (<TaskStatus
+            text={text}
+            shortText={shortText}
+            type={type}
+            icon={statusIcon}
+            fillColor={fillColor}
+            progress={progress}
+            updatedAt={this.shouldRefresh() ? this.state.lastUpdated : undefined}
+            refreshFailures={this.state.refreshFailures}
+            extraLines={this.statusExtraLines()}
+            secondary={this.statusSecondary()} />);
     }
 
     let statusLabel = "";
@@ -876,16 +935,16 @@ class TaskListItem extends React.Component {
       statusIcon = "fa fa-exclamation-triangle fa-fw";
       statusLabel = getStatusLabel(nodeNotices[0].short, 'neutral');
     }else if (task.last_error){
-      statusLabel = getStatusLabel(task.last_error, 'error');
+      statusLabel = getStatusLabel(task.last_error, 'error', undefined, _("Failed"));
     }else if (!task.processing_node && !imported && this.props.hasPermission("change") && task.status !== statusCodes.COMPLETED){
-      statusLabel = getStatusLabel(_("Set a processing node"));
+      statusLabel = getStatusLabel(_("Set a processing node"), 'neutral', undefined, _("Set node"));
       statusIcon = "far fa-hourglass";
       showEditLink = true;
     }else if (task.partial && (!task.pending_action || (task.pending_action === pendingActions.RESIZE && !task.resize_progress))){
       statusIcon = "far fa-hourglass";
-      statusLabel = getStatusLabel(_("Waiting to start processing..."));
+      statusLabel = getStatusLabel(_("Waiting to start processing..."), 'neutral', undefined, _("Waiting"));
     }else{
-      let progress = 100;
+      let progress; // Fork (UX-29): only set while there is real progress to show
       let type = 'done';
 
       if (task.pending_action === pendingActions.RESIZE){
@@ -904,7 +963,9 @@ class TaskListItem extends React.Component {
         statusIcon = 'fa fa-cog fa-spin fa-fw';
       }
 
-      statusLabel = getStatusLabel(status, type, progress);
+      // Fork (UX-29, wait-5): one word for phones
+      const shortText = task.pending_action !== null ? _("Working") : (task.status === null ? _("Sending") : status);
+      statusLabel = getStatusLabel(status, type, progress, shortText);
     }
 
     const taskActions = [];
@@ -939,10 +1000,19 @@ class TaskListItem extends React.Component {
     }
 
 
-    if (cancelable || this.props.hasPermission("delete")){
+    if (cancelable || this.props.hasPermission("delete") || task.staff_clear){
         taskActions.push(
             <li key="sep" role="separator" className="divider"></li>
         );
+    }
+
+    // Fork (UX-34, D11): staff only (the API sends `staff_clear` to staff alone), for a held task
+    if (task.staff_clear){
+        addTaskAction(_("Mark canceled (staff)"), "fa fa-user-shield", this.genActionApiCall("staff_clear", {
+            confirm: TaskCancel.staffClearConfirmText(task),
+            data: {confirm: "true"},
+            defaultError: _("Cannot clear task.")
+        }));
     }
 
     if (cancelable){
@@ -1003,6 +1073,8 @@ class TaskListItem extends React.Component {
           <div className="col-xs-7 col-sm-6 col-md-5 col-lg-6 name">
             <i onClick={this.toggleExpanded} className={"clickable far " + (this.state.expanded ? "fa-minus-square" : " fa-plus-square")}></i> <a href="javascript:void(0);" onClick={this.toggleExpanded} className="name-link">{name}</a>{task.version > 1 ? <span className="task-version-badge label label-default" title={task.parent_task_name || ""}> {interpolate(_("v%(version)s of %(name)s"), { version: task.version, name: task.parent_task_name || "" })}</span> : ""}
             {this.splatRunChip()}
+            {/* Fork (UX-17, view-5) */}
+            {this.splatFailedChip()}
             {userTags.length > 0 ?
               userTags.map((t, i) => <div key={i} className="tag-badge small-badge" onClick={this.handleTagClick(t)}>{t}</div>)
               : ""}
@@ -1019,8 +1091,10 @@ class TaskListItem extends React.Component {
               : statusLabel}
             {taskActions.length > 0 ? 
                 <div className="btn-group">
-                <button disabled={disabled || actionLoading} className="btn task-actions btn-secondary btn-xs dropdown-toggle" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                    <i className={"fa " + taskActionsIcon}></i>
+                {/* Fork (UX-03, A11Y-3): title and aria-label name the icon-only menu button */}
+                <button disabled={disabled || actionLoading} className="btn task-actions btn-secondary btn-xs dropdown-toggle" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false"
+                  title={_("Task actions")} aria-label={_("Task actions")}>
+                    <i className={"fa " + taskActionsIcon} aria-hidden="true"></i>
                 </button>
                 <ul className="dropdown-menu dropdown-menu-right">
                     {taskActions}

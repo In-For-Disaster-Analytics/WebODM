@@ -239,4 +239,47 @@ describe('ComputeRecommender', () => {
       });
     });
   });
+
+  describe('uncalibrated multiplier (WS1.3, setup-2)', () => {
+    const quality = value => ({ name: 'q', options: [{ name: 'pc-quality', value }] });
+    it('suggests 4x per step above Low while every factor is 1.0', () => {
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('medium'))).toBe(4);
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('high'))).toBe(16);
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('ultra'))).toBe(64);
+    });
+    it('treats an unwritten quality as ODM\'s default, medium', () => {
+      expect(ComputeRecommender.uncalibratedMultiplier({ name: 'q', options: [] })).toBe(4);
+    });
+    it('suggests nothing for Low, Lowest or Fast mode', () => {
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('low'))).toBeNull();
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('lowest'))).toBeNull();
+      expect(ComputeRecommender.uncalibratedMultiplier({ name: 'q', options: [{ name: 'fast-orthophoto', value: true }, { name: 'pc-quality', value: 'high' }] })).toBeNull();
+    });
+    it('suggests nothing once a factor is calibrated', () => {
+      expect(ComputeRecommender.uncalibratedMultiplier(quality('high'), { high: 2.5 })).toBeNull();
+    });
+  });
+
+  describe('quality run time suggestion (WS1.3, setup-2)', () => {
+    const quality = value => ({ name: 'q', options: [{ name: 'pc-quality', value }] });
+    const suggest = ComputeRecommender.qualitySuggestion;
+    it('multiplies the recommendation and rounds up to half an hour', () => {
+      expect(suggest(quality('medium'), 120, 48 * 60)).toEqual({ multiplier: 4, minutes: 480, capped: false, atLimit: false });
+      expect(suggest(quality('medium'), 50, 48 * 60).minutes).toBe(210);
+    });
+    it('never suggests more than the limit, and says when it was cut', () => {
+      expect(suggest(quality('ultra'), 120, 48 * 60)).toEqual({ multiplier: 64, minutes: 48 * 60, capped: true, atLimit: false });
+    });
+    it('reports a recommendation that already uses the whole limit', () => {
+      expect(suggest(quality('high'), 120, 120)).toEqual({ multiplier: 16, minutes: 120, capped: true, atLimit: true });
+    });
+    it('is uncapped when no limit is known', () => {
+      expect(suggest(quality('ultra'), 60, null).minutes).toBe(64 * 60);
+    });
+    it('suggests nothing for Low, a calibrated factor or a missing recommendation', () => {
+      expect(suggest(quality('low'), 120, 2880)).toBeNull();
+      expect(suggest(quality('high'), 120, 2880, { high: 2.5 })).toBeNull();
+      expect(suggest(quality('high'), null, 2880)).toBeNull();
+    });
+  });
 });

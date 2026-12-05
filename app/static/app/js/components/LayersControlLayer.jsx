@@ -7,6 +7,7 @@ import Utils from '../classes/Utils';
 import Workers from '../classes/Workers';
 import ErrorMessage from './ErrorMessage';
 import ExportAssetPanel from './ExportAssetPanel';
+import { exportPanelProps } from '../classes/ElevationExport';
 import ColorMaps from '../classes/ColorMaps';
 import PluginsAPI from '../classes/plugins/API';
 import $ from 'jquery';
@@ -426,8 +427,9 @@ export default class LayersControlLayer extends React.Component {
 
     return (<div className="layers-control-layer">
         <div className="layer-control-title">
-            {!this.props.overlay ? <ExpandButton bind={[this, 'expanded']} className="expand-layer" /> : <div className="paddingSpace"></div>}<Checkbox bind={[this, 'visible']} bindLoading={[this, 'lazyLoading']}/>
-            <a title={meta.name} className="layer-label" href="javascript:void(0);" onClick={this.handleLayerClick}><i className={"layer-icon " + (meta.icon || "fa fa-vector-square fa-fw")}></i><div className="layer-title">{meta.name}</div></a> {meta.raster ? <a className="layer-action" href="javascript:void(0)" onClick={this.handleSideClick}><i title={_("Side By Side")} className={"fa fa-fw " + this.sideIcon()}></i></a> : ""}{canMoveTemporaryLayer ? <a className="layer-action temporary-stack-action" href="javascript:void(0)" onClick={this.handleTemporaryStackClick}><i title={this.temporaryStackTitle()} className={"fa fa-fw " + this.temporaryStackIcon()}></i></a> : ""}{canZoomToLayer ? <a className="layer-action" href="javascript:void(0)" onClick={this.handleZoomToClick}><i title={_("Zoom To")} className="fa fa-expand"></i></a> : ""}
+            {/* Fork (UX-06, A11Y-3): labels on the toggles and the layer action links */}
+            {!this.props.overlay ? <ExpandButton bind={[this, 'expanded']} className="expand-layer" label={interpolate(_("Show options for %(name)s"), {name: meta.name})} /> : <div className="paddingSpace"></div>}<Checkbox bind={[this, 'visible']} bindLoading={[this, 'lazyLoading']} label={interpolate(_("Show %(name)s on the map"), {name: meta.name})}/>
+            <a title={meta.name} className="layer-label" href="javascript:void(0);" onClick={this.handleLayerClick}><i className={"layer-icon " + (meta.icon || "fa fa-vector-square fa-fw")}></i><div className="layer-title">{meta.name}</div></a> {meta.raster ? <a className="layer-action" href="javascript:void(0)" aria-label={_("Side By Side")} onClick={this.handleSideClick}><i title={_("Side By Side")} className={"fa fa-fw " + this.sideIcon()}></i></a> : ""}{canMoveTemporaryLayer ? <a className="layer-action temporary-stack-action" href="javascript:void(0)" aria-label={this.temporaryStackTitle()} onClick={this.handleTemporaryStackClick}><i title={this.temporaryStackTitle()} className={"fa fa-fw " + this.temporaryStackIcon()}></i></a> : ""}{canZoomToLayer ? <a className="layer-action" href="javascript:void(0)" aria-label={_("Zoom To")} onClick={this.handleZoomToClick}><i title={_("Zoom To")} className="fa fa-expand"></i></a> : ""}
         </div>
 
         {this.state.expanded ? 
@@ -499,6 +501,7 @@ export default class LayersControlLayer extends React.Component {
             <ExportAssetPanel task={meta.task} 
                             asset={this.asset} 
                             exportParams={this.getLayerParams} 
+                            {...exportPanelProps(this.asset, formula)} /* Fork (UX-06, view-1): raw values first for elevation and index layers */
                             dropUp />
             
             {this.props.separator ? <hr className="layer-separator" /> : ""}

@@ -1,0 +1,41 @@
+"""Fork (UX-24, UX-25, nav-2, nav-4, nav-7): who sees which navigation entries, and the
+links the sidebar, the error pages and the About page share.
+
+Kept out of the upstream templates and views so those only carry small call sites.
+"""
+
+SUPPORT_EMAIL = 'dso@tacc.utexas.edu'
+
+# The WebODM user guide (WS1.9, repo In-For-Disaster-Analytics/WEBODM_USERGUIDE). The Help
+# entry opens it; set it to '' and Help opens the support section of the About page instead.
+USER_GUIDE_URL = 'https://in-for-disaster-analytics.github.io/WEBODM_USERGUIDE/'
+ABOUT_HELP_URL = '/about/#help'
+
+# The HPC access status page (app/views/fork_hpc_access.py).
+HPC_ACCESS_URL = '/hpc-access/'
+
+# Source of the fork running here.
+FORK_SOURCE_URL = 'https://github.com/In-For-Disaster-Analytics/WebODM'
+
+# Plugins whose pages only superusers may open. Their menu entry is hidden from everyone
+# else instead of leading to a 403.
+SUPERUSER_ONLY_MENU_PLUGINS = ('embeddings',)
+
+
+def help_url():
+    return USER_GUIDE_URL or ABOUT_HELP_URL
+
+
+def can_see_processing_nodes(user):
+    """The Processing Nodes menu and pages are for staff. Researchers still hold the
+    `view_processingnode` permission, because the task wizard and the node API need it."""
+    return bool(user and user.is_authenticated and user.is_staff)
+
+
+def visible_main_menus(plugins, user):
+    menus = []
+    for plugin in plugins:
+        if plugin.get_name() in SUPERUSER_ONLY_MENU_PLUGINS and not (user and user.is_superuser):
+            continue
+        menus.extend(plugin.main_menu())
+    return menus

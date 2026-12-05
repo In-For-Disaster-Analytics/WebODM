@@ -60,6 +60,18 @@ Choose the draft's elevation datum and units before adding rows with Z. Point na
 
 Before enabling Apply for production users, run a representative ClusterODX/LS6 processing test that confirms `gcp_list.txt` reaches ODX. Local API tests verify task preparation but do not prove this remote handoff.
 
+### Copies, source drafts and failed runs
+
+On a completed task, Apply makes a copy. The draft stays on the source task, so the copy's own workspace starts empty; instead it shows a link back to the source. The source shows the copy's status (not submitted, queued, running, failed, completed, canceled). If the copy failed or was canceled, the source offers **Apply again (new copy)** (sends `reapply: true` to `apply`, honoured only for a failed or canceled copy) and **Restart that task**. `state` returns `source_task` and `applied_task` for this.
+
+### Marks that cannot be used
+
+A mark only gives a camera ray when the reconstruction positioned its photo (it is in `shots.geojson`) with a supported camera. Marks on other photos are kept in the draft and written to the GCP file, but they cannot feed predictions. The candidates message says "Used N of your M marks" and why the rest were set aside, and the `estimate` object carries `marks`, `marks_total`, `dropped` and, when triangulation was refused, `combine_failed`.
+
+### Settings
+
+`WO_GUIDED_GCP_BASEMAPS` (optional, a list of dicts with `id`, `name`, `tile_url` using `{z}`, `{x}`, `{y}`, and optional `attribution`, `attribution_url`) replaces the default Esri and OpenStreetMap basemaps. Translatable text for `workspace.js` is listed in `strings.py`; the page template is fully wrapped in `{% trans %}`, but many notices built inside `workspace.js` are still English only.
+
 ## API and rollout notes
 
 The plugin mounts task-scoped routes under `/api/plugins/guidedgcp/task/{task_id}/`: `state`, `survey-preview`, `candidates`, `height`, `footprints`, `crop/{image}`, `draft`, `export`, and `apply`. `candidates` accepts the point's confirmed marks and returns predictions, the 3D estimate, and, after one mark, a line per image. `crop` takes optional `rw` and `rh` source-pixel region sizes and downsamples the region to at most `size` (2048) pixels. All routes require an authenticated user with the relevant project permission. Crop and candidate endpoints are rate-limited, and input sizes, image names, point names, and pixel bounds are validated server-side.

@@ -81,10 +81,24 @@ Navigation (stable IDs):
 - [UX-01 — Share popup: explicit public link, no embed code](#ux-01)
 - [UX-02 — Edit rights for writes on nested task routes](#ux-02)
 - [UX-04 — Edit task form (umbrella)](#ux-04)
+- [UX-05 — Base template: fork stylesheet and zoom](#ux-05)
+- [UX-06 — Layers control (umbrella)](#ux-06)
 - [UX-07 — Map component (umbrella)](#ux-07)
 - [UX-08 — New task panel: escaped GCP file errors](#ux-08)
 - [UX-09 — CORS allow-list and SameSite session cookie](#ux-09)
 - [UX-10 — Plugin API: wait for every listener's reply](#ux-10)
+- [UX-17 — Task list item: failed splat run chip](#ux-17)
+- [UX-18 — Edit task form: no-usable-nodes message](#ux-18)
+- [UX-20 — Map view: map type buttons and missing-type fallback](#ux-20)
+- [UX-21 — 3D view: missing textured model and load failures](#ux-21)
+- [UX-22 — HPC access status page](#ux-22)
+- [UX-24 — Navigation: staff-only Processing Nodes, hidden Embeddings, Help and HPC access](#ux-24)
+- [UX-25 — Error pages that say what to do](#ux-25)
+- [UX-26 — Project list item: "Hide" for a shared project](#ux-26)
+- [UX-27 — About page: TACC/DSO identity, help and source links](#ux-27)
+- [UX-28 — Guided GCP workspace: 404 without access](#ux-28)
+- [UX-29 — Task status display: progress, freshness, phones](#ux-29)
+- [UX-30 — Task row: Task ID once, advice below the details](#ux-30)
 
 <a id="auth-01"></a>
 
@@ -106,9 +120,9 @@ Navigation (stable IDs):
 - **State:** Present; replaces refresh behavior.
 - **What it does:** Warns users before Tapis session expiry, logs them out at expiry, and rejects expired tokens in downstream operations.
 - **Why:** Prevent requests from continuing with expired credentials and treat expiry as a fresh-login boundary (341bdf94).
-- **How:** Token helpers normalize nested access-token payloads, compute effective expiration from stored metadata/JWT claims, and apply an expiry skew. TapisTokenManager checks every 30 seconds and warns within ten minutes. August changes removed the Tapis refresh API/call sites; the legacy refresh_token field remains.
+- **How:** Token helpers normalize nested access-token payloads, compute effective expiration from stored metadata/JWT claims, and apply an expiry skew. TapisTokenManager checks every 30 seconds and warns within ten minutes. August changes removed the Tapis refresh API/call sites; the legacy refresh_token field remains. The warning text comes from `warningText()`: besides the expiry and logout, it says runs already on Lonestar6 keep running after sign-out and that signing in again is needed to restart or resume a run (Release 2, WS0.6).
 - **Commit evidence:** [`95cb7148`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/95cb714899d2f2ee4f94fa36e665819b24875e23), [`9d56fdc1`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/9d56fdc1b56408e6681ef1a0cbaaafd31416b008), [`341bdf94`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/341bdf9436c149d918465fca4733698ec25ac4b8), [`b060790e`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/b060790ef31a5f5a5396090764552b594b425288).
-- **Source:** [app/models/oauth2.py](../../app/models/oauth2.py), [app/static/app/js/classes/TapisTokenManager.js](../../app/static/app/js/classes/TapisTokenManager.js), [app/contexts/tapis.py](../../app/contexts/tapis.py), [app/api/tapis_oauth2.py](../../app/api/tapis_oauth2.py), [app/tests/test_tapis_oauth2_tokens.py](../../app/tests/test_tapis_oauth2_tokens.py).
+- **Source:** [app/models/oauth2.py](../../app/models/oauth2.py), [app/static/app/js/classes/TapisTokenManager.js](../../app/static/app/js/classes/TapisTokenManager.js), [app/contexts/tapis.py](../../app/contexts/tapis.py), [app/api/tapis_oauth2.py](../../app/api/tapis_oauth2.py), [app/tests/test_tapis_oauth2_tokens.py](../../app/tests/test_tapis_oauth2_tokens.py)., [app/static/app/js/classes/tests/TapisTokenManager.test.js](../../app/static/app/js/classes/tests/TapisTokenManager.test.js)
 - **Upgrade checks:** Check warning, logout once, malformed/expired tokens, near-expiry background requests, and absence of silent Tapis refresh. Label Studio PAT exchange is a separate mechanism.
 - **Upgrade disposition:** Unreviewed.
 
@@ -324,9 +338,11 @@ Navigation (stable IDs):
 
 ### MAP-01 — Interactive distance measurement
 
-- **State:** Present.
-- **What it does:** Adds a ruler workflow with multiple points, live distance, finish/cancel/clear controls, and a retained summary.
+- **State:** Removed (Release 2, WS1.4).
+- **What it does:** Added a ruler workflow with multiple points, live distance, finish/cancel/clear controls, and a retained summary.
 - **Why:** Measure distances directly on orthophoto/maps (intent inferred from implementation).
+- **Removed 2026-12-04 (WS1.4):** the code is deleted from Map.jsx and Map.scss (see UX-07); the
+  measure core plugin's tool is the one that remains.
 - **How:** Map.jsx manages a Leaflet measurement layer, click/double-click/Escape state, segment distances, and metric plus selected-unit display; Map.scss styles controls and labels.
 - **Commit evidence:** [`06dbfadd`](https://github.com/In-For-Disaster-Analytics/WebODM/commit/06dbfadd8bc1e36311d9be1293d0770e1c7a433a).
 - **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/css/Map.scss](../../app/static/app/js/css/Map.scss).
@@ -759,22 +775,51 @@ the workstream's issue on the fork.
 
 ### UX-03 — Task list item (umbrella)
 
-- **State:** Partly present. Release 1 region 1 is in place (WS0.2, issue #62). Later
-  regions are planned for Release 2 (WS0.5, WS0.6, WS1.2 and WS1.7).
+- **State:** Partly present. Release 1 region 1 is in place (WS0.2, issue #62). Region 2
+  is in place (Release 2, WS1.1). Region 3 is in place (Release 2, WS1.2). Region 4 (WS1.8) is in
+  place, see UX-29 and UX-30. Later regions are planned for Release 2 (WS0.5, WS0.6).
 - **What it does:** (1) Cancel asks first and says what is lost. For a task that runs
-  through Tapis (it has `tapis-*` options), it names the Lonestar6 job and the place in the
-  queue. Cancel is styled as a default button, not a primary one. In the ⋯ menu it moved
+  through Tapis (it has `tapis-*` options), it says the cancel asks Lonestar6 to stop the
+  job and that its place in the queue is lost once it stops (Release 2, WS0.5). Cancel is styled as a default button, not a primary one. In the ⋯ menu it moved
   from the top, directly above Edit, to the bottom group after the divider, next to Delete.
+  (2) The ⋯ task menu button has an accessible name, "Task actions".
+  (3) A failed task's expanded row shows what went wrong and what to do next, without the
+  console: a short summary, the next step, an "Error details" block with the raw error, a
+  Copy button and an email link to `dso@tacc.utexas.edu`. On Lonestar6, out of memory points
+  to a larger node, a time limit to more run time or the normal queue, allocation problems
+  to the allocation owner and missing credentials to HPC access. The ODM options reference
+  is linked for "Process exited with code 1". For missing credentials, once HPC access is set
+  up from the advice, a Restart button restarts the task, for users who may restart it
+  (Release 2, recover-6).
 - **Why:** (1) Audit finding recover-10: one click on the menu's first item cancelled a
   queued or running Lonestar6 job without asking.
+  (2) Audit finding A11Y-3: the button held only an icon, so screen readers announced an
+  unnamed button. (3) Audit findings recover-1, recover-2, recover-9 and recover-11: the
+  hints showed only with Task Output on, were written for Docker, and put raw errors in a
+  narrow table cell.
 - **How:** Upstream file. Fork regions: (1) the `TaskCancel` import; `confirm:
   TaskCancel.confirmText(task)` and `btn-default` on the expanded row's Cancel button; in
   the menu, the `cancelable` flag (marked with a fork comment), the divider condition
   `cancelable || hasPermission("delete")`, and the Cancel entry after the divider. The
   confirmation texts live in the fork module `classes/TaskCancel.js`.
-- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/TaskCancel.js](../../app/static/app/js/classes/TaskCancel.js), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
+  (2) `title` and `aria-label` on `button.task-actions`, `aria-hidden` on its icon, and a
+  fork comment above it. (3) `<TaskFailureAdvice>` replaces the console-only hint blocks
+  (memory, friendly error, "code 1" and missing credential) in the expanded row, and the
+  `TaskFailureAdvice` import. The `HpcAccess`, `HpcAccessBanner` and `Trans` imports went
+  with them. `checkForCommonErrors` and its `memoryError` and `friendlyTaskError` state stay
+  in place but nothing reads them. `TASK_OPTIONS_DOCS_LINK` in `webodm/settings.py` is
+  `https://docs.opendronemap.org/arguments/`. The patterns and wording live in the fork
+  module `classes/FailureAdvice.js`; the component fetches the console tail itself; its
+  styles are in `fork.css`. `USER_GUIDE_FAILURES_URL` in `FailureAdvice.js` is empty until
+  the user guide (WS1.9) has a page for failed tasks. The expanded row passes
+  `TaskFailureAdvice` an `onRestart` handler (the row's restart, with its confirmation) when
+  `isRestartable` allows it; the advice hands it to `HpcAccessBanner`.
+- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/TaskCancel.js](../../app/static/app/js/classes/TaskCancel.js), [app/static/app/js/classes/FailureAdvice.js](../../app/static/app/js/classes/FailureAdvice.js), [app/static/app/js/components/TaskFailureAdvice.jsx](../../app/static/app/js/components/TaskFailureAdvice.jsx), [webodm/settings.py](../../webodm/settings.py), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx), [app/static/app/js/classes/tests/FailureAdvice.test.js](../../app/static/app/js/classes/tests/FailureAdvice.test.js), [app/static/app/js/components/tests/TaskFailureAdvice.test.jsx](../../app/static/app/js/components/tests/TaskFailureAdvice.test.jsx).
 - **Upgrade checks:** On a running Tapis task, Cancel in the menu sits after the divider
-  and asks before sending anything; dismissing the question sends no request.
+  and asks before sending anything; dismissing the question sends no request. The ⋯ button
+  keeps its `aria-label` (`TaskListItem.test.jsx`, "names the icon-only task actions button").
+  A failed task shows the advice and the "Error details" block with the console off
+  (`TaskListItem.test.jsx`, `FailureAdvice.test.js`; browser check group `ws12`).
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-04"></a>
@@ -807,19 +852,85 @@ the workstream's issue on the fork.
   node, keep the fixed order.
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-05"></a>
+
+### UX-05 — Base template: fork stylesheet and zoom
+
+- **State:** Present (Release 2, WS1.1).
+- **What it does:** (1) Pages can be pinch-zoomed: the viewport meta no longer carries
+  `maximum-scale=1`. (2) Loads the fork stylesheet `app/static/app/css/fork.css` last in
+  `<head>`, after the theme CSS and the Theme record's own CSS. The stylesheet holds the five
+  contrast-safe colour pairs (as CSS custom properties with hex fallbacks) and a visible
+  `:focus-visible` ring.
+- **Why:** Audit findings A11Y-1 (zoom blocked), A11Y-2 (`a:focus{outline:none}` hides the
+  focus ring) and STYLE-1 (five colour pairs fail 4.5:1: secondary buttons, links, muted
+  text, success buttons and the Recommended badge, plan warnings).
+- **How:** Upstream file `app/templates/app/base.html`: the viewport `<meta>` line and one
+  `<link>` before `</head>`, each marked `Fork (UX-05, ...)`. All colour and focus rules live in
+  the fork file; `theme.css` and `main.scss` are untouched. The link colour also needs a
+  Theme record change on production (the `tertiary` field), made by an admin at deploy time.
+- **Source:** [app/templates/app/base.html](../../app/templates/app/base.html), [app/static/app/css/fork.css](../../app/static/app/css/fork.css), [scripts/ux-audit/checks.py](../../scripts/ux-audit/checks.py) (`ws11`).
+- **Upgrade checks:** The viewport meta has no `maximum-scale`; the stylesheet link is still
+  the last thing in `<head>`; run `checks.py ws11`. If upstream adds its own stylesheet or
+  changes the head, keep the link after it.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-06"></a>
+
+### UX-06 — Layers control (umbrella)
+
+- **State:** Present. Region 1 (Release 2, WS1.1) and region 2 (Release 2, WS1.4).
+- **What it does:** (1) The map's layer list names its controls for assistive technology:
+  each layer's show/hide toggle ("Show Orthophoto on the map"), its expand toggle ("Show
+  options for Orthophoto"), and the Side By Side, stack-position and Zoom To links. Toggles
+  report their state with `aria-pressed`. (2) The DSM, DTM and plant-index layers export the
+  raw GeoTIFF first, named "GeoTIFF (data values)"; the coloured one is "GeoTIFF (styled
+  image)". The orthophoto keeps upstream's order.
+- **Why:** (1) Audit finding A11Y-3: these icon-only links had no accessible name. (2) Audit
+  finding view-1: the main Export button gave a coloured image, which people took for elevations.
+- **How:** Upstream files. Fork regions: (1) `Toggle.jsx` takes an optional `label` prop;
+  with it, the link gets `role="button"`, `aria-label`, `aria-pressed` and `title`, without it
+  nothing changes. `LayersControlLayer.jsx` passes `label` to its `Checkbox` and
+  `ExpandButton` and adds `aria-label` to the three `layer-action` links. Each change is
+  marked `Fork (UX-06, A11Y-3)`. (2) `ExportAssetPanel.jsx` takes an optional
+  `formatLabels` prop (renames formats in its constructor; default `{}`), and
+  `LayersControlLayer.jsx` spreads `exportPanelProps(this.asset, formula)` from the fork module
+  `classes/ElevationExport.js` onto it, marked `Fork (UX-06, view-1)`. For plain pictures the
+  spread is empty.
+- **Source:** [app/static/app/js/classes/ElevationExport.js](../../app/static/app/js/classes/ElevationExport.js), [app/static/app/js/components/ExportAssetPanel.jsx](../../app/static/app/js/components/ExportAssetPanel.jsx), [app/static/app/js/components/Toggle.jsx](../../app/static/app/js/components/Toggle.jsx), [app/static/app/js/components/LayersControlLayer.jsx](../../app/static/app/js/components/LayersControlLayer.jsx), [app/static/app/js/components/tests/Toggle.test.jsx](../../app/static/app/js/components/tests/Toggle.test.jsx), [app/static/app/js/components/tests/LayersControlLayer.test.jsx](../../app/static/app/js/components/tests/LayersControlLayer.test.jsx).
+- **Upgrade checks:** Run the Toggle, LayersControlLayer, ExportAssetPanel and
+  ElevationExport Jest tests. Open the layer panel on a map and confirm every toggle and action
+  link has a name, and that Surface Model and Terrain Model export "GeoTIFF (data values)" first
+  (`checks.py ws14`).
+- **Upgrade disposition:** Unreviewed.
+
 <a id="ux-07"></a>
 
 ### UX-07 — Map component (umbrella)
 
-- **State:** Partly present. Release 1 region 1 is in place; region 2 (fullscreen, WS1.4)
-  is planned for Release 2.
-- **What it does:** (1) Sets the layer popup's title as text.
+- **State:** Present. Region 1 (Release 1); regions 2 and 3 (Release 2, WS1.4).
+- **What it does:** (1) Sets the layer popup's title as text. (2) The map's own distance
+  tool (MAP-01) is removed: the measure plugin's tool is the only one. (3) The fullscreen
+  button puts the whole `.map` wrapper into fullscreen, so Share, 3D, Snapshot, the opacity
+  slider and the dialogs stay visible.
 - **Why:** (1) Audit finding SEC-5: the title comes from tile metadata, which can include a
-  task name, and was inserted as HTML.
+  task name, and was inserted as HTML. (2) Finding view-2: two measure tools with one icon and
+  shared class names. (3) Finding view-10: only the Leaflet container went fullscreen
+  (reproduced on the local stack: Share and the opacity slider were outside the fullscreen element).
 - **How:** Upstream file. Fork regions: (1) the popup template has an empty `.title`
-  element, filled with `textContent` after the popup is created.
-- **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx).
+  element, filled with `textContent` after the popup is created. (2) Deleted from `Map.jsx`: the
+  measurement state, fields, methods (`addMeasureControl` to `renderMeasurementSummary`) and
+  render call, and the `.leaflet-control-measure`, `.map-measure-*` and `.is-measuring` rules
+  in `Map.scss`. `handleUnitSystemChanged` keeps only its version bump. (3) One call after the
+  map is created: `installWrapperFullscreen(this.map, this.container.parentElement)` from the
+  fork module `classes/MapFullscreen.js`, which replaces `toggleFullscreen` and
+  `_onFullscreenChange` on that map instance only. The fullscreen plugin is untouched.
+- **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/css/Map.scss](../../app/static/app/js/css/Map.scss), [app/static/app/js/classes/MapFullscreen.js](../../app/static/app/js/classes/MapFullscreen.js), [app/static/app/js/classes/tests/MapFullscreen.test.js](../../app/static/app/js/classes/tests/MapFullscreen.test.js).
 - **Upgrade checks:** A task named with markup shows that markup as text in the layer popup.
+  The map has one measure control (the plugin's). In fullscreen the action buttons stay visible
+  (`checks.py ws14`). If the fullscreen plugin or leaflet-fullscreen changes `_setFullscreen`
+  or `isFullscreen`, re-check `MapFullscreen.js`. If upstream moves its own fullscreen into
+  Map.jsx, drop region 3.
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-08"></a>
@@ -957,6 +1068,285 @@ the workstream's issue on the fork.
   its `ALLOWED_HOSTS` default.
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-17"></a>
+
+### UX-17 — Task list item: failed splat run chip
+
+- **State:** Present (Release 2, WS1.7). Part of the UX-03 umbrella; kept apart because it
+  also touches a fork API and a fork stylesheet.
+- **What it does:** When the newest splat training run of a task failed, the task card shows
+  an error-styled chip, "Splat training failed", until the user dismisses it. Dismissal is
+  stored in the browser's `localStorage`, one key per run id, so it survives a reload but is
+  per browser.
+- **Why:** Audit finding view-5: a failed run disappeared from the card as soon as it
+  stopped being active.
+- **How:** Upstream file. In `TaskListItem.jsx`: the `SplatFailure` import, the
+  `splatFailedRun` state, three lines in `probeSplatRun`, the `splatFailedChip()` method and
+  one call next to `splatRunChip()`, each marked `Fork (UX-17, view-5)`. The storage lives in
+  the fork module `classes/SplatFailure.js`; the styles are in `css/TaskListItem.scss` and
+  the `--fork-error*` properties in `app/static/app/css/fork.css`. The poll
+  (`GET .../splats/runs?active=1`, fork code in `app/api/splats.py`) returns `failed_run`.
+- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/SplatFailure.js](../../app/static/app/js/classes/SplatFailure.js), [app/api/splats.py](../../app/api/splats.py), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
+- **Upgrade checks:** After a failed run, the chip appears next to the task name; its X hides
+  it and a reload keeps it hidden (`TaskListItem.test.jsx`, "failed splat run").
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-18"></a>
+
+### UX-18 — Edit task form: no-usable-nodes message
+
+- **State:** Present (Release 2, WS1.3). Part of the UX-04 umbrella; kept apart because the
+  call site is a separate change.
+- **What it does:** When the node list has no usable node, the form's error area tells the
+  researcher "Your account cannot reach a processing node yet", gives the DSO support address
+  (`dso@tacc.utexas.edu`) and lists the nodes WebODM tried. The administrator's steps
+  (Object Permissions, CAN VIEW PROCESSING NODE) are kept in a "For administrators" fold-out.
+- **Why:** Audit finding setup-9: researchers were told to open Administration, Processing
+  Nodes, Object Permissions, which they cannot do.
+- **How:** Upstream file. In `EditTaskForm.jsx`: the `noNodesMessage` import, and the body of
+  `noProcessingNodesError` replaced by one call, each marked `Fork (UX-18, setup-9)`. The text
+  is built, and the node labels and URLs escaped, in the fork module
+  `classes/NoNodesMessage.js`; the fold-out styling is in `app/static/app/css/fork.css`.
+- **Source:** [app/static/app/js/components/EditTaskForm.jsx](../../app/static/app/js/components/EditTaskForm.jsx), [app/static/app/js/classes/NoNodesMessage.js](../../app/static/app/js/classes/NoNodesMessage.js), [app/static/app/js/classes/tests/NoNodesMessage.test.js](../../app/static/app/js/classes/tests/NoNodesMessage.test.js), [app/static/app/js/components/tests/EditTaskForm.test.jsx](../../app/static/app/js/components/tests/EditTaskForm.test.jsx).
+- **Upgrade checks:** With an empty node list the error area shows the support message and a
+  collapsed "For administrators" section (`EditTaskForm.test.jsx`, "no usable node"). If
+  upstream rewrites the error area, keep the call to `noNodesMessage`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-19"></a>
+
+### UX-19 — Project list item: phone labels and the task count
+
+- **State:** Present (Release 2, WS1.8).
+- **What it does:** On phones, the upload button says "Images" and the folder button says
+  "Folders" instead of showing an icon alone, and the Import button keeps its label. The task
+  link says "1 Task" for one task and "N Tasks" otherwise.
+- **Why:** Audit finding wait-5: the phone layout dropped the button names, and "1 Tasks" read
+  wrong.
+- **How:** Upstream file. In `ProjectListItem.jsx`: a `visible-xs-inline` label next to the two
+  upload buttons, the `hidden-xs` class removed from the Import label, and a singular string for
+  the task count, each marked `Fork (UX-19, wait-5)`.
+- **Source:** [app/static/app/js/components/ProjectListItem.jsx](../../app/static/app/js/components/ProjectListItem.jsx), [app/static/app/js/components/tests/ProjectListItem.test.jsx](../../app/static/app/js/components/tests/ProjectListItem.test.jsx).
+- **Upgrade checks:** Run the `ProjectListItem` Jest suite ("phone layout and task count") and
+  `checks.py ws18` (wait-5 on a phone).
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-20"></a>
+
+### UX-20 — Map view: map type buttons and missing-type fallback
+
+- **State:** Present (Release 2, WS1.4).
+- **What it does:** (1) Surface and Terrain have different icons, short names ("Surface",
+  "Terrain") that stay visible on narrow screens, and tooltips that say DSM and DTM. (2) A
+  link that asks for a map type the task does not have (`?t=dsm`) falls back to the automatic
+  choice and shows a dismissible notice.
+- **Why:** Findings view-12 (one icon for both, labels hidden below `md`) and view-8 (a missing
+  view type falls back silently).
+- **How:** Upstream file `MapView.jsx`. Fork regions, each marked `Fork (UX-20, ...)`: the button
+  list comes from `mapTypeButtons()` in the fork module `classes/MapTypes.js`; the button label
+  `<span>` lost `hidden-sm hidden-xs`; the constructor calls `missingMapType()` and builds the notice
+  (`missingMapNotice`); the auto-choice test reads the local `selectedMapType` instead of
+  `props.selectedMapType`; `<ViewNotice>` renders inside `.map-container`.
+- **Source:** [app/static/app/js/MapView.jsx](../../app/static/app/js/MapView.jsx), [app/static/app/js/classes/MapTypes.js](../../app/static/app/js/classes/MapTypes.js), [app/static/app/js/components/ViewNotice.jsx](../../app/static/app/js/components/ViewNotice.jsx), [app/static/app/js/tests/MapView.test.jsx](../../app/static/app/js/tests/MapView.test.jsx), [app/static/app/css/fork.css](../../app/static/app/css/fork.css) (WS1.4 block).
+- **Upgrade checks:** Run the MapView, MapTypes and ViewNotice Jest tests and `checks.py ws14`. If
+  upstream adds a map type or changes the selector, update `MapTypes.js`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-21"></a>
+
+### UX-21 — 3D view: missing textured model and load failures
+
+- **State:** Present (Release 2, WS1.4).
+- **What it does:** (1) A task without a textured model shows a disabled "Textured model: not
+  produced" option, and a `?t=mesh` or `?t=splats` link to a view the task lacks shows a notice
+  over the 3D view. (2) A point cloud whose `ept.json` cannot be read, or a textured model that
+  fails to load (glTF or OBJ), shows a message instead of a blank canvas or a crashed view.
+- **Why:** Findings view-8 (#48) and view-14. Potree never calls back when `ept.json` is
+  unreadable, and the mesh error was an `Error` object passed to React.
+- **How:** Upstream file `ModelView.jsx`. Fork regions, each marked `Fork (UX-21, ...)`: a
+  `notice` state; `pointCloudSource` reads `ept.json` with `$.getJSON` before calling Potree and
+  reports `loading_failed` on failure; the caller shows `pointCloudFailureMessage()` for that
+  type; after the point cloud loads, `missingModelNotice()` sets the notice; the glTF error and the
+  OBJ/MTL loaders (new error callbacks) use `texturedModelFailureMessage()`; a disabled
+  `mesh-missing` entry in `modelTypeButtons`; `<ViewNotice>` in the render area. Wording is in the
+  fork module `classes/ModelLoadMessages.js`.
+- **Source:** [app/static/app/js/ModelView.jsx](../../app/static/app/js/ModelView.jsx), [app/static/app/js/classes/ModelLoadMessages.js](../../app/static/app/js/classes/ModelLoadMessages.js), [app/static/app/js/components/ViewNotice.jsx](../../app/static/app/js/components/ViewNotice.jsx), [app/static/app/js/classes/tests/ModelLoadMessages.test.js](../../app/static/app/js/classes/tests/ModelLoadMessages.test.js), [app/static/app/css/fork.css](../../app/static/app/css/fork.css) (WS1.4 block).
+- **Upgrade checks:** Run `checks.py ws14` (missing mesh, broken point cloud, failed mesh). There
+  is no Jest test for ModelView itself (it needs THREE and Potree). If upstream
+  changes `pointCloudSource` or the loaders, keep the failure paths.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-22"></a>
+
+### UX-22 — HPC access status page
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** `/hpc-access/` tells a signed-in user, in plain language, whether their
+  account is ready to run WebODM jobs on Lonestar6: a checklist of TACC sign-in, job access on
+  each system and allocation, each with a state in words ("Ready", "Needs action", "Couldn't
+  check"). A missing system offers the same one-click "Set up HPC access" as the dashboard
+  banner. "Check again" forces a re-check. An account that does not use TACC sign-in is told so
+  and pointed to support. The page uses only the existing `/api/tapis/hpc-access/` and
+  `/api/tas/allocations/` endpoints.
+- **Why:** Audit finding nav-2: the "HPC access" sidebar entry led to the dashboard, where the
+  banner shows nothing when access works.
+- **How:** Fork-owned: `app/views/fork_hpc_access.py`, `app/templates/app/fork_hpc_access.html`,
+  `app/static/app/js/HpcAccessStatus.jsx` (mounts itself on `[data-hpc-access-status]`) and a
+  "WS1.5 — HPC access page" block in `app/static/app/css/fork.css`. Upstream call sites, each
+  marked `Fork (UX-22, nav-2)`: one `url()` line and one import in `app/urls.py`, and one
+  `HpcAccessStatus` entry in `webpack.config.js`. In Release 2 (recover-6) the backend codes
+  `ok` and `already_ready` count as ready everywhere (`HpcAccess.isReadyCode`), so a ready
+  account never reads "Could not confirm HPC access"; `HpcAccessBanner.jsx` takes an optional
+  `onRestart` prop that adds a Restart button after a successful setup.
+- **Source:** [app/views/fork_hpc_access.py](../../app/views/fork_hpc_access.py), [app/templates/app/fork_hpc_access.html](../../app/templates/app/fork_hpc_access.html), [app/static/app/js/HpcAccessStatus.jsx](../../app/static/app/js/HpcAccessStatus.jsx), [app/urls.py](../../app/urls.py), [webpack.config.js](../../webpack.config.js), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py), [app/static/app/js/components/tests/HpcAccessStatus.test.jsx](../../app/static/app/js/components/tests/HpcAccessStatus.test.jsx)., [app/static/app/js/classes/tests/HpcAccess.test.js](../../app/static/app/js/classes/tests/HpcAccess.test.js)
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages` ("HpcAccessPage") and the
+  `HpcAccessStatus` Jest test. Keep the `HpcAccessStatus` webpack entry and the `url()` line
+  when merging upstream's `urls.py` and `webpack.config.js`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-24"></a>
+
+### UX-24 — Navigation: staff-only Processing Nodes, hidden Embeddings, Help and HPC access
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** The Processing Nodes menu entry and the node pages (`/processingnode/<id>/`)
+  are for staff; others get a 403. The Embeddings menu entry shows only to superusers, who are
+  the only users its pages admit. The sidebar gains "HPC access" (the HPC access page, UX-22)
+  and "Help" (the About page's help
+  section, or the user guide once `USER_GUIDE_URL` is set).
+- **Why:** Audit finding nav-2: researchers saw a node list with a ClusterODM queue count that
+  is not the Lonestar6 queue, and an Embeddings entry that answered 403.
+- **How:** Fork module `app/fork_nav.py` (rules and constants) with template tags in
+  `app/templatetags/fork_nav.py`. Upstream files: `app/templatetags/plugins.py`
+  (`get_plugins_main_menus` takes the context and calls `visible_main_menus`),
+  `app/templates/app/logged_in_base.html` (the staff condition on Processing Nodes, the two
+  new entries), and `app/views/app.py` (`processing_node` raises `PermissionDenied` for
+  non-staff, plus one import), each marked `Fork (UX-24, nav-2)`. Model permissions and the
+  processing-node API are unchanged: researchers keep `view_processingnode`, which the task
+  wizard needs to list usable nodes.
+- **Source:** [app/fork_nav.py](../../app/fork_nav.py), [app/templatetags/fork_nav.py](../../app/templatetags/fork_nav.py), [app/templatetags/plugins.py](../../app/templatetags/plugins.py), [app/templates/app/logged_in_base.html](../../app/templates/app/logged_in_base.html), [app/views/app.py](../../app/views/app.py), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py).
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages`. A researcher's sidebar has no
+  Processing Nodes and no Embeddings, and the new-task wizard still lists nodes. If upstream
+  changes the `get_plugins_main_menus` signature, keep the `request` argument.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-25"></a>
+
+### UX-25 — Error pages that say what to do
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** A signed-in user who gets a 403 or 404 sees a page with the sidebar that
+  says to ask the owner to share the project, with links to the Dashboard and DSO support
+  (`dso@tacc.utexas.edu`). Signed-out visitors get the upstream 404 and a plain 403. The 500
+  page says to try again and email DSO support instead of pointing at the server logs.
+- **Why:** Audit finding nav-4: a colleague's map link without access said "Are you sure the
+  address is correct?", and the pages dropped the sidebar.
+- **How:** Fork module `app/views/fork_errors.py`, fork templates `error_signed_in.html` and
+  `403.html`. Upstream files: `webodm/urls.py` (two `handler` lines at the end; Django reads
+  them from the root URLconf, so the `handler404` already in `app/urls.py` was never called)
+  and `app/templates/app/500.html` (one sentence), each marked `Fork (UX-25, nav-4)`. The 500
+  page keeps no sidebar, since the failure may be in the code that builds it.
+- **Source:** [app/views/fork_errors.py](../../app/views/fork_errors.py), [app/templates/app/error_signed_in.html](../../app/templates/app/error_signed_in.html), [app/templates/app/403.html](../../app/templates/app/403.html), [app/templates/app/500.html](../../app/templates/app/500.html), [webodm/urls.py](../../webodm/urls.py), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py).
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages`. As a user without access, open
+  `/map/project/<id>/` and see the message with the sidebar.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-26"></a>
+
+### UX-26 — Project list item: "Hide" for a shared project
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** On a project shared with the user, the link that only hides the project
+  from their dashboard is labelled "Hide" instead of "Delete".
+- **Why:** Audit finding nav-5.
+- **How:** Upstream file. In `ProjectListItem.jsx`, the label of the `fa-eye-slash` link
+  (`!canEdit && !data.owned`), marked `Fork (UX-26, nav-5)`. The confirmation text already
+  said the project is hidden, not deleted.
+- **Source:** [app/static/app/js/components/ProjectListItem.jsx](../../app/static/app/js/components/ProjectListItem.jsx), [app/static/app/js/components/tests/ProjectListItem.test.jsx](../../app/static/app/js/components/tests/ProjectListItem.test.jsx).
+- **Upgrade checks:** Run the `ProjectListItem` Jest suite ("shared project").
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-27"></a>
+
+### UX-27 — About page: TACC/DSO identity, help and source links
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** The About page says who runs this WebODM, links to the fork's source
+  (`https://github.com/In-For-Disaster-Analytics/WebODM`), and has a "Help and support"
+  section (`#help`): the DSO support address, the TACC help pages, the Lonestar6 user guide,
+  TACC allocations and the ODM options reference. The user guide link appears once
+  `USER_GUIDE_URL` in `app/fork_nav.py` is set.
+- **Why:** Audit finding nav-7: the page was upstream WebODM only.
+- **How:** Fork template `app/templates/app/fork_about.html`, included once from the upstream
+  `about.html` (marked `Fork (UX-27, nav-7)`); styles in `fork.css` under "WS1.5".
+- **Source:** [app/templates/app/fork_about.html](../../app/templates/app/fork_about.html), [app/templates/app/about.html](../../app/templates/app/about.html), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py).
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages` ("TestAboutPage").
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-28"></a>
+
+### UX-28 — Guided GCP workspace: 404 without access
+
+- **State:** Present (Release 2, WS1.5).
+- **What it does:** `/plugins/guidedgcp/task/<id>/` answers 404 to a signed-in user without
+  access to the task's project. It was a 500.
+- **Why:** Audit finding nav-4: `check_project_perms` raises a DRF `NotFound`, which only DRF
+  views turn into a response.
+- **How:** Fork plugin. In `coreplugins/guidedgcp/plugin.py` the workspace view checks
+  `has_perm('view_project')` and raises `Http404`, marked `Fork (UX-28, nav-4)`.
+- **Source:** [coreplugins/guidedgcp/plugin.py](../../coreplugins/guidedgcp/plugin.py), [coreplugins/guidedgcp/tests_api.py](../../coreplugins/guidedgcp/tests_api.py).
+- **Upgrade checks:** Run the Guided GCP tests ("without access").
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-29"></a>
+
+### UX-29 — Task status display: progress, freshness, phones
+
+- **State:** Present (Release 2, WS1.8). Part of the UX-03 umbrella (region 4); kept apart
+  because the display is a new fork component.
+- **What it does:** The status label of a task row shows the % as text and a progress bar
+  with `role="progressbar"`, `aria-valuenow` and a name. A polite live region announces
+  status changes. A row that still refreshes says "Updated 2 min ago"; after two failed
+  refreshes, or when the last good refresh is over a minute old, it says "Not updating.
+  Last updated ..." and announces it. On phones (576 px and below) the label keeps a short
+  status word ("Processing", "Failed", "Waiting") plus the %. The component takes optional
+  `extraLines` and `secondary` props, for the Lonestar6 job lifecycle work (queue,
+  submitted-at, "Cancel requested", "needs Tapis login") to plug into.
+- **Why:** Audit findings wait-2 (progress was a pale fill with no text or ARIA), wait-4
+  (a row looked live when it was stale) and wait-5 (an icon only on phones).
+- **How:** Upstream file `TaskListItem.jsx`, each change marked `Fork (UX-29, ...)`: the
+  `TaskStatus` import; `lastUpdated` and `refreshFailures` state, set in `refresh()`;
+  `getStatusLabel` now returns `<TaskStatus>`; the progress is passed only while it is real;
+  and the empty `statusExtraLines()` and `statusSecondary()` methods, which are the plug-in
+  points. The component is `components/TaskStatus.jsx`. Its text sits in a wrapper div so
+  upstream's `.status-label > span {display: none}` phone rule in `css/TaskListItem.scss`
+  does not hide it; that file is unchanged. Styles are in `fork.css` under "WS1.8".
+- **Source:** [app/static/app/js/components/TaskStatus.jsx](../../app/static/app/js/components/TaskStatus.jsx), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/css/fork.css](../../app/static/app/css/fork.css), [app/static/app/js/components/tests/TaskStatus.test.jsx](../../app/static/app/js/components/tests/TaskStatus.test.jsx), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
+- **Upgrade checks:** If upstream changes `getStatusLabel` or the status label markup,
+  re-point the call. `TaskStatus.test.jsx`, the "status (WS1.8)" tests in
+  `TaskListItem.test.jsx` and browser check group `ws18`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-30"></a>
+
+### UX-30 — Task row: Task ID once, advice below the details
+
+- **State:** Present (Release 2, WS1.8). Part of the UX-03 umbrella (region 4).
+- **What it does:** The expanded row lists Task ID once, with the copy link. The failure
+  advice, and the HPC access box in it, sits below the task details in normal flow instead
+  of beside them.
+- **Why:** Audit finding recover-8: the box was squeezed beside, and on narrow screens over,
+  the details, and Task ID was listed twice.
+- **How:** Upstream file `TaskListItem.jsx`: the second Task ID row is removed, replaced by
+  a `Fork (UX-30, recover-8)` comment. `fork.css` ("WS1.8") sets `clear: both` and
+  `width: 100%` on `.expanded-panel .task-failure-advice`. The same commit closes two
+  unclosed rules in `fork.css` (WS1.3 and WS1.4 blocks), which had swallowed the later rules
+  in the browser.
+- **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/css/fork.css](../../app/static/app/css/fork.css).
+- **Upgrade checks:** Browser check group `ws18` ("recover-8"), and the "lists Task ID once"
+  test in `TaskListItem.test.jsx`.
+- **Upgrade disposition:** Unreviewed.
+
 ### UX-31 — Node task id shown only to users who can change the task
 
 - **State:** Present (Maintenance: node request handling).
@@ -997,6 +1387,9 @@ the workstream's issue on the fork.
     carried on `pending_action`.
   - A remove deletes the WebODM record only when the node confirms it or says it has no
     such task.
+  - "No such task" is a 404 whose body says so, or an answer whose `error` says so
+    ("no task table entry", "invalid route"); ClusterODX answers an unknown task on its
+    cancel and remove routes with HTTP 200 and such an `error`.
   - The download has no token-less retry after the real tokens.
   - Nodes that are not Tapis-backed behave as before.
 - **Why:** Maintenance, 2026-12-04: a request that was not accepted should not change what
@@ -1009,7 +1402,18 @@ the workstream's issue on the fork.
   (a fork file) and `nodeodm/node_requests.py`. `nodeodm/models.py` (upstream) changes in
   `api_client`, `_task_handle` and the resume answer. The serializer adds the read-only
   `node_notice`. The UI is `app/static/app/js/classes/TaskNodeRequests.js`, with a call
-  site in `TaskListItem.jsx`.
+  site in `TaskListItem.jsx`. Release 2 (WS0.5): `classify_create_failure` and
+  `CreateFailure` in `nodeodm/node_requests.py` class a failed create (task/new) as a
+  connection failure, a definite rejection, a retryable refusal or an unknown outcome. A 200
+  answer with an `error` is classed by its text; `request_never_sent` counts only a request
+  that never reached the node (connect timeout, connection not made, certificate not
+  verified) as a connection failure; both wrapper create paths
+  (`create_task` and `create_task_from_path`) raise `CreateFailure`, a plain `Exception`, so
+  the task loop handles a failed create as before until it reads the class. Cancel and
+  remove answers still pass through as they are; a cancel counts as confirmed only for
+  `success: true`. `ProcessingNode.get_task_info_with_raw` (upstream `nodeodm/models.py`)
+  and the wrapper task handle's `raw_info` give the raw `/info` answer, because pyodx
+  `TaskInfo` drops the node's `tapisStatus`, `tapisStatusAt`, `cancel` and `cancelReason`.
 - **Source:** [app/models/task.py](../../app/models/task.py), [app/services/node_requests.py](../../app/services/node_requests.py), [nodeodm/node_requests.py](../../nodeodm/node_requests.py), [nodeodm/jwt_node_wrapper.py](../../nodeodm/jwt_node_wrapper.py), [nodeodm/models.py](../../nodeodm/models.py), [app/migrations/0065_task_node_request_states.py](../../app/migrations/0065_task_node_request_states.py), [app/static/app/js/classes/TaskNodeRequests.js](../../app/static/app/js/classes/TaskNodeRequests.js), [app/tests/test_node_requests.py](../../app/tests/test_node_requests.py), [nodeodm/test_node_requests.py](../../nodeodm/test_node_requests.py).
 - **Upgrade checks:** Run `app.tests.test_node_requests`, `app.tests.test_task_versions`,
   `python -m unittest nodeodm.test_node_requests` and the Jest suites `TaskNodeRequests`
@@ -1039,6 +1443,140 @@ the workstream's issue on the fork.
   worker call to the node should send `service_headers(...)` and not follow redirects.
 - **Upgrade disposition:** Unreviewed.
 
+### UX-34 — Task lifecycle fields
+
+- **State:** Present (Release 2, WS0.5). The task lifecycle behaviour that uses the new
+  fields is behind `WO_TASK_LIFECYCLE_V2` (UX-35), except the write discipline and the
+  REMOVE guard.
+- **What it does:** Adds `Task.tapis_job_id` (the Tapis job of the task's run, once known)
+  `Task.create_attempts` (how many times creating the task on the node was tried) and
+  `Task.create_unconfirmed_at` (when a create got no usable answer, so a job may exist), all
+  nullable, and `SplatRun.make_active` (whether a new splat version becomes the active one,
+  default true; WS1.7).
+- **Why:** Release 2 plan, WS0.5 and WS1.7: the task row shows the Lonestar6 job and its
+  state, create retries are bounded, and a splat re-run can leave the current version active.
+- **How:** Upstream file `app/models/task.py`: three fields marked `Fork (UX-34)`. The fork
+  model `app/models/splat_run.py` gets `make_active`. Migration `0066_task_lifecycle` adds
+  the four columns and keeps a database default of `true` on `make_active`, so rows
+  written by the previous release still insert. The fork module `app/services/tapis_jobs.py`
+  stores the job ID (written once, with `update_fields`), maps the Tapis status the node
+  reports to display states (FINISHED, CANCELLED and FAILED are final; BLOCKED is active; an
+  unknown status keeps its text; no status field means "status not available"), caches it
+  for `WO_TASK_STATUS_TTL_SECONDS`, and counts create attempts under a row lock. It reads
+  only the node's answers and never calls Tapis. Write discipline in `process()` (applies with
+  the flag off too): each save writes only the columns that step changed, through
+  `Task.save_worker_fields()` (row lock, `update_fields`, and `pending_action` cleared only
+  if it still holds the action being handled), so a cancel or remove set through the API
+  during a tick is kept and a task removed during a tick is not written back.
+  `extract_assets_and_complete` saves every column except `Task.REQUEST_FIELDS`; `compact()`
+  no longer saves (the caller does). A cancel found on a task that already completed is
+  dropped and the results are kept. With `WO_TASK_LIFECYCLE_V2` on (WP8): the poll
+  (`node_requests.poll_task_info`) records the Tapis status from the raw `/info` answer,
+  keeps the job ID, queue and submit time from `/tapis` (asked at most every 30 s while
+  any is unknown), and marks the status stale on a failed read; a pending cancel is settled
+  by `node_requests.advance_cancel` from the node's cancel answer and the status (confirmed
+  or Tapis CANCELLED → canceled; Tapis FAILED → canceled with a note; Tapis FINISHED →
+  normal completion; failed, declined, unknown → stays requested and is sent again);
+  `cancel_view` gives the cancel state for display (requested, declined, failed, or not
+  confirmed after `WO_TASK_CANCEL_BOUND_MINUTES`). Restart and resume forget the cached
+  status of the old job. With the flag off nothing changes. Task API (upstream
+  `app/api/tasks.py`, marked `Fork (UX-34)`): `set_pending_action` reads the row under
+  `select_for_update` and answers 409 to any other action while a REMOVE is pending (not
+  flag-gated: it stops a request from replacing a pending removal). With the flag on, POST
+  `/resume/` runs the same node check as GET `/resume/` (`resume_check`, one cache key) and
+  answers 409 with the node's reason when the task is not resumable; the GET answer then
+  carries `gated`, and the row's "Resume Processing" is disabled with the reason. A task PATCH
+  (`TaskSerializer.update`, not flag-gated) saves only the columns the request sets, so it
+  cannot write back a status, pending cancel, job ID or submission hold the worker wrote meanwhile.
+  With the flag on, for tasks on a Tapis-backed node (WP9 to WP11; plain nodes keep upstream
+  behaviour): a failed create is handled by its class (UX-32). A request that never reached
+  the node fails the task at once; a definite rejection fails it with the reason; a refusal
+  made before any submission (the concurrency limit, no nodes, busy) is tried again up to
+  `WO_TASK_CREATE_MAX_ATTEMPTS` times, at least `WO_TASK_CREATE_RETRY_SECONDS` apart,
+  counted in `Task.create_attempts`; any other outcome (a server error, a read timeout, a
+  dropped connection, no usable answer) sets `Task.create_unconfirmed_at` and the task is
+  never submitted again by the loop, and a restart of it is dropped. A cancel of such a task
+  is kept as "Cancel requested". An offline node no longer clears a queued task's node task
+  or fails a running one: the task is held, and a queued task is submitted again only when
+  the node reported Tapis status `NOT_FOUND`. A poll answered with an error is held, with the
+  cached status marked stale, instead of failing the task. A refused `rerun-from` restart
+  keeps the node task and the options and shows the reason. A restart, a resume and the
+  outage resubmit clear `tapis_job_id`, `create_attempts` and `create_unconfirmed_at`.
+  The UNCONFIRMED hold is kept with the flag off. Staff clear (flag on or off): POST
+  `/api/projects/{project}/tasks/{task}/staff_clear/` with `confirm=true`, `is_staff` only,
+  holding the worker's task lock while it writes (409 while a tick processes the task),
+  ends a held task (unconfirmed submission, cancel not confirmed within the bound, node not
+  answering) as CANCELED with "Canceled by staff…", resets the hold and the attempts, sends
+  nothing to the node, and writes one Django admin log entry (`node_requests.staff_clear`).
+- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py), [app/services/node_requests.py](../../app/services/node_requests.py), [app/tests/test_task_cancel_lifecycle.py](../../app/tests/test_task_cancel_lifecycle.py), [app/tests/test_task_lifecycle_api.py](../../app/tests/test_task_lifecycle_api.py), [app/tests/test_task_create_and_outage.py](../../app/tests/test_task_create_and_outage.py), [app/tests/test_task_staff_clear.py](../../app/tests/test_task_staff_clear.py)
+- **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema`, `app.tests.test_tapis_jobs`,
+  `app.tests.test_task_process_writes`, `app.tests.test_task_create_and_outage` and
+  `app.tests.test_task_staff_clear`. When merging upstream's `process()`, every `self.save()`
+  there must become a `save_worker_fields(...)` call again; a plain `save()` brings back lost cancels. The migration number may
+  collide with upstream's at upgrade time; renumber per UPGRADE-01.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-35 — Task lifecycle settings
+
+- **State:** Present (Release 2, WS0.5 and WS0.6). The flag is off by default.
+- **What it does:** `WO_TASK_LIFECYCLE_V2` (default `NO`; `YES`, `TRUE`, `1` or `ON` turn
+  it on) switches on the task lifecycle behaviour. `WO_TASK_CANCEL_BOUND_MINUTES` (15),
+  `WO_TASK_CREATE_MAX_ATTEMPTS` (5), `WO_TASK_CREATE_RETRY_SECONDS` (60) and
+  `WO_TASK_STATUS_TTL_SECONDS` (600) set its limits. A value that is not a positive integer
+  falls back to the default.
+- **Why:** Release 2 plan, WS0.5 and WS0.6: the new behaviour ships off and is turned on
+  after the processing node supports it.
+- **How:** Upstream file `webodm/settings.py`: one block marked `Fork (UX-35)`.
+  `docker-compose.yml` passes the five variables to the webapp and the worker (both read
+  them), marked `Fork (UX-35)`; `.env.sample` lists them.
+- **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [.env.sample](../../.env.sample), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py)
+- **Upgrade checks:** Keep the block when merging upstream's `settings.py`, and the five
+  variables in both `environment` lists of `docker-compose.yml`; run
+  `app.tests.test_task_lifecycle_schema`.
+- **Upgrade disposition:** Unreviewed.
+
+### UX-36 — Lonestar6 run state in the task row, and completion notice
+
+- **State:** Present (Release 2, WS0.6). Shows only when the task data carries the run
+  state, which the server sends only with `WO_TASK_LIFECYCLE_V2` on and to users who may see
+  job IDs; otherwise the row is unchanged.
+- **What it does:** Under the task status, one line gives the Lonestar6 run state in words
+  (for example "Lonestar6: waiting in the queue"), "Last known: <status> at <time>." when the
+  last read failed, or "Lonestar6 reported: <status>. Still checking." for a status it does not
+  know. Below it: the queue, the submit time and the Lonestar6 job ID, each only when present.
+  While a cancel is requested, the run line is left out for active states so it does not
+  contradict "Cancel requested". When a task the user has on screen reaches a final state while
+  the user is on another tab or window, the tab title says so, and a browser notification is
+  shown if the user had already allowed notifications (it never asks).
+- **Why:** Audit findings wait-1 and wait-3: the row showed "Queued" or "Running" for the
+  WebODM side only, with no word on the Lonestar6 job.
+- **How:** Fork-only `components/TaskRunStatus.jsx` and `classes/TaskNotices.js`. Upstream
+  `TaskListItem.jsx`: the two imports, `statusExtraLines()` and `statusSecondary()` (the UX-29
+  hooks, now filled) and one `TaskNotices.statusChanged` call in `refresh()`, marked
+  `Fork (UX-36)`. `TaskStatus.jsx`: a comment only. Server side, upstream `app/api/tasks.py`
+  (marked `Fork (UX-36)`): `TaskSerializer` excludes the columns `tapis_job_id`,
+  `create_attempts` and `create_unconfirmed_at` and, only when `WO_TASK_LIFECYCLE_V2` is on and the user may change the
+  project, `add_tapis_fields` (in the fork module `app/api/task_node_ids.py`) adds
+  `tapis_job_id` (when stored) and, from the status cache, `tapis_status`, `tapis_status_at`,
+  `tapis_queue`, `tapis_submitted_at`, `tapis_last_checked_at`, `tapis_state` and
+  `tapis_stale`. The status keys are absent, not null, when there is no cache entry or the
+  node reports no status. No node call is made. With the flag off the task JSON has none of
+  these keys. With the flag on, every viewer also gets `cancel_state` (requested, declined,
+  failed or not_confirmed) and `cancel_reason` (node IDs removed for users who cannot see
+  them) while a cancel is pending (`add_cancel_state`); the row then shows "Sign in to finish
+  cancel" or "Cancel did not go through: <reason>. Retrying." instead of "Cancel requested",
+  and "Could not confirm that the job stopped." after the bound. Staff (`is_staff`) also get
+  `staff_clear`, the reason a task is held for them or null (`add_staff_clear`), and the row's
+  menu then offers "Mark canceled (staff)" with a confirmation that asks them to check the job
+  in Tapis first (`TaskCancel.staffClearConfirmText`); the post sends `confirm`.
+- **Source:** [app/static/app/js/components/TaskRunStatus.jsx](../../app/static/app/js/components/TaskRunStatus.jsx), [app/static/app/js/classes/TaskNotices.js](../../app/static/app/js/classes/TaskNotices.js), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/components/tests/TaskRunStatus.test.jsx](../../app/static/app/js/components/tests/TaskRunStatus.test.jsx), [app/static/app/js/classes/tests/TaskNotices.test.js](../../app/static/app/js/classes/tests/TaskNotices.test.js), [app/api/task_node_ids.py](../../app/api/task_node_ids.py), [app/api/tasks.py](../../app/api/tasks.py), [app/tests/test_task_tapis_fields.py](../../app/tests/test_task_tapis_fields.py)
+- **Upgrade checks:** Run the Jest suites `TaskRunStatus`, `TaskNotices` and `TaskListItem`, and
+  `app.tests.test_task_tapis_fields`. Keep `tapis_job_id`, `create_attempts` and
+  `create_unconfirmed_at` in the serializer's `exclude` when merging upstream's `TaskSerializer`.
+  If upstream rewrites the status area of `TaskListItem`, re-point the two methods and the one
+  call.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -1061,4 +1599,26 @@ the workstream's issue on the fork.
 
 - 2026-10-27: Created from local Git/source evidence at the recorded baseline. No upgrade dispositions approved yet.
 - 2026-12-04: Added the UI/UX remediation entries (UX-nn) for upstream files changed in Release 1.
+- 2026-12-04: Added UX-05 and UX-06, and region 2 of UX-03, for WS1.1 (colour, focus, zoom
+  and accessible names on the core path).
+- 2026-12-04: Added region 3 of UX-03, for WS1.2 (failure advice and error details).
+- 2026-12-04: Added UX-17 for the failed splat run chip (WS1.7).
+- 2026-12-04: Added UX-18 for the no-usable-nodes message in the edit task form (WS1.3).
+- 2026-12-04: Added UX-20 and UX-21, extended UX-06 and UX-07, and marked MAP-01 removed, for WS1.4 (outputs and viewers).
+- 2026-12-04: Added UX-24 to UX-28 for navigation and system pages: staff-only nodes, hidden Embeddings, Help and HPC access, error pages, "Hide", the About page and the Guided GCP 404 (WS1.5).
+- 2026-12-04: Added UX-29 and UX-30 for the task status display, the single Task ID and the advice layout (WS1.8); closed two unclosed rules in `fork.css`.
+- 2026-12-04: Added UX-22 for the HPC access status page, and pointed the sidebar's HPC access entry at it (WS1.5).
 - 2026-12-04: Added UX-31, UX-32 and UX-33 for the node request handling maintenance change.
+- 2026-12-04: Added UX-19 for the phone labels and the singular task count in the project list (WS1.8, wait-5).
+- 2026-12-04: UX-32 also counts a 200 answer whose `error` says the task is unknown as "no such task" (cancel and remove).
+- 2026-12-04: Release 2 lifecycle copy and credential panel (WP4, WP5): AUTH-02 session text, UX-03 cancel confirmation and Restart after HPC access setup, UX-22 ready codes. The UX-32 notice `cancelNotConfirmed` now reads "Cancel requested".
+- 2026-12-04: Added UX-34 (task lifecycle fields, migration 0066) and UX-35 (task lifecycle settings); UX-32 classes failed creates (WP1 to WP3).
+- 2026-12-04: UX-34 adds the write discipline in `process()` (WP7); added UX-36 for the Lonestar6 run state in the task row and the completion notice (WP15, WP16).
+- 2026-12-04: UX-36 adds the read-only Lonestar6 job and status fields to the task API (WP12); the node ID hidden set (UX-31) also strips the job ID from error text for users without access.
+- 2026-12-04: UX-34 adds cancel reconciliation and status polling behind the lifecycle flag (WP8); UX-32 exposes the raw `/info` answer.
+- 2026-12-04: UX-34 adds the REMOVE guard and the resume gate (WP13, WP11 API and UI); UX-36 adds the cancel state to the task API and the row.
+- 2026-12-04: UX-34 adds the create retry and unconfirmed hold, the outage hold and the refused-restart hold behind the lifecycle flag (WP9 to WP11), with the column `Task.create_unconfirmed_at`; UX-32 adds the retryable create class and `request_never_sent`.
+- 2026-12-04: UX-34 adds the staff clear (WP14) and keeps the UNCONFIRMED hold with the flag off; UX-36 adds the staff-only `staff_clear` field and the row's "Mark canceled (staff)"; UX-03's `TaskCancel` gains the staff confirmation text.
+- 2026-12-04: UX-35: `docker-compose.yml` passes the lifecycle variables to the webapp and the worker; without it the flag could not be turned on.
+- 2026-12-04: UX-34: a task PATCH writes only the columns it sets; the staff clear takes the worker's task lock. UX-32/UX-36: no cancel notice on a task that finished, failed or was canceled.
+- 2026-12-04: UX-34: a resume check the node refuses for the sign-in (401/403) reads "Sign in again to resume", uncached and not gated, with the lifecycle flag on (`nodeodm/models.py`, `app/api/tasks.py`, `TaskListItem.jsx`, `RestartAdvice.js`).

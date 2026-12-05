@@ -49,6 +49,7 @@ class SplatRun(models.Model):
     model_path = models.CharField(max_length=1024, blank=True, default='',
                                   help_text="The converted model for this version, relative to the task assets directory")
     model_bytes = models.BigIntegerField(default=0, help_text="Size of the converted model in bytes")
+    make_active = models.BooleanField(default=True, help_text="Whether this version becomes the task's active version when it is ready")
     pinned = models.BooleanField(default=False, help_text="A pinned version is never evicted by retention")
     preset = models.CharField(max_length=16, blank=True, default='',
                               help_text="fast, balanced, best or custom; the resolved settings are what trained")

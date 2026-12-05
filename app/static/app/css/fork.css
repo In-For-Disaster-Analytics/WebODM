@@ -1,0 +1,386 @@
+/*
+ * Fork stylesheet (UX-05). Linked once from app/templates/app/base.html, after the
+ * theme CSS and the main bundle, so its rules win at equal specificity.
+ *
+ * Colours are CSS custom properties with hex fallbacks: the first design tokens
+ * (WS3.1 builds on them). Overrides live here, never in theme.css or main.scss.
+ * Every pair below meets 4.5:1 (WCAG AA for normal text).
+ */
+
+:root {
+    --fork-link: #3D6ACC;                 /* TACC Core-Styles link blue; links on white: 5.08 (was #3498DB, 3.15) */
+    --fork-link-strong: #003399;          /* TACC Core-Styles main blue; links on tinted boxes: 8.4 or more */
+    --fork-muted: #5F6B76;                /* muted text on white: 5.09 (was #8D8D8D, 3.10) */
+    --fork-warning: #9A5B00;              /* plan warnings on white: 5.06 (was #F39C12, 2.05) */
+    --fork-success: #0E7C66;              /* white on this: 5.13 (was white on #18BC9C, 2.41) */
+    --fork-success-hover: #0B6654;
+    --fork-secondary-bg: #E9EDF0;         /* secondary buttons, tags, badges: 9.33 (was white on #95A5A6, 2.56) */
+    --fork-secondary-bg-hover: #D8DEE3;
+    --fork-secondary-border: #C5CDD3;
+    --fork-secondary-text: #2C3E50;
+    --fork-focus: #3D6ACC;
+    --fork-error: #A12B20;                /* failure text and border on --fork-error-bg: 6.26 */
+    --fork-error-bg: #FBEAE8;
+}
+
+/* Links */
+a, a:hover, a:focus {
+    color: var(--fork-link);
+}
+.leaflet-popup-content-wrapper a {
+    color: var(--fork-link) !important;
+}
+
+/* On tinted boxes the link blue drops below 4.5:1 (4.2 on Bootstrap's alert colours), so
+   links there use TACC's main blue. */
+.alert a:not(.btn), .view-notice a, .fork-about-help a,
+.pagination li > a:hover, .pagination li > a:focus {
+    color: var(--fork-link-strong);
+}
+
+/* Muted text (the theme dims it with opacity, which lowers the contrast further) */
+.text-muted {
+    color: var(--fork-muted);
+    opacity: 1;
+}
+
+/* Muted wording the wizard dims with opacity (review summary labels) */
+.task-wizard .wizard-review dl dt {
+    color: var(--fork-muted);
+    opacity: 1;
+}
+
+/* The link blue is close to the body text colour, so links inside running text need
+   more than colour to stand out (axe: link-in-text-block). */
+p a:not(.btn), .alert a:not(.btn), .help-block a, .project-list-item .project-links a {
+    text-decoration: underline;
+}
+
+/* Plan warnings */
+.text-warning {
+    color: var(--fork-warning);
+}
+
+/* Secondary buttons, tags and version badges */
+.btn-default, .btn-default:active, .open > .dropdown-toggle.btn-default,
+.btn-default:hover, .open > .dropdown-toggle.btn-default:hover,
+.btn-default:focus, .open > .dropdown-toggle.btn-default:focus,
+.btn-default[disabled]:hover, .btn-default[disabled]:focus, .btn-default[disabled]:active,
+.label-default,
+.tag-badge,
+.pagination > .active > a, .pagination > .active > span,
+.pagination > .active > a:hover, .pagination > .active > span:hover,
+.pagination > .active > a:focus, .pagination > .active > span:focus,
+.pagination li > a:hover, .pagination li > a:focus {
+    background-color: var(--fork-secondary-bg);
+    border-color: var(--fork-secondary-border);
+    color: var(--fork-secondary-text);
+}
+.btn-default:hover, .open > .dropdown-toggle.btn-default:hover,
+.btn-default:active, .open > .dropdown-toggle.btn-default:active,
+.btn-default:focus, .open > .dropdown-toggle.btn-default:focus {
+    background-color: var(--fork-secondary-bg-hover);
+    border-color: var(--fork-secondary-border);
+}
+.tag-badge a, .tag-badge a:hover {
+    color: var(--fork-secondary-text);
+}
+.leaflet-bar a.selected {
+    background-color: var(--fork-secondary-text) !important;
+    color: #fff !important;
+}
+
+/* Success buttons and the "Recommended" badge */
+.btn-success, .btn-success:active, .btn-success.active, .open > .dropdown-toggle.btn-success,
+.label-success {
+    background-color: var(--fork-success);
+    border-color: var(--fork-success);
+    color: #fff;
+}
+.btn-success:hover, .btn-success:focus, .btn-success:active:hover,
+.open > .dropdown-toggle.btn-success:hover, .open > .dropdown-toggle.btn-success:focus {
+    background-color: var(--fork-success-hover);
+    border-color: var(--fork-success-hover);
+    color: #fff;
+}
+
+/* Progress fill (the bar already prints its percentage) */
+.progress-bar-success {
+    background-color: var(--fork-success);
+}
+
+/*
+ * Focus ring (A11Y-2). main.scss hides the outline with `a:focus{outline:none}`, so
+ * these rules use an element selector to match its specificity and win by order.
+ * Bootstrap's `.dropdown-toggle:focus{outline:0}` is more specific, so those links are listed too.
+ * :focus-visible shows the ring for the keyboard, not for mouse clicks.
+ */
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible, summary:focus-visible,
+[role="button"]:focus-visible, [tabindex]:focus-visible, .btn:focus-visible,
+a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus-visible {
+    outline: 3px solid var(--fork-focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px #fff;
+}
+
+/*
+ * Failure advice (WS1.2, recover-1, recover-9). The component is TaskFailureAdvice.jsx.
+ * The summary and next step sit beside the icon; the raw error wraps in a full-width block
+ * instead of a narrow table cell.
+ */
+.task-failure-advice .task-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+.task-failure-advice .task-warning > i {
+    margin-top: 3px;
+    color: var(--fork-warning);
+}
+.task-failure-advice .failure-body {
+    flex: 1;
+    min-width: 0;
+}
+.task-failure-advice .failure-step,
+.task-failure-advice .failure-links {
+    margin-top: 4px;
+}
+.task-failure-advice .task-error-details {
+    clear: both;
+    margin: 0 0 16px;
+}
+.task-failure-advice .failure-error-text {
+    margin: 4px 0 8px;
+    max-height: 160px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+}
+
+/* WS1.3 — wizard and edit */
+/* Cancel sits apart from Back and Next, on the left (setup-11). */
+.task-wizard .wizard-buttons .wizard-cancel {
+    float: left;
+    margin-left: 0;
+}
+/* Review lists settings in plain language, not as flags (setup-5). */
+.task-wizard .wizard-review dd.review-options {
+    font-family: inherit;
+    font-size: inherit;
+}
+/* Quality warning and the recommended alternative (setup-2, iterate-1). */
+.task-wizard .output-options-step .quality-warning,
+.task-wizard .compute-plan-step .plan-alternative {
+    color: var(--fork-warning);
+    margin: 6px 0 10px;
+}
+.task-wizard .compute-plan-step .plan-alternative a {
+    margin-left: 6px;
+}
+/* The administrator's steps stay folded away for researchers (setup-9). */
+.alert .no-nodes-admin summary {
+    display: list-item;   /* Bootstrap's `summary {display:block}` hides the disclosure arrow */
+    cursor: pointer;
+    color: var(--fork-muted);
+}
+
+/* WS1.4 — outputs and viewers */
+
+/* Notice over the map or the 3D view (ViewNotice.jsx, view-8) */
+.view-notice {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1000;
+    max-width: min(560px, 90%);
+    margin: 0;
+    color: var(--fork-secondary-text);
+    background-color: var(--fork-secondary-bg);
+    border-color: var(--fork-secondary-border);
+}
+
+/* The disabled "Textured model: not produced" option reads as unavailable, not as a button */
+.model-type-selector .btn[disabled] {
+    cursor: not-allowed;
+    font-style: italic;
+}
+
+/* WS1.5 — navigation and system pages */
+.fork-error-page {
+    max-width: 640px;
+    margin: 48px auto;
+    padding: 0 16px;
+    text-align: center;
+}
+.fork-error-page h2 {
+    margin-bottom: 16px;
+}
+.fork-error-page .btn {
+    margin: 4px;
+}
+.fork-about {
+    max-width: 640px;
+    margin: 0 auto 24px;
+    text-align: left;
+}
+.fork-about-source {
+    margin-bottom: 16px;
+    text-align: center;
+}
+.fork-about-help {
+    padding: 12px 16px;
+    border: 1px solid var(--fork-secondary-border);
+    background: var(--fork-secondary-bg);
+    color: var(--fork-secondary-text);
+}
+.fork-about-help h3 {
+    margin-top: 0;
+}
+.fork-about-help li {
+    margin-bottom: 4px;
+}
+
+/* WS1.8 — status you can see */
+/*
+ * Task status (wait-2, wait-4, wait-5). The component is TaskStatus.jsx. The text sits in a
+ * wrapper div so upstream's phone rule `.status-label > span {display: none}` does not hide
+ * it; phones get the short word instead of the full text.
+ */
+.fork-task-status {
+    flex: 1;
+    min-width: 0;
+    margin-right: 16px;
+}
+.fork-task-status .status-label {
+    margin-right: 0;
+    overflow-wrap: anywhere;
+}
+.fork-task-status .fork-status-text {
+    display: inline;
+}
+.fork-task-status .fork-status-short {
+    display: none;
+}
+.fork-status-bar {
+    height: 6px;
+    margin-top: 2px;
+    border-radius: 3px;
+    background: var(--fork-secondary-bg);
+    overflow: hidden;
+}
+.fork-status-bar > span {
+    display: block;
+    height: 100%;
+    background: var(--fork-success);
+}
+.fork-status-updated,
+.fork-status-line {
+    margin-top: 2px;
+    font-size: 80%;
+    color: var(--fork-muted);
+}
+.fork-status-updated.stale {
+    color: var(--fork-warning);
+    font-weight: bold;
+}
+.fork-status-secondary {
+    margin-top: 4px;
+    font-size: 85%;
+}
+@media screen and (max-width: 576px) {
+    .fork-task-status {
+        margin-right: 4px;
+    }
+    .fork-task-status .fork-status-full {
+        display: none;
+    }
+    .fork-task-status .fork-status-short {
+        display: inline;
+    }
+}
+/* The failure advice (and the HPC access box in it) sits below the task details in normal
+   flow instead of floating beside them (recover-8) */
+.expanded-panel .task-failure-advice {
+    clear: both;
+    width: 100%;
+}
+
+/* WS1.5 — HPC access page */
+.fork-hpc-access {
+    max-width: 720px;
+    margin: 0 auto 24px;
+}
+.fork-hpc-access-help {
+    margin-top: 24px;
+    color: var(--fork-muted);
+}
+.hpc-access-checklist {
+    margin: 16px 0;
+    padding: 0;
+}
+.hpc-access-row {
+    display: flex;
+    gap: 12px;
+    padding: 12px 16px;
+    margin-bottom: 8px;
+    border: 1px solid var(--fork-secondary-border);
+    background: #fff;
+}
+.hpc-access-row-body {
+    flex: 1;
+    min-width: 0;
+}
+.hpc-access-row p {
+    margin: 0 0 6px;
+}
+.hpc-access-icon {
+    margin-top: 4px;
+    font-size: 18px;
+}
+.hpc-access-row-title {
+    margin: 0 0 6px;
+    font-size: 16px;
+    font-weight: 600;
+}
+.hpc-access-state {
+    margin-left: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fork-secondary-text);
+}
+.hpc-access-row-ready .hpc-access-icon,
+.hpc-access-system-ready i,
+.hpc-access-success {
+    color: var(--fork-success);
+}
+.hpc-access-row-action .hpc-access-icon,
+.hpc-access-system-action i {
+    color: var(--fork-warning);
+}
+.hpc-access-row-unavailable .hpc-access-icon {
+    color: var(--fork-error);
+}
+.hpc-access-row-unknown .hpc-access-icon,
+.hpc-access-system-unknown i,
+.hpc-access-row-checking .hpc-access-icon {
+    color: var(--fork-muted);
+}
+.hpc-access-systems li,
+.hpc-access-allocations li {
+    margin-bottom: 4px;
+}
+.hpc-access-error {
+    margin-left: 8px;
+}
+.hpc-access-recent {
+    margin-left: 8px;
+    color: var(--fork-muted);
+}
+.hpc-access-status .btn:focus,
+.hpc-access-status a:focus {
+    outline: 3px solid var(--fork-focus);
+    outline-offset: 2px;
+}

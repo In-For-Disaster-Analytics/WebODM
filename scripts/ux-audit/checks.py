@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, unquote, urlencode, urlparse
 
 from capture import PHOTOS, open_project, open_task
-from lib import HPC_MISSING, OUT, base, browser, seed, shot, task_path
+from lib import HPC_MISSING, OUT, axe, base, browser, seed, shot, task_path
 
 OUT_CHECKS = os.path.join(OUT, 'checks')
 CSRF = 'a' * 32 + 'B' * 32  # matches the csrftoken cookie lib.browser sets
@@ -488,11 +488,977 @@ def ws04_default_node():
     check('setup-3 the registered ClusterODX (default) wins over the Tapis order', not any('Compute' in s for s in steps), steps)
 
 
+# --- WS1.1: colour, focus and zoom ------------------------------------------
+
+def _rgb(css):
+    """(r, g, b) from a computed `rgb(...)`/`rgba(...)` colour."""
+    return tuple(int(float(x)) for x in re.findall(r'[\d.]+', css)[:3])
+
+
+def _contrast(fg, bg):
+    def lum(c):
+        v = [x / 255 for x in c]
+        v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    hi, lo = sorted((lum(fg), lum(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+# The five STYLE-1 pairs, as markup the app produces. text_on_page: the text sits on
+# the page's white background; otherwise on the element's own background.
+STYLE1_SAMPLES = [
+    ('secondary button', '<button class="btn btn-default">Edit</button>', False),
+    ('tag', '<div class="tag-badge small-badge">tag</div>', False),
+    ('version badge', '<span class="task-version-badge label label-default">v2</span>', False),
+    ('link', '<a href="/dashboard/">link</a>', True),
+    ('muted text', '<span class="text-muted">muted</span>', True),
+    ('success button', '<button class="btn btn-success">Go</button>', False),
+    ('Recommended badge', '<span class="label label-success recommended">Recommended</span>', False),
+    ('plan warning', '<div class="plan-warning text-warning">warning</div>', True),
+]
+
+NAME_JS = """e => (e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') ||
+                    e.getAttribute('title') || e.innerText || '').trim()"""
+
+
+def ws11_zoom():
+    with browser(None) as page:
+        page.goto(base() + '/login/')
+        content = page.locator('meta[name=viewport]').get_attribute('content')
+        check('A11Y-1 the login page allows zoom', 'maximum-scale' not in content and 'user-scalable=no' not in content, content)
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        content = page.locator('meta[name=viewport]').get_attribute('content')
+        check('A11Y-1 the dashboard allows zoom', 'maximum-scale' not in content and 'user-scalable=no' not in content, content)
+
+
+def ws11_colours():
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        page.evaluate("""samples => {
+            const box = document.createElement('div');
+            box.id = 'style1-samples';
+            box.style.cssText = 'background:#fff;padding:8px';
+            box.innerHTML = samples.map((h, i) => '<div id="s' + i + '">' + h + '</div>').join('');
+            document.body.appendChild(box);
+        }""", [h for _, h, _ in STYLE1_SAMPLES])
+        for i, (name, _, on_page) in enumerate(STYLE1_SAMPLES):
+            fg, bg = page.evaluate("""n => {
+                const el = document.querySelector('#s' + n).firstElementChild;
+                const cs = getComputedStyle(el);
+                return [cs.color, cs.backgroundColor];
+            }""", i)
+            ratio = _contrast(_rgb(fg), (255, 255, 255) if on_page else _rgb(bg))
+            check('STYLE-1 {} meets 4.5:1 ({:.2f})'.format(name, ratio), ratio >= 4.5, (fg, bg))
+        fill = page.evaluate("""() => {
+            const box = document.createElement('div');
+            box.innerHTML = '<div class="progress"><div class="progress-bar progress-bar-success" style="width:50%">50%</div></div>';
+            document.body.appendChild(box);
+            const cs = getComputedStyle(box.querySelector('.progress-bar'));
+            return [cs.color, cs.backgroundColor];
+        }""")
+        ratio = _contrast(_rgb(fill[0]), _rgb(fill[1]))
+        check('STYLE-1 progress fill is #0E7C66 with 4.5:1 text ({:.2f})'.format(ratio),
+              _rgb(fill[1]) == (14, 124, 102) and ratio >= 4.5, fill)
+        # A real element, not a sample: the first project link on the dashboard.
+        link = page.locator('.project-list-item a').first
+        fg = _rgb(link.evaluate('e => getComputedStyle(e).color'))
+        check('STYLE-1 a real dashboard link is the TACC link blue', fg == (61, 106, 204) or _contrast(fg, (255, 255, 255)) >= 4.5, fg)
+
+
+def ws11_focus_ring():
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        page.wait_for_selector('.project-list-item')
+        seen = {}
+        for _ in range(40):
+            page.keyboard.press('Tab')
+            info = page.evaluate("""() => {
+                const e = document.activeElement, cs = getComputedStyle(e);
+                return {tag: e.tagName, style: cs.outlineStyle, width: parseFloat(cs.outlineWidth),
+                        visible: e.matches(':focus-visible')};
+            }""")
+            if info['visible']:
+                seen.setdefault(info['tag'], []).append(info['style'] != 'none' and info['width'] >= 2)
+        check('A11Y-2 keyboard focus shows a ring on links', seen.get('A') and all(seen['A']), seen)
+        check('A11Y-2 keyboard focus shows a ring on buttons', seen.get('BUTTON') and all(seen['BUTTON']), seen)
+        shot(page, 'ws11-focus-ring', out=OUT_CHECKS)
+
+
+def ws11_icon_names():
+    with browser('researcher') as page:
+        open_project(page)
+        buttons = page.locator('button.task-actions')
+        names = [buttons.nth(i).evaluate(NAME_JS) for i in range(buttons.count())]
+        check('A11Y-3 every task menu button is named', names and all(names), names)
+
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1000)
+        controls = page.locator('.leaflet-control a:visible, .leaflet-control button:visible')
+        unnamed = [controls.nth(i).evaluate('e => e.outerHTML.slice(0, 120)') for i in range(controls.count())
+                   if not controls.nth(i).evaluate(NAME_JS)]
+        check('A11Y-3 every map control is named', controls.count() > 0 and not unnamed, unnamed)
+
+        page.locator('.leaflet-control-layers-control-button').click()
+        page.wait_for_timeout(800)
+        links = page.locator('.layers-control-layer .layer-control-title a:visible')
+        unnamed = [links.nth(i).evaluate('e => e.outerHTML.slice(0, 120)') for i in range(links.count())
+                   if not links.nth(i).evaluate("e => (e.getAttribute('aria-label') || e.getAttribute('title') || e.innerText || '').trim()")]
+        check('A11Y-3 every layer toggle and action is named', links.count() > 0 and not unnamed, unnamed)
+        toggles = page.locator('.layers-control-layer a.toggle:visible')
+        check('A11Y-3 layer toggles say whether they are on',
+              toggles.count() > 0 and all(toggles.nth(i).get_attribute('aria-pressed') in ('true', 'false')
+                                          for i in range(toggles.count())))
+
+
+def ws12_failure_advice():
+    with browser('researcher') as page:
+        row = open_task(page, 'East burn scar')
+        advice = row.locator('.task-failure-advice')
+        advice.wait_for(timeout=8000)
+        page.wait_for_timeout(800)
+        check('recover-1 the console is off', row.locator('.console').count() == 0)
+        check('recover-1 a failed OOM task shows the memory advice without the console',
+              'ran out of memory' in advice.locator('.failure-summary').inner_text())
+        check('recover-2 the advice is not about Docker', 'docker' not in advice.inner_text().lower())
+        details = advice.locator('.task-error-details')
+        check('recover-9 the error details block shows the error',
+              details.is_visible() and 'Killed' in details.inner_text(), details.inner_text())
+        check('recover-9 the error details have a Copy button', details.locator('button.failure-copy').is_visible())
+        href = details.locator('a.failure-email').get_attribute('href')
+        check('recover-9 the email link goes to TACC support', href.startswith('mailto:dso@tacc.utexas.edu?'), href)
+        box = details.locator('pre').bounding_box()
+        check('recover-9 the error text is not in a narrow cell', box and box['width'] > 300, box)
+        shot(page, 'ws12-failure-advice', selector='.task-failure-advice', out=OUT_CHECKS)
+        row2 = open_task(page, 'West plots')
+        row2.locator('.task-failure-advice').wait_for(timeout=8000)
+        check('recover-2 a credential failure points to HPC access',
+              'HPC access' in row2.locator('.task-failure-advice').inner_text())
+
+
+# --- WS1.3: wizard and edit keep settings -----------------------------------
+
+def _edit_wizard(page, task='Ridge north'):
+    """Opens the Edit wizard of a seeded task. Writes to the task API are aborted and
+    recorded in the returned list, so nothing is saved or restarted."""
+    writes = []
+
+    def block(route):
+        if route.request.method != 'GET':
+            writes.append(route.request.method + ' ' + route.request.url)
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route(re.compile(r'/api/projects/\d+/tasks/'), block)
+    row = open_task(page, task)
+    row.locator('.action-buttons button', has_text='Edit').first.click()
+    page.wait_for_selector('.task-wizard .output-select-step', timeout=30000)
+    page.wait_for_timeout(1500)
+    return writes
+
+
+def _next(page, times=1):
+    for _ in range(times):
+        page.locator('.wizard-next').click()
+        page.wait_for_timeout(1200)
+
+
+def ws13_new_wizard():
+    with browser('researcher') as page:
+        _wizard(page)
+        cancel = page.locator('.wizard-cancel')
+        check('setup-11 Cancel is a default button, not red',
+              cancel.count() == 1 and 'btn-default' in cancel.get_attribute('class') and 'btn-danger' not in cancel.get_attribute('class'))
+        box, nxt = cancel.bounding_box(), page.locator('.wizard-next').bounding_box()
+        check('setup-11 Cancel sits apart from Next', box and nxt and nxt['x'] - (box['x'] + box['width']) > 200, (box, nxt))
+        shot(page, 'ws13-wizard-buttons', selector='.wizard-buttons', out=OUT_CHECKS)
+
+        page.locator('.output-item[data-output-id="point-cloud"] input').set_checked(True)
+        _next(page)
+        page.locator('[data-choice-id="pc-quality"] input[type=radio]').nth(3).check()  # High
+        page.wait_for_timeout(500)
+        check('setup-2 the 1.0 x line is gone', page.locator('.runtime-factor').count() == 0)
+        warn = page.locator('.quality-warning')
+        check('setup-2 a higher quality warns, without a bare multiplier', warn.count() == 1 and '4 times' in warn.inner_text() and '16' not in warn.inner_text(), warn.all_inner_texts())
+        shot(page, 'ws13-quality-warning', selector='.output-options-step', out=OUT_CHECKS)
+        page.locator('[data-choice-id="pc-quality"] input[type=radio]').nth(1).check()  # Low
+        page.wait_for_timeout(500)
+        check('setup-2 Low gets no warning', page.locator('.quality-warning').count() == 0)
+
+        _next(page)
+        check('setup-7 the Compute step is next', _current_step(page) == '3Compute' or 'Compute' in _current_step(page), _current_step(page))
+        page.locator('.toggle-adjust').click()
+        labels = page.locator('.plan-queue option').all_inner_texts()
+        check('setup-7 queue options show their limits and rate',
+              any(re.match(r'normal: up to 48 h and 64 node\(s\), 1 SU per node-hour', t) for t in labels), labels)
+        check('setup-7 run time is entered in hours and also shown in minutes',
+              page.locator('.plan-hours').count() == 1 and page.locator('.plan-minutes').count() == 0
+              and 'minutes' in page.locator('.plan-adjust').inner_text())
+        shot(page, 'ws13-compute-adjust', selector='.compute-plan-step', out=OUT_CHECKS)
+
+        _next(page)
+        review = page.locator('.wizard-review').inner_text()
+        check('setup-5 Review shows no cluster internals', not re.search(r'sm-cluster|max-concurrency|clusterodm|split:|merge:', review, re.I), review)
+        check('setup-5 Review says what split does', 'chunks' in review, review)
+        check('setup-5 Review drops the cluster queue count', '(queue:' not in review, review)
+        shot(page, 'ws13-review', selector='.wizard-review', out=OUT_CHECKS)
+
+
+def ws13_no_nodes():
+    with browser('researcher') as page:
+        page.route(re.compile(r'/api/processingnodes/\?'), lambda r: r.fulfill(status=200, content_type='application/json', body='[]'))
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        item = page.locator('.project-list-item', has_text='Montreal church')
+        with page.expect_file_chooser() as fc:
+            item.locator('button', has_text='Select Images and GCP').click()
+        fc.value.set_files(PHOTOS)
+        alert = page.locator('.task-wizard .alert, .new-task-panel .alert').filter(has_text='processing node')
+        alert.first.wait_for(timeout=15000)
+        text = alert.first.inner_text()
+        visible_head = text.split('For administrators')[0]
+        check('setup-9 a researcher is told to contact support', 'Your account cannot reach a processing node' in text and 'dso@tacc.utexas.edu' in text, text)
+        check('setup-9 the admin steps are folded away', 'Object Permissions' not in visible_head
+              and page.locator('details.no-nodes-admin').count() == 1
+              and not page.locator('details.no-nodes-admin p').first.is_visible())
+        shot(page, 'ws13-no-nodes', selector='.alert:has-text("processing node")', out=OUT_CHECKS)
+
+
+def ws13_edit():
+    with browser('researcher') as page:
+        writes = _edit_wizard(page)
+        shortcut = page.locator('.wizard-review-save')
+        check('iterate-3 Edit has Review & save on the first step', shortcut.count() == 1 and shortcut.is_enabled(), shortcut.count())
+        shot(page, 'ws13-edit-first-step', selector='.wizard-buttons', out=OUT_CHECKS)
+        shortcut.click()
+        page.wait_for_timeout(1200)
+        check('iterate-3 it goes straight to Review, where Save is', 'Review' in _current_step(page) and page.locator('.wizard-save').count() == 1, _current_step(page))
+        check('iterate-3 nothing was saved by getting there', not writes, writes)
+        review = page.locator('.wizard-review').inner_text()
+        check('iterate-2 an untouched edit reports no compute change', 'restart to apply' not in review, review)
+
+        page.locator('.wizard-back').click()
+        page.wait_for_timeout(1200)
+        check('iterate-1 the Compute step opens on the saved plan', _current_step(page).endswith('Compute'), _current_step(page))
+        headline = page.locator('.plan-headline').inner_text()
+        check('iterate-1 the headline shows the saved values (normal, 1 node, 4 h)',
+              'Saved with this task' in headline and 'normal queue, 1 node(s), 4 h' in headline, headline)
+        shot(page, 'ws13-edit-compute-saved', selector='.compute-plan-step', out=OUT_CHECKS)
+
+        page.locator('.toggle-adjust').click()
+        page.locator('.plan-hours').fill('10')
+        page.locator('.plan-hours').blur()
+        page.wait_for_timeout(500)
+        check('iterate-1 changing the run time shows "Your plan"', 'Your plan' in page.locator('.plan-headline').inner_text())
+        _next(page)
+        advice = page.locator('.restart-advice').inner_text()
+        check('iterate-2 the restart advice says the run time changed', 'Run time changed: restart to apply.' in advice, advice)
+        check('iterate-2 a restart is offered for a compute-only change', page.locator('.wizard-restart-action').count() == 1)
+        check('iterate-2 nothing says no options were changed', 'no options were changed' not in advice)
+        shot(page, 'ws13-edit-advice', selector='.wizard-restart', out=OUT_CHECKS)
+        check('iterate-1 nothing was written while checking', not writes, writes)
+
+
+def ws13_edit_full_restart():
+    with browser('researcher') as page:
+        writes = _edit_wizard(page, 'East burn scar')
+        page.locator('.output-item[data-output-id="dsm"] input').set_checked(False)
+        page.locator('.wizard-review-save').click()
+        page.wait_for_timeout(1500)
+        advice = page.locator('.restart-advice').inner_text()
+        full = page.locator('.wizard-restart-full')
+        check('iterate-4 the advice recommends restarting from the beginning', 'restart from the beginning' in advice, advice)
+        check('iterate-4 and a "Restart from the beginning" button is offered, as a secondary button',
+              full.count() == 1 and 'btn-default' in full.get_attribute('class') and 'from the beginning' in full.inner_text(), full.count())
+        shot(page, 'ws13-edit-full-restart', selector='.wizard-buttons', out=OUT_CHECKS)
+        check('iterate-4 nothing was sent', not writes, writes)
+
+
+# --- WS1.4: outputs and viewers ----------------------------------------------
+
+def _layer_export_label(page, layer_name):
+    """Expand a layer in the layer panel; return (label of the main Export button, labels in its menu)."""
+    layer = page.locator('.layers-control-layer:has(a[aria-label="Show options for {}"])'.format(layer_name))
+    panel = layer.locator('.export-asset-panel')
+    if not panel.count():  # some layers start expanded
+        layer.locator('a[aria-label="Show options for {}"]'.format(layer_name)).click()
+    panel.wait_for(timeout=8000)
+    return (panel.locator('.btn-export').inner_text().strip(),
+            [panel.locator('.dropdown-menu a').nth(i).inner_text().strip()
+             for i in range(panel.locator('.dropdown-menu a').count())])
+
+
+def ws14_export_default():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.locator('.leaflet-control-layers-control-button').click()
+        page.wait_for_timeout(800)
+        for name in ('Surface Model', 'Terrain Model'):
+            main, menu = _layer_export_label(page, name)
+            check('view-1 {} exports data values first'.format(name), main == 'GeoTIFF (data values)', main)
+            check('view-1 {} also offers the styled image'.format(name), 'GeoTIFF (styled image)' in menu, menu)
+        main, _ = _layer_export_label(page, 'Orthophoto')
+        check('view-1 the orthophoto keeps its upstream default', main == 'GeoTIFF (RGB)', main)
+        shot(page, 'ws14-export', selector='.layers-control-panel', out=OUT_CHECKS)
+
+
+def ws14_measure():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1500)
+        check('view-2 the map has one measure control', page.locator('.leaflet-control-measure').count() == 1,
+              page.locator('.leaflet-control-measure').count())
+        check('view-2 the fork ruler button is gone',
+              page.locator('.map-measure-summary, .leaflet-control-measure-clear, i.fa-ruler-combined').count() == 0)
+        page.locator('.leaflet-control-measure a.js-toggle, .leaflet-control-measure a').first.click()
+        page.wait_for_timeout(500)
+        check('view-2 the plugin measure tool opens', page.get_by_text('Create a new measurement').first.is_visible())
+
+
+def ws14_fullscreen():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1500)
+        page.locator('.leaflet-control-fullscreen-button').click()
+        page.wait_for_timeout(1000)
+        inside = page.evaluate("""() => { const fs = document.fullscreenElement; const q = s => { const e = document.querySelector(s); return !!(fs && e && fs.contains(e)); };
+            return {fs: fs ? fs.className : null, share: Array.from(document.querySelectorAll('.actionButtons button, .actionButtons a')).some(e => fs && fs.contains(e)),
+                    slider: q('.opacity-slider'), container: q('.leaflet-container')}; }""")
+        check('view-10 fullscreen is the map wrapper', inside['fs'] == 'map', inside)
+        check('view-10 the action buttons and opacity slider stay visible', inside['share'] and inside['slider'], inside)
+        check('view-10 the Leaflet container is inside the fullscreen wrapper', inside['container'], inside)
+        shot(page, 'ws14-fullscreen', out=OUT_CHECKS)
+        page.locator('.leaflet-control-fullscreen-button').click()
+        page.wait_for_timeout(800)
+        check('view-10 the button exits fullscreen', page.evaluate('document.fullscreenElement') is None)
+
+
+def ws14_map_types():
+    with browser('researcher', viewport=(800, 800)) as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        buttons = page.locator('.map-type-selector button')
+        info = {buttons.nth(i).locator('i').get_attribute('class'): buttons.nth(i).inner_text().strip()
+                for i in range(buttons.count())}
+        check('view-12 every map type has its own icon', len(info) == buttons.count() and buttons.count() >= 4, info)
+        check('view-12 labels are visible on a narrow screen',
+              all(buttons.nth(i).locator('span').is_visible() for i in range(buttons.count())))
+        check('view-12 Surface and Terrain are named', 'Surface' in info.values() and 'Terrain' in info.values(), info)
+        shot(page, 'ws14-map-types', selector='.map-view-header', out=OUT_CHECKS)
+
+
+def _model_buttons(page):
+    page.wait_for_selector('.model-type-selector button', timeout=30000)
+    return page.evaluate("Array.from(document.querySelectorAll('.model-type-selector button')).map(b => [b.innerText.trim(), b.disabled])")
+
+
+def ws14_missing_mesh():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('church_no_mesh', '3d'))
+        buttons = _model_buttons(page)
+        check('view-8 a task without a mesh shows a disabled "Textured model: not produced"',
+              ['Textured model: not produced', True] in buttons, buttons)
+        shot(page, 'ws14-missing-mesh', selector='.model-view-header', out=OUT_CHECKS)
+        page.goto(base() + task_path('church_no_mesh', '3d') + '?t=mesh')
+        notice = page.locator('.view-notice')
+        notice.wait_for(timeout=30000)
+        check('view-8 a ?t=mesh link to a task without a mesh says so', 'no textured model' in notice.inner_text(),
+              notice.inner_text())
+        page.goto(base() + task_path('ridge_v1', '3d') + '?t=mesh')
+        buttons = _model_buttons(page)
+        page.wait_for_timeout(4000)
+        check('view-8 a task with a mesh has no such option or notice',
+              not any('not produced' in b[0] for b in buttons) and page.locator('.view-notice').count() == 0, buttons)
+
+
+def ws14_load_failures():
+    with browser('researcher') as page:
+        page.route('**/assets/entwine_pointcloud/ept.json',
+                   lambda r: r.fulfill(status=200, body='') if r.request.method == 'HEAD'
+                   else r.fulfill(status=500, body='nope'))
+        page.goto(base() + task_path('ridge_v1', '3d'))
+        alert = page.locator('.model-view .alert-warning')
+        alert.first.wait_for(timeout=30000)
+        check('view-14 a broken point cloud shows a message', 'point cloud could not be loaded' in alert.first.inner_text(),
+              alert.first.inner_text())
+    with browser('researcher') as page:
+        page.route('**/textured_model/**', lambda r: r.abort())
+        page.goto(base() + task_path('ridge_v1', '3d') + '?t=mesh')
+        alert = page.locator('.model-view .alert-warning')
+        alert.first.wait_for(timeout=60000)
+        check('view-14 a failed textured model shows a message', 'textured model could not be loaded' in alert.first.inner_text(),
+              alert.first.inner_text())
+        page.wait_for_timeout(1000)
+        check('view-14 the view does not crash on the error',
+              page.locator('#potree_render_area canvas').count() > 0 and not [e for e in page.errors if 'Objects are not valid' in e],
+              page.errors[:3])
+        shot(page, 'ws14-mesh-failure', out=OUT_CHECKS)
+
+
+# --- WS1.5: navigation and system pages --------------------------------------
+
+def _sidebar(page):
+    page.goto(base() + '/about/', wait_until='networkidle')
+    return page.locator('#side-menu').inner_text()
+
+
+def _node_id(page):
+    status, body = api(page, 'GET', '/api/processingnodes/')
+    return body[0]['id'] if status == 200 and body else 1
+
+
+def ws15_menu():
+    for role in ('researcher', 'editor', 'viewer', 'other'):
+        with browser(role) as page:
+            menu = _sidebar(page)
+            check('nav-2 {} sees no Processing Nodes'.format(role), 'Processing Nodes' not in menu, menu)
+            check('nav-2 {} sees no Embeddings'.format(role), 'Embeddings' not in menu, menu)
+            check('nav-2 {} sees Help and HPC access'.format(role), 'Help' in menu and 'HPC access' in menu, menu)
+            if role == 'researcher':
+                hpc = page.locator('#side-menu a', has_text='HPC access').get_attribute('href')
+                check('nav-2 HPC access goes to its own page', hpc == '/hpc-access/', hpc)
+                shot(page, 'ws15-sidebar-researcher', selector='#side-menu', out=OUT_CHECKS)
+                page.locator('#side-menu a', has_text='Help').click()
+                page.wait_for_load_state('networkidle')
+                check('nav-2 Help opens the support section of About',
+                      page.url.endswith('/about/#help') and page.locator('#help').is_visible(), page.url)
+    with browser('staff') as page:
+        menu = _sidebar(page)
+        check('nav-2 staff sees Processing Nodes and Embeddings',
+              'Processing Nodes' in menu and 'Embeddings' in menu, menu)
+
+
+def ws15_node_pages():
+    with browser('researcher') as page:
+        status, body = api(page, 'GET', '/api/processingnodes/')
+        check('nav-2 the node API still answers a researcher with the node the wizard needs',
+              status == 200 and isinstance(body, list) and len(body) >= 1, (status, body))
+        node = _node_id(page)
+        r = page.request.get(base() + '/processingnode/{}/'.format(node), fail_on_status_code=False)
+        check('nav-2 a researcher gets a 403 on the node page', r.status == 403, r.status)
+        _wizard(page)
+        body = page.locator('.task-wizard').inner_text()
+        check('nav-2 the task wizard still finds a processing node', 'no usable processing nodes' not in body.lower(), body[:200])
+    with browser('staff') as page:
+        r = page.request.get(base() + '/processingnode/{}/'.format(node), fail_on_status_code=False)
+        check('nav-2 staff open the node page', r.status == 200, r.status)
+
+
+def ws15_error_pages():
+    project = seed()['tasks']['ridge_v1']['project']
+    task = seed()['tasks']['ridge_v1']['task']
+    with browser('other') as page:
+        res = page.goto(base() + '/map/project/{}/'.format(project), wait_until='networkidle')
+        check('nav-4 a project without access is a 404', res.status == 404, res.status)
+        if 'DEBUG = True' in page.content():
+            # Django shows its own technical page while DEBUG is on, whatever handler404 says
+            print('SKIP nav-4 error page checks: the stack runs with DEBUG on; start it with UX_AUDIT_DEBUG=NO')
+            return
+        text = page.locator('.fork-error-page').inner_text()
+        check('nav-4 the page says to ask the owner to share', 'ask the owner to share' in text, text)
+        check('nav-4 it links to the Dashboard and DSO support',
+              page.locator('.fork-error-page a[href="/dashboard/"]').count() == 1
+              and page.locator('.fork-error-page a[href="mailto:dso@tacc.utexas.edu"]').count() == 1)
+        check('nav-4 it keeps the sidebar', page.locator('#side-menu').is_visible())
+        shot(page, 'ws15-404-signed-in', out=OUT_CHECKS)
+        res = page.goto(base() + '/processingnode/{}/'.format(_node_id(page)), wait_until='networkidle')
+        check('nav-4 a 403 says the same, with the sidebar',
+              res.status == 403 and 'ask the owner to share' in page.locator('.fork-error-page').inner_text()
+              and page.locator('#side-menu').is_visible(), res.status)
+        res = page.goto(base() + '/plugins/guidedgcp/task/{}/'.format(task), wait_until='networkidle')
+        check('nav-4 Guided GCPs is a 404 without access, not a 500', res.status == 404, res.status)
+    with browser('viewer') as page:
+        res = page.goto(base() + '/map/project/{}/'.format(project), wait_until='networkidle')
+        check('nav-4 a viewer still opens the map', res.status == 200, res.status)
+    with browser(None) as page:
+        res = page.goto(base() + '/no/such/page/', wait_until='networkidle')
+        check('nav-4 a signed-out visitor gets the plain 404 page',
+              res.status == 404 and page.locator('#side-menu').count() == 0, res.status)
+
+
+def ws15_hide_label():
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        shared = page.locator('.project-list-item', has=page.locator('.fa-eye-slash')).first
+        shared.wait_for(timeout=8000)
+        text = shared.locator('.project-links').inner_text()
+        check('nav-5 a shared project offers Hide, not Delete', 'Hide' in text and 'Delete' not in text, text)
+        shot(page, 'ws15-hide', selector='.project-list-item:has(.fa-eye-slash) .project-links', out=OUT_CHECKS)
+
+
+def ws15_about():
+    with browser('researcher') as page:
+        page.goto(base() + '/about/', wait_until='networkidle')
+        hrefs = page.locator('.fork-about a').evaluate_all('els => els.map(e => e.href)')
+        for expected in ('https://github.com/In-For-Disaster-Analytics/WebODM', 'mailto:dso@tacc.utexas.edu',
+                         'https://docs.tacc.utexas.edu/basics/help/', 'https://docs.tacc.utexas.edu/hpc/lonestar6/',
+                         'https://tacc.utexas.edu/use-tacc/allocations/', 'https://docs.opendronemap.org/arguments/'):
+            check('nav-7 About links to ' + expected, expected in hrefs, hrefs)
+        check('nav-7 About says who runs it', 'Texas Advanced Computing Center' in page.locator('.fork-about').inner_text())
+        shot(page, 'ws15-about', out=OUT_CHECKS)
+
+
+# --- WS1.6: Guided GCPs -------------------------------------------------------
+# The seeded "Boner Road survey" (stack/seed.py) is a completed task where the model
+# positioned 3 of 6 photos. Its saved point GCP-1 has one mark on a positioned photo and
+# three on photos the model did not use (gcp-2). The draft was applied to a failed copy.
+
+def _gcp_url(key='gcp'):
+    return '/plugins/guidedgcp/task/{}/'.format(seed()['tasks'][key]['task'])
+
+
+def _gcp_workspace(page, key='gcp'):
+    page.goto(base() + _gcp_url(key), wait_until='networkidle')
+    page.wait_for_selector('#gcp-subtitle:not(:has-text("Loading"))', timeout=20000)
+    page.wait_for_timeout(1500)
+
+
+def ws16_text_size():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        size = lambda sel: page.locator(sel).first.evaluate('e => parseFloat(getComputedStyle(e).fontSize)')
+        check('gcp-1 labels are at least 12 px', size('label[for=gcp-crs]') >= 12, size('label[for=gcp-crs]'))
+        check('gcp-1 help text is at least 12 px', size('.gcp-help') >= 12, size('.gcp-help'))
+        check('gcp-1 panel titles are larger than the input text', size('.gcp-panel h2') > size('#gcp-crs'),
+              (size('.gcp-panel h2'), size('#gcp-crs')))
+        height = page.locator('#gcp-point-list').evaluate('e => parseFloat(getComputedStyle(e).maxHeight)')
+        check('gcp-1 the point list can show more than 220 px', height > 220, height)
+        shot(page, 'ws16-workspace', full=True, out=OUT_CHECKS)
+
+
+def ws16_marks_used():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        reason = page.locator('#gcp-candidate-reason').inner_text()
+        check('gcp-2 the estimate says how many marks it used', 'Used 1 of your 4 marks' in reason, reason)
+        check('gcp-2 it says why the others were not used', '3 in photos the reconstruction did not position' in reason, reason)
+
+
+def ws16_heights_step():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        step = page.locator('#gcp-heights-step')
+        check('gcp-3 a point without a height shows the step before Apply', step.is_visible())
+        text = step.inner_text()
+        check('gcp-3 the step names the missing heights', '1 point has no height yet' in text, text)
+        before = page.evaluate("""() => !!(document.getElementById('gcp-heights-step').compareDocumentPosition(
+            document.getElementById('gcp-apply')) & Node.DOCUMENT_POSITION_FOLLOWING)""")
+        check('gcp-3 the step comes before the Apply button', before)
+        body = page.locator('#guided-gcp').inner_text()
+        check('gcp-3 nothing calls the draft a horizontal-only correction', 'horizontal position only' not in body)
+        shot(page, 'ws16-heights-step', selector='.gcp-actions', out=OUT_CHECKS)
+
+
+def ws16_copy_and_source():
+    with browser('researcher') as page:
+        _gcp_workspace(page, 'gcp_copy')
+        link = page.locator('#gcp-link-panel a[href="{}"]'.format(_gcp_url()))
+        check('gcp-4 a copy links back to the source draft', link.count() == 1 and page.locator('#gcp-link-panel').is_visible(),
+              page.locator('#gcp-link-panel').inner_text() if page.locator('#gcp-link-panel').count() else '')
+        _gcp_workspace(page)
+        panel = page.locator('#gcp-link-panel')
+        text = panel.inner_text()
+        check('gcp-4 the source shows the status of the copy', panel.is_visible() and 'Boner Road survey - GCP' in text and 'Failed' in text, text)
+        check('gcp-4 a failed copy that ran offers Apply again and Restart',
+              panel.locator('button', has_text='Apply again').count() == 1 and panel.locator('button', has_text='Restart').count() == 1, text)
+        sent = {}
+
+        def fake_apply(route):
+            sent['apply'] = route.request.post_data
+            route.fulfill(status=200, content_type='application/json',
+                          body=json.dumps({'task_id': seed()['tasks']['gcp_copy']['task'], 'submittable': False, 'already_applied': False}))
+
+        def fake_restart(route):
+            sent['restart'] = route.request.url
+            route.fulfill(status=200, content_type='application/json', body='{"success": true}')
+        page.route('**/api/plugins/guidedgcp/task/*/apply', fake_apply)
+        page.route('**/tasks/*/restart/', fake_restart)
+        page.on('dialog', lambda d: d.accept())
+        panel.locator('button', has_text='Apply again').click()
+        page.wait_for_timeout(800)
+        check('gcp-4 Apply again asks the server for a new copy', '"reapply": true' in (sent.get('apply') or '').replace('":true', '": true'), sent)
+        panel.locator('button', has_text='Restart').click()
+        page.wait_for_timeout(800)
+        check('gcp-4 Restart calls the task restart route', sent.get('restart', '').endswith('/restart/'), sent)
+        shot(page, 'ws16-source-panel', selector='#gcp-link-panel', out=OUT_CHECKS)
+        # A copy that failed before the node accepted it has no node uuid: only Apply again.
+        def never_ran(route):
+            response = route.fetch()
+            body = response.json()
+            body['applied_task']['ran_on_node'] = False
+            route.fulfill(response=response, json=body)
+        page.route('**/api/plugins/guidedgcp/task/*/state', never_ran)
+        _gcp_workspace(page)
+        panel = page.locator('#gcp-link-panel')
+        check('gcp-4 a copy that never reached the node offers only Apply again',
+              panel.locator('button', has_text='Apply again').count() == 1 and panel.locator('button', has_text='Restart').count() == 0,
+              panel.inner_text())
+
+
+def _gcp_entry_buttons(role):
+    """Task name -> whether its expanded row offers Guided GCPs."""
+    found = {}
+    with browser(role) as page:
+        open_project(page, 'Bastrop County wildfire survey')
+        rows = page.locator('.task-list-item')
+        for i in range(rows.count()):
+            row = rows.nth(i)
+            name = row.locator('.name-link').first.inner_text()
+            row.locator('.name-link').first.click()
+            page.wait_for_timeout(1800)
+            found[name] = found.get(name, False) or row.locator('a[href*="/plugins/guidedgcp/task/"]').count() > 0
+    return found
+
+
+def ws16_entry_button():
+    owner = _gcp_entry_buttons('researcher')
+    check('gcp-5 completed tasks offer Guided GCPs', owner.get('Ridge north: orthophoto + 3D') is True, owner)
+    check('gcp-5 a new task offers it', owner.get('Upload in progress') is True, owner)
+    hidden = ['Creek bed elevation', 'South slope', 'East burn scar', 'West plots', 'Test run (canceled)']
+    check('gcp-5 running, queued, failed and canceled tasks do not', all(owner.get(n) is False for n in hidden), owner)
+    check('gcp-5 an editor still sees it', _gcp_entry_buttons('editor').get('Ridge north: orthophoto + 3D') is True)
+    viewer = _gcp_entry_buttons('viewer')
+    check('gcp-5 a view-only user does not', viewer and not any(viewer.values()), viewer)
+
+
+def ws16_viewer_focus():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        button = page.locator('.gcp-candidate button', has_text='Zoom to mark').first
+        button.focus()
+        page.keyboard.press('Enter')
+        page.wait_for_selector('#gcp-viewer:not([hidden])')
+        inside = lambda: page.evaluate("() => document.getElementById('gcp-viewer').contains(document.activeElement)")
+        check('gcp-8 opening the viewer moves focus into it', inside())
+        stayed = []
+        for _ in range(45):
+            page.keyboard.press('Tab')
+            stayed.append(inside())
+        for _ in range(45):
+            page.keyboard.press('Shift+Tab')
+            stayed.append(inside())
+        check('gcp-8 Tab and Shift+Tab stay inside the viewer', all(stayed), stayed.count(False))
+        size = page.locator('.gcp-viewer-hint').evaluate('e => parseFloat(getComputedStyle(e).fontSize)')
+        check('gcp-8 the keyboard legend is at least 12 px', size >= 12, size)
+        shot(page, 'ws16-viewer', out=OUT_CHECKS)
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#gcp-viewer', state='hidden')
+        back = page.evaluate("() => document.activeElement && document.activeElement.textContent.trim()")
+        check('gcp-8 closing returns focus to the button that opened it', back == 'Zoom to mark', back)
+
+
+def ws16_map_markers():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        check('gcp-9 no camera dots without the map-view filter', page.locator('.gcp-map-marker.image').count() == 0)
+        marker = page.locator('.gcp-map-marker.point').first
+        box = marker.bounding_box()
+        check('gcp-9 point markers are at least 20 px', box and box['width'] >= 20, box)
+        check('gcp-9 point markers are labelled', 'GCP-1' in page.locator('.gcp-map-marker-label').first.inner_text())
+        page.locator('#gcp-view-filter').check()
+        page.wait_for_timeout(1200)
+        check('gcp-9 the filter shows the cameras', page.locator('.gcp-map-marker.image').count() > 0)
+        shot(page, 'ws16-map', selector='#gcp-map', out=OUT_CHECKS)
+        page.locator('#gcp-view-filter').uncheck()
+        page.wait_for_timeout(600)
+        check('gcp-9 the dots go away again', page.locator('.gcp-map-marker.image').count() == 0)
+
+
+def ws16_names_and_polish():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        names = page.locator('.gcp-point-select')
+        check('gcp-10 names stay on one line',
+              names.count() == 2 and all(names.nth(i).evaluate('e => e.getClientRects().length === 1 && e.scrollHeight <= e.clientHeight + 2')
+                                         and names.nth(i).evaluate('e => getComputedStyle(e).whiteSpace') == 'nowrap'
+                                         for i in range(names.count())))
+        options = page.locator('#gcp-vertical-datum option, #gcp-z-units option').all_inner_texts()
+        check('gcp-10 elevation options are short', options and max(len(o) for o in options) <= 12, options)
+        # Polish: a class that sets display must not defeat the hidden attribute.
+        hidden = page.evaluate("""() => ['gcp-ortho-row', 'gcp-height-choice', 'gcp-approx-confirm-row', 'gcp-submit-panel']
+            .map(id => { const e = document.getElementById(id); return [id, e.hidden, getComputedStyle(e).display]; })
+            .filter(x => x[1] && x[2] !== 'none')""")
+        check('polish hidden elements are not displayed', not hidden, hidden)
+        check('polish the point list is a plain list, not a listbox',
+              page.locator('#gcp-point-list').evaluate('e => e.tagName') == 'UL' and page.locator('[role=listbox]').count() == 0)
+        check('polish the CSV file input has a label', page.locator('label[for=gcp-csv]').count() == 1)
+        basemaps = page.locator('#gcp-basemap option').all_inner_texts()
+        check('polish the basemap list comes from the page config', basemaps == ['Esri Satellite', 'OpenStreetMap'], basemaps)
+        card = page.locator('.gcp-candidate-head strong').first
+        check('gcp-10 card filenames stay on one line with the full name on hover',
+              card.evaluate('e => getComputedStyle(e).whiteSpace') == 'nowrap' and card.get_attribute('title') == card.inner_text())
+        check('polish the heading and notices are templated text', 'How this works' in page.locator('#gcp-howto').inner_text())
+
+
+def ws16_contrast():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        bad = page.evaluate("""() => {
+            const lum = c => { const v = c.map(x => x / 255).map(x => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4));
+                               return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+            const rgb = s => s.match(/[\\d.]+/g).slice(0, 3).map(Number);
+            const out = [];
+            document.querySelectorAll('#guided-gcp .btn').forEach(b => {
+                if (!b.getClientRects().length) return;
+                const cs = getComputedStyle(b), a = lum(rgb(cs.color)), c = lum(rgb(cs.backgroundColor));
+                const r = (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05);
+                if (r < 4.5) out.push([b.textContent.trim().slice(0, 24), r.toFixed(2)]);
+            });
+            return out;
+        }""")
+        check('gcp-7 every button in the workspace has 4.5:1 text', not bad, bad)
+        result = axe(page, 'ws16-workspace', '#guided-gcp', out=OUT_CHECKS)
+        ids = {v['id'] for v in result}
+        check('gcp-7 axe finds no contrast failures in the workspace', 'color-contrast' not in ids, [v for v in result if v['id'] == 'color-contrast'])
+        check('gcp-7 axe finds no unlabelled field or empty listbox', not ids & {'label', 'aria-required-children'}, sorted(ids))
+
+
+# --- WS1.8: status you can see ------------------------------------------------
+
+def ws18_progress():
+    with browser('researcher') as page:
+        row = open_task(page, 'Creek bed elevation')
+        bar = row.locator('[role="progressbar"]').first
+        bar.wait_for(timeout=8000)
+        check('wait-2 a running task has a progressbar with aria-valuenow',
+              bar.get_attribute('aria-valuenow') == '42' and bar.get_attribute('aria-valuemin') == '0'
+              and bar.get_attribute('aria-valuemax') == '100', bar.evaluate('e => e.outerHTML'))
+        check('wait-2 the progressbar has a name', bool(bar.get_attribute('aria-label')))
+        check('wait-2 the % is shown as text', '42%' in row.locator('.fork-status-percent').inner_text())
+        live = row.locator('.fork-task-status [aria-live="polite"]')
+        check('wait-2 a polite live region carries the status', live.count() == 1 and 'Processing' in live.inner_text())
+        violations = [v for v in axe(page, 'ws18-status', '.task-list-item', out=OUT_CHECKS)
+                      if v['id'].startswith('aria-') or v['id'] in ('color-contrast', 'role-img-alt')
+                      if any('fork-task-status' in smp['target'] or 'status-label' in smp['target'] for smp in v['samples'])]
+        check('wait-2 axe finds no ARIA or contrast problem in the status', not violations, violations)
+        fill = bar.locator('span').bounding_box()
+        track = bar.bounding_box()
+        check('wait-2 the bar fill is about 42% of the track',
+              fill and track and abs(fill['width'] / track['width'] - 0.42) < 0.03, (fill, track))
+        shot(page, 'ws18-progress', selector='.task-list-item:has(.fork-status-bar)', out=OUT_CHECKS)
+
+
+def ws18_stale():
+    with browser('researcher') as page:
+        ref = seed()['tasks']['running']
+        page.route('**/api/projects/{}/tasks/{}/'.format(ref['project'], ref['task']), lambda r: r.abort())
+        row = open_task(page, 'Creek bed elevation')
+        updated = row.locator('.fork-status-updated')
+        check('wait-4 a refreshing row says when it was updated', 'Updated' in updated.inner_text(), updated.inner_text())
+        page.wait_for_timeout(9000)
+        check('wait-4 a row whose refreshes keep failing says it is not updating',
+              'Not updating' in updated.inner_text() and 'stale' in (updated.get_attribute('class') or ''),
+              updated.inner_text())
+        check('wait-4 the stale state is announced', 'Not updating' in row.locator('[aria-live="polite"]').inner_text())
+        shot(page, 'ws18-stale', selector='.task-list-item:has(.fork-status-updated.stale)', out=OUT_CHECKS)
+    with browser('researcher') as page:
+        row = open_task(page, 'Ridge north')
+        check('wait-4 a completed row shows no refresh time', row.locator('.fork-status-updated').count() == 0)
+
+
+def ws18_phone():
+    with browser('researcher', viewport=(400, 900), mobile=True) as page:
+        open_project(page)
+        for task, word in (('Creek bed elevation', 'Processing'), ('South slope', 'Queued'),
+                           ('East burn scar', 'Failed'), ('Ridge north', 'Completed')):
+            row = page.locator('.task-list-item', has=page.locator('.name-link', has_text=task)).first
+            label = row.locator('.status-label').first
+            text = label.inner_text().strip()
+            check('wait-5 on a phone ' + task + ' keeps a status word', word in text, text)
+        row = page.locator('.task-list-item', has=page.locator('.name-link', has_text='Creek bed elevation')).first
+        check('wait-5 on a phone the % is still shown', '42%' in row.locator('.status-label').inner_text())
+        box = row.locator('.fork-task-status').bounding_box()
+        check('wait-5 on a phone the status fits its column', box and box['x'] >= 0 and box['x'] + box['width'] <= 400, box)
+        shot(page, 'ws18-phone', selector='.task-list-item:has(.fork-status-bar)', out=OUT_CHECKS)
+        buttons = page.locator('.project-buttons').first
+        upload = buttons.locator('button.btn-primary').first.inner_text().strip()
+        check('wait-5 on a phone the upload button says "Images"', upload == 'Images', upload)
+        imported = buttons.locator('.btn-import').first.inner_text().strip()
+        check('wait-5 on a phone the import button says "Import"', imported == 'Import', imported)
+        shot(page, 'ws18-phone-buttons', selector='.project-buttons', out=OUT_CHECKS)
+
+
+def ws18_hpc_box():
+    for width in (1440, 1000, 400):
+        with browser('researcher', viewport=(width, 900), hpc=HPC_MISSING) as page:
+            row = open_task(page, 'West plots')
+            box = row.locator('.hpc-access-banner')
+            box.wait_for(timeout=8000)
+            table = row.locator('.info-table').bounding_box()
+            b = box.bounding_box()
+            check('recover-8 at {}px the HPC box is below the task details, not beside or over them'.format(width),
+                  b['y'] >= table['y'] + table['height'] - 1, (b, table))
+            labels = row.locator('.info-table td strong').all_inner_texts()
+            check('recover-8 at {}px Task ID is listed once'.format(width), labels.count('Task ID:') == 1, labels)
+            if width == 1000:
+                shot(page, 'ws18-hpc-box', selector='.task-list-item:has(.hpc-access-banner)', out=OUT_CHECKS)
+
+
+def ws15_hpc_page():
+    with browser(None) as page:
+        page.goto(base() + '/hpc-access/', wait_until='networkidle')
+        check('nav-2 a signed-out visitor is sent to login from the HPC access page',
+              '/login' in page.url and '/hpc-access' not in page.url.split('?')[0], page.url)
+    with browser('researcher') as page:
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        page.locator('#side-menu a', has_text='HPC access').click()
+        page.wait_for_load_state('networkidle')
+        check('nav-2 the sidebar entry opens /hpc-access/', page.url.endswith('/hpc-access/'), page.url)
+        page.locator('.hpc-access-row').first.wait_for(timeout=8000)
+        page.locator('.hpc-access-row-ready').nth(2).wait_for(timeout=8000)
+        text = page.locator('.fork-hpc-access').inner_text()
+        check('nav-2 the page has the heading and intro',
+              'HPC access' in text and 'Lonestar6' in text, text[:200])
+        titles = page.locator('.hpc-access-row-title').all_inner_texts()
+        check('nav-2 the page shows the three rows',
+              len(titles) == 3 and 'TACC sign-in' in titles[0] and 'Job access' in titles[1] and 'Allocation' in titles[2], titles)
+        check('nav-2 every row states its state in words, not colour alone',
+              all('Ready' in t or 'Needs action' in t or "Couldn't check" in t for t in titles), titles)
+        check('nav-2 the allocation row lists the charge code', 'BCS26030' in text, text)
+        check('nav-2 the page names the support address', page.locator('a[href="mailto:dso@tacc.utexas.edu"]').count() >= 1)
+        shot(page, 'ws15-hpc-access-ready', out=OUT_CHECKS)
+        # Scoped to the page's own content: the site layout (landmarks, navbar) is upstream's
+        v = axe(page, 'ws15-hpc-access-ready', context='.fork-hpc-access', out=OUT_CHECKS)
+        check('nav-2 no axe violations in the HPC access page content', not v, v)
+        page.locator('.hpc-access-check-again').click()
+        page.wait_for_load_state('networkidle')
+        check('nav-2 Check again keeps the result on screen', page.locator('.hpc-access-row-ready').count() == 3)
+    with browser('researcher', hpc=HPC_MISSING) as page:
+        page.goto(base() + '/hpc-access/', wait_until='networkidle')
+        page.locator('.hpc-access-setup').wait_for(timeout=8000)
+        text = page.locator('.hpc-access-checklist').inner_text()
+        check('nav-2 a missing system shows Needs action with the setup button and the systems',
+              'Needs action' in text and 'ls6' in text and 'cloud.data' in text, text)
+        shot(page, 'ws15-hpc-access-missing', out=OUT_CHECKS)
+    with browser('researcher', hpc={"status": "unknown", "code": "no_tapis_token", "missing_systems": []}) as page:
+        page.goto(base() + '/hpc-access/', wait_until='networkidle')
+        page.locator('.hpc-access-row-unavailable').wait_for(timeout=8000)
+        check('nav-2 a non-Tapis account sees only the sign-in row, with support',
+              page.locator('.hpc-access-row').count() == 1 and 'does not use TACC sign-in' in page.locator('.fork-hpc-access').inner_text())
+        shot(page, 'ws15-hpc-access-not-tapis', out=OUT_CHECKS)
+
+
+# --- Release 2: task lifecycle (spec docs/design/2026-12-04-task-lifecycle.md, WP18) ---------
+# Needs UX_AUDIT_TASK_LIFECYCLE=YES UX_AUDIT_DEBUG=NO ./up.sh, then ./seed.sh. The staff clear
+# check changes the seeded "Cancel not confirmed" task: run ./seed.sh again to repeat it.
+LIFECYCLE = 'Lifecycle: Lonestar6 states'
+
+
+def life_row(page, name):
+    return page.locator('.task-list-item', has=page.locator('.name-link', has_text=name)).first
+
+
+def lifecycle_rows():
+    with browser('researcher') as page:
+        open_project(page, LIFECYCLE)
+        rows = {name: life_row(page, name).inner_text() for name in
+                ('Queued on Lonestar6', 'Cancel requested', 'Cancel declined', 'Cancel not confirmed',
+                 'Status not fresh', 'Submission not confirmed')}
+        shot(page, 'r2-lifecycle-owner', full=True, out=OUT_CHECKS)
+        axe(page, 'r2-lifecycle-owner')
+        check('WP15 a queued job says so', 'Lonestar6: waiting in the queue' in rows['Queued on Lonestar6'],
+              rows['Queued on Lonestar6'])
+        check('WP15 a requested cancel reads "Cancel requested", not canceled',
+              'Cancel requested' in rows['Cancel requested'] and 'Canceled' not in rows['Cancel requested'],
+              rows['Cancel requested'])
+        check('WP8 a declined cancel asks to sign in', 'Sign in to finish cancel' in rows['Cancel declined'],
+              rows['Cancel declined'])
+        check('WP8 past the bound: could not confirm', 'Could not confirm that the job stopped.' in rows['Cancel not confirmed'],
+              rows['Cancel not confirmed'])
+        check('WP15 a failed read shows the last known status', 'Last known: RUNNING' in rows['Status not fresh'],
+              rows['Status not fresh'])
+        check('WP10 an unconfirmed submission is explained', 'did not confirm' in rows['Submission not confirmed'],
+              rows['Submission not confirmed'])
+        row = life_row(page, 'Queued on Lonestar6')
+        row.locator('.name-link').click()
+        page.wait_for_timeout(1500)
+        text = row.inner_text()
+        check('WP15 the owner sees the queue and the job ID', 'job-queued-1' in text and 'normal' in text, text)
+        shot(page, 'r2-lifecycle-owner-expanded', selector='.task-list-item:has-text("Queued on Lonestar6")', out=OUT_CHECKS)
+        row = life_row(page, 'Cancel not confirmed')
+        row.locator('button.task-actions').click()
+        labels = [t.strip() for t in row.locator('.dropdown-menu-right li').all_inner_texts() if t.strip()]
+        check('WP14 the owner is not offered the staff clear', 'Mark canceled (staff)' not in labels, labels)
+
+
+def lifecycle_viewer():
+    with browser('viewer') as page:
+        open_project(page, LIFECYCLE)
+        page.wait_for_timeout(500)
+        text = page.locator('.task-list').first.inner_text() if page.locator('.task-list').count() else page.content()
+        check('WP12 a viewer sees the cancel state', 'Cancel requested' in text, text[:400])
+        check('WP12 a viewer never sees a job ID', 'job-' not in text and 'life-' not in text, text[:400])
+        status, body = api(page, 'GET', '/api/projects/{}/tasks/'.format(seed()['tasks']['life_bound']['project']))
+        keys = set().union(*[set(t) for t in body]) if status == 200 and body else set()
+        check('WP12 a viewer gets no tapis_* or staff_clear keys',
+              status == 200 and not [k for k in keys if k.startswith('tapis_') or k == 'staff_clear'], (status, sorted(keys)))
+
+
+def lifecycle_staff_clear():
+    ref = seed()['tasks']['life_bound']
+    path = '/api/projects/{}/tasks/{}/'.format(ref['project'], ref['task'])
+    with browser('researcher') as page:
+        status, body = api(page, 'POST', path + 'staff_clear/', {'confirm': True})
+        check('WP14 a user who is not staff cannot clear', status == 403, (status, body))
+    with browser('staff') as page:
+        status, body = api(page, 'POST', path + 'staff_clear/', {})
+        check('WP14 the clear needs the confirmation', status == 400, (status, body))
+        dialogs = []
+        page.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
+        open_project(page, LIFECYCLE)
+        row = life_row(page, 'Cancel not confirmed')
+        row.locator('button.task-actions').click()
+        menu = row.locator('.dropdown-menu-right')
+        shot(page, 'r2-lifecycle-staff-menu', selector='.task-list-item:has-text("Cancel not confirmed") .dropdown-menu-right', out=OUT_CHECKS)
+        check('WP14 staff are offered the clear on a held task',
+              menu.locator('a', has_text='Mark canceled (staff)').count() == 1, menu.inner_text())
+        check('WP14 a task that is not held offers no clear', not _staff_item(page, 'Queued on Lonestar6'))
+        row = life_row(page, 'Cancel not confirmed')
+        row.locator('button.task-actions').click()
+        row.locator('.dropdown-menu-right a', has_text='Mark canceled (staff)').click()
+        page.wait_for_timeout(2500)
+        check('WP14 staff are asked to check the job in Tapis first',
+              len(dialogs) == 1 and 'Check job job-bound-1 in Tapis' in dialogs[0], dialogs)
+        text = life_row(page, 'Cancel not confirmed').inner_text()
+        check('WP14 the cleared task says who canceled it', 'Canceled by staff. Check job job-bound-1 in Tapis.' in text, text)
+        check('WP14 the cleared task no longer shows its last polled state', 'Lonestar6: running' not in text, text)
+        shot(page, 'r2-lifecycle-staff-cleared', full=True, out=OUT_CHECKS)
+        status, body = api(page, 'GET', path)
+        check('WP14 the cleared task is canceled and no longer held',
+              status == 200 and body.get('status') == 50 and body.get('staff_clear') is None, (status, body and body.get('status')))
+        page.goto(base() + '/admin/', wait_until='networkidle')
+        recent = page.locator('#recent-actions-module').inner_text() if page.locator('#recent-actions-module').count() else ''
+        check('WP14 the clear is in the admin log ("Recent actions")', 'Cancel not confirmed' in recent, recent[:300])
+        shot(page, 'r2-lifecycle-admin-recent-actions', selector='#recent-actions-module', out=OUT_CHECKS)
+
+
+def _staff_item(page, name):
+    row = life_row(page, name)
+    row.locator('button.task-actions').click()
+    found = row.locator('.dropdown-menu-right a', has_text='Mark canceled (staff)').count() > 0
+    page.keyboard.press('Escape')
+    page.mouse.click(5, 5)
+    return found
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
     'ws03': [ws03_report_frame, ws03_ckan_preview],
     'ws04': [ws04_default_node],
+    'ws12': [ws12_failure_advice],
+    'ws11': [ws11_zoom, ws11_colours, ws11_focus_ring, ws11_icon_names],
+    'ws13': [ws13_new_wizard, ws13_no_nodes, ws13_edit, ws13_edit_full_restart],
+    'ws14': [ws14_export_default, ws14_measure, ws14_fullscreen, ws14_map_types, ws14_missing_mesh, ws14_load_failures],
+    'ws18': [ws18_progress, ws18_stale, ws18_phone, ws18_hpc_box],
+    'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about, ws15_hpc_page],
+    'lifecycle': [lifecycle_rows, lifecycle_viewer, lifecycle_staff_clear],
+    'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,
+             ws16_viewer_focus, ws16_map_markers, ws16_names_and_polish, ws16_contrast],
 }
 
 

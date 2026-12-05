@@ -5,6 +5,9 @@ jest.mock('SystemJS', () => ({ import: jest.fn() }), { virtual: true });
 const SystemJS = require('SystemJS');
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 5));
+// The response listener is removed on a timer set while a reply is handled. Under load,
+// one 5 ms timer can expire before it, so wait one more round before counting listeners.
+const settle = () => flush().then(flush);
 
 const makeApi = () => {
   const events = new EventEmitter();
@@ -27,7 +30,7 @@ describe('ApiFactory triggers (fork UX-10)', () => {
     expect(replies).toEqual(['sync']);
 
     resolveDep({ default: { name: 'ckan' } });
-    await flush();
+    await settle();
     expect(replies).toEqual(['sync', 'async:ckan']);
     expect(events.listeners('Test::addButton::Response').length).toBe(0);
   });
@@ -51,7 +54,7 @@ describe('ApiFactory triggers (fork UX-10)', () => {
 
     const replies = [];
     api.triggerAddButton({}, r => replies.push(r));
-    await flush();
+    await settle();
     expect(replies).toEqual([undefined]);
     expect(events.listeners('Test::addButton::Response').length).toBe(0);
     error.mockRestore();

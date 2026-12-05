@@ -5,7 +5,23 @@ import requests
 from pyodx.exceptions import NodeConnectionError, NodeServerError
 
 from .jwt_node_wrapper import JWTNodeWrapper
-from .node_requests import NodeAuthRefused
+from .node_requests import (NodeAuthRefused, CreateFailure, classify_create_failure, CREATE_RETRYABLE,
+                            CREATE_CONNECTION, CREATE_REJECTED, CREATE_UNKNOWN, request_never_sent)
+
+def _never_connected():
+    """The ``requests`` error for a refused connection, wrapped as urllib3 1.25 wraps it."""
+    from urllib3.exceptions import MaxRetryError, NewConnectionError
+    reason = NewConnectionError(None, 'Failed to establish a new connection: [Errno 111] Connection refused')
+    return requests.exceptions.ConnectionError(MaxRetryError(None, '/task/new', reason))
+
+
+def _dropped():
+    """The ``requests`` error for a connection the server closed before it answered."""
+    from http.client import RemoteDisconnected
+    from urllib3.exceptions import ProtocolError
+    return requests.exceptions.ConnectionError(
+        ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))
+
 
 UUID = '2e322b13-5382-457c-a82d-9e36b145d201'
 SECRET = 'service-value-1234'
@@ -262,6 +278,31 @@ class CancelAndRemoveTests(unittest.TestCase):
         self.assertTrue(self._cancel(response=_response({'success': True}))['success'])
         self.assertTrue(self._cancel(response=_response({}, 404, 'no task table entry'))['success'])
 
+    def test_cancel_unknown_task_answered_with_200_is_confirmed(self):
+        # ClusterODX's route handlers answer an unknown task with HTTP 200 and an error
+        unknown = {'error': 'Invalid route for taskId {}, no nodes in routing table.'.format(UUID)}
+        self.assertTrue(self._cancel(response=_response(unknown))['success'])
+        self.assertNotEqual(self._cancel(response=_response({'error': 'Action not supported.'})).get('success'), True)
+        self.assertFalse(self._cancel(response=_response({'success': False, 'error': 'cancel_not_confirmed'}))['success'])
+        self.assertFalse(self._cancel(response=_response({'success': False, 'cancel': 'requested'}, 202))['success'])
+
+    def test_cancel_bodies_are_returned_as_sent(self):
+        # Every ClusterODX cancel answer is HTTP 200; the cancel and reason fields reach the caller
+        requested = self._cancel(response=_response({'success': False, 'cancel': 'requested'}))
+        self.assertEqual((requested['success'], requested['cancel']), (False, 'requested'))
+        confirmed = self._cancel(response=_response({'success': True, 'cancel': 'confirmed'}))
+        self.assertEqual((confirmed['success'], confirmed['cancel']), (True, 'confirmed'))
+        failed = self._cancel(response=_response({'success': False, 'cancel': 'failed', 'reason': 'refused'}))
+        self.assertEqual((failed['success'], failed['cancel'], failed['reason']), (False, 'failed', 'refused'))
+        no_token = self._cancel(response=_response({'success': False, 'error': 'cancel_not_confirmed'}))
+        self.assertEqual((no_token['success'], no_token['error']), (False, 'cancel_not_confirmed'))
+
+    def test_cancel_success_on_a_non_200_answer_is_not_confirmed(self):
+        for code in (201, 202, 204):
+            result = self._cancel(response=_response({'success': True, 'cancel': 'confirmed'}, code))
+            self.assertFalse(result['success'], code)
+            self.assertNotIn('cancel', result)
+
     def test_cancel_not_confirmed_when_declined_or_unreachable(self):
         for code in (401, 403, 404, 500, 502):
             self.assertFalse(self._cancel(response=_response({}, code, 'nope'))['success'], code)
@@ -284,6 +325,11 @@ class CancelAndRemoveTests(unittest.TestCase):
     def test_remove_confirmed_or_unknown_task(self):
         self.assertTrue(self._remove(response=_response({'success': True}))['success'])
         self.assertTrue(self._remove(response=_response({}, 404, 'no task table entry'))['success'])
+
+    def test_remove_unknown_task_answered_with_200_is_confirmed(self):
+        unknown = {'error': 'Invalid route for taskId {}, no nodes in routing table.'.format(UUID)}
+        self.assertTrue(self._remove(response=_response(unknown))['success'])
+        self.assertNotEqual(self._remove(response=_response({'error': 'Action not supported.'})).get('success'), True)
 
     def test_remove_refused_or_unreachable_is_not_success(self):
         for code in (401, 403, 404, 500):
@@ -324,3 +370,121 @@ class HandleTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CreateFailureClassTests(unittest.TestCase):
+    """A failed create (task/new) request is classified for the task loop."""
+
+    def test_classification(self):
+        self.assertEqual(classify_create_failure(connection_error=True), CREATE_CONNECTION)
+        self.assertEqual(classify_create_failure(None, connection_error=True), CREATE_CONNECTION)
+        for code in (400, 401, 403, 404, 409, 422):
+            self.assertEqual(classify_create_failure(code), CREATE_REJECTED, code)
+        for code in (408, 425, 429, 500, 502, 503, 301, 302, None, 200, 202):
+            self.assertEqual(classify_create_failure(code), CREATE_UNKNOWN, code)
+
+    def test_request_never_sent(self):
+        # Fork (UX-34): only an error that proves the request never reached the node
+        import socket
+        import ssl
+        from urllib3.exceptions import MaxRetryError, SSLError as Urllib3SSLError
+        self.assertTrue(request_never_sent(_never_connected()))
+        self.assertTrue(request_never_sent(requests.exceptions.ConnectTimeout('connect timed out')))
+        unverified = Urllib3SSLError(ssl.SSLCertVerificationError(1, 'certificate verify failed'))
+        self.assertTrue(request_never_sent(requests.exceptions.SSLError(MaxRetryError(None, '/task/new', unverified))))
+        # Wrapped by cause, as urllib3 2 does
+        chained = requests.exceptions.ConnectionError('name not resolved')
+        try:
+            from urllib3.exceptions import NewConnectionError
+            raise chained from NewConnectionError(None, 'Failed to resolve')
+        except requests.exceptions.ConnectionError as raised:
+            self.assertTrue(request_never_sent(raised))
+
+        self.assertFalse(request_never_sent(requests.exceptions.ReadTimeout('read timed out')))
+        self.assertFalse(request_never_sent(_dropped()))
+        self.assertFalse(request_never_sent(requests.exceptions.ConnectionError(
+            ConnectionResetError(104, 'Connection reset by peer'))))
+        self.assertFalse(request_never_sent(requests.exceptions.SSLError(
+            Urllib3SSLError(ssl.SSLError(1, 'decryption failed or bad record mac')))))
+        self.assertFalse(request_never_sent(requests.exceptions.ChunkedEncodingError('cut short')))
+        self.assertFalse(request_never_sent(socket.timeout('timed out')))
+
+    def _create_from_path(self, response=None, error=None):
+        with mock.patch('nodeodm.jwt_node_wrapper.requests.post') as post:
+            if error:
+                post.side_effect = error
+            else:
+                post.return_value = response
+            return _wrapper().create_task_from_path('/shared/images', {}, 'Flight')
+
+    def _create_upload(self, response=None, error=None):
+        with mock.patch('nodeodm.jwt_node_wrapper.requests.post') as post, \
+                mock.patch('nodeodm.jwt_node_wrapper.os.path.exists', return_value=True), \
+                mock.patch('builtins.open', mock.mock_open()):
+            if error:
+                post.side_effect = error
+            else:
+                post.return_value = response
+            return _wrapper().create_task(['/tmp/a.jpg'], {}, 'Flight')
+
+    def _failure(self, create, **kwargs):
+        with self.assertRaises(CreateFailure) as caught:
+            create(**kwargs)
+        return caught.exception
+
+    def test_both_create_paths_carry_the_class(self):
+        for create in (self._create_from_path, self._create_upload):
+            self.assertEqual(self._failure(create, error=_never_connected()).failure_class, CREATE_CONNECTION)
+            self.assertEqual(self._failure(create, error=requests.exceptions.ConnectTimeout('slow')).failure_class,
+                             CREATE_CONNECTION)
+            # Fork (UX-34): the node may have received the request, so the outcome is unknown
+            self.assertEqual(self._failure(create, error=requests.exceptions.ReadTimeout('slow')).failure_class,
+                             CREATE_UNKNOWN)
+            self.assertEqual(self._failure(create, error=_dropped()).failure_class, CREATE_UNKNOWN)
+            self.assertEqual(self._failure(create, error=requests.exceptions.RequestException('odd')).failure_class,
+                             CREATE_UNKNOWN)
+            rejected = self._failure(create, response=_response({}, 422, 'bad allocation'))
+            self.assertEqual((rejected.failure_class, rejected.status_code), (CREATE_REJECTED, 422))
+            self.assertIn('bad allocation', str(rejected))
+            self.assertEqual(self._failure(create, response=_response({}, 503, 'busy')).failure_class, CREATE_RETRYABLE)
+            self.assertEqual(self._failure(create, response=_response({}, 503, 'down')).failure_class, CREATE_UNKNOWN)
+            self.assertEqual(self._failure(create, response=_response({}, 429, 'slow down')).failure_class, CREATE_UNKNOWN)
+            self.assertEqual(self._failure(create, response=_response({'name': 'no id'})).failure_class, CREATE_UNKNOWN)
+            self.assertEqual(self._failure(create, response=_response({'error': 'oops'})).failure_class, CREATE_REJECTED)
+            bad_json = _response(None, 200, 'not json')
+            bad_json.json.side_effect = ValueError('bad')
+            self.assertEqual(self._failure(create, response=bad_json).failure_class, CREATE_UNKNOWN)
+
+    def test_a_200_answer_with_an_error_is_classified_by_its_text(self):
+        # ClusterODX answers a refusal it made before any submission as HTTP 200 with an error
+        retryable = ['Reached maximum number of concurrent tasks: 2. Please wait until other tasks have finished, '
+                     'then restart the task.',
+                     'Reached maximum number of concurrent tasks. Please wait (concurrency_limit).',
+                     'No nodes available', 'Cannot create task, no nodes are online.']
+        rejected = ['Invalid set-uuid: abc', 'Not enough images (0 files uploaded)',
+                    'Invalid route for taskId x, no task found for this token (not_owner).',
+                    'Invalid option: foo', 'Cannot use this node as a split-merge cluster.']
+        unconfirmed = ['Task x has a Tapis submission that is not confirmed yet (submission_unconfirmed).',
+                       'Submission timed out']
+        for create in (self._create_from_path, self._create_upload):
+            for text in retryable:
+                self.assertEqual(self._failure(create, response=_response({'error': text})).failure_class,
+                                 CREATE_RETRYABLE, text)
+            for text in rejected:
+                self.assertEqual(self._failure(create, response=_response({'error': text})).failure_class,
+                                 CREATE_REJECTED, text)
+            for text in unconfirmed:
+                self.assertEqual(self._failure(create, response=_response({'error': text})).failure_class,
+                                 CREATE_UNKNOWN, text)
+
+    def test_a_rejected_login_on_the_upload_path_is_a_rejection(self):
+        failure = self._failure(self._create_upload, response=_response({}, 401, 'no'))
+        self.assertEqual(failure.failure_class, CREATE_REJECTED)
+
+    def test_success_returns_the_uuid(self):
+        for create in (self._create_from_path, self._create_upload):
+            self.assertEqual(create(response=_response({'uuid': 'remote-id'})).uuid, 'remote-id')
+
+    def test_a_create_failure_is_a_plain_exception(self):
+        # Until the task loop reads the class, a failed create is handled as before
+        self.assertFalse(issubclass(CreateFailure, (NodeServerError, NodeConnectionError)))

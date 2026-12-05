@@ -16,6 +16,9 @@ import { _, interpolate } from './classes/gettext';
 import UnitSelector from './components/UnitSelector';
 import TerrainPanel from './components/TerrainPanel';
 import { terrainArrays } from './classes/TerrainMesh';
+import ViewNotice from './components/ViewNotice';
+import { pointCloudFailureMessage, texturedModelFailureMessage, texturedModelMissingLabel,
+         texturedModelMissingTitle, missingModelNotice } from './classes/ModelLoadMessages';
 import { getUnitSystem, setUnitSystem, onUnitSystemChanged, offUnitSystemChanged } from './classes/Units';
 
 require('./vendor/OBJLoader');
@@ -152,6 +155,7 @@ class ModelView extends React.Component {
 
     this.state = {
       error: "",
+      notice: "", // Fork (UX-21, view-8): shown over the 3D view, e.g. a requested model type this task lacks
       showingTexturedModel: false,
       initializingModel: false,
       texModelLoadProgress: null,
@@ -220,13 +224,17 @@ class ModelView extends React.Component {
     // Try Entwine Point Tile (EPT) first — modern streaming format for large point clouds
     this.urlExists(eptUrl, (eptExists) => {
       if (eptExists) {
-        Potree.loadPointCloud(eptUrl, "Point Cloud", (e) => {
-          if (e.type === 'pointcloud_loaded') {
-            cb({ type: 'ept', url: eptUrl, pointcloud: e.pointcloud });
-          } else {
-            cb({ type: 'loading_failed' });
-          }
-        });
+        // Fork (UX-21, view-14): Potree never calls back when ept.json cannot be read, which
+        // left a blank canvas. Read it first; a failure is reported as loading_failed.
+        $.getJSON(eptUrl).done(() => {
+          Potree.loadPointCloud(eptUrl, "Point Cloud", (e) => {
+            if (e.type === 'pointcloud_loaded') {
+              cb({ type: 'ept', url: eptUrl, pointcloud: e.pointcloud });
+            } else {
+              cb({ type: 'loading_failed' });
+            }
+          });
+        }).fail(() => cb({ type: 'loading_failed' }));
         return;
       }
 
@@ -408,6 +416,12 @@ this.pointCloudSource(pointCloud =>{
           this.setState({error: "Point cloud assets not found for this task. Try processing the task again."});
           return;
         }
+        if (pointCloud.type === 'loading_failed'){
+          // Fork (UX-21, view-14): the EPT file exists but Potree could not read it; say so
+          // instead of falling through to a legacy load of an undefined URL (blank canvas)
+          this.setState({error: pointCloudFailureMessage()});
+          return;
+        }
 
         // EPT format: pointcloud is already loaded via Potree.loadPointCloud in pointCloudSource
         // Legacy format: need to call Potree.loadPointCloud here
@@ -419,6 +433,11 @@ this.pointCloudSource(pointCloud =>{
 
           // Set crop vertices if needed
           e.pointcloud.material.cropVertices = this.getCropCoordinates();
+
+          // Fork (UX-21, view-8): a link asked for a model this task does not have
+          this.setState({notice: missingModelNotice(this.props.modelType, {
+            hasTexturedModel: this.hasTexturedModel(), hasSplats: this.hasSplats()
+          })});
 
           // Automatically load 3D model if required
           if (this.hasTexturedModel() && this.props.modelType === "mesh"){
@@ -1014,7 +1033,8 @@ this.pointCloudSource(pointCloud =>{
         if (this.getTexturedModelType() === 'gltf'){
             this.loadGltf(this.glbFilePath(), (err, gltf) => {
                 if (err){
-                    this.setState({initializingModel: false, error: err});
+                    // Fork (UX-21, view-14): err is an Error object, which React cannot render
+                    this.setState({initializingModel: false, error: texturedModelFailureMessage(err)});
                     return;
                 }
                 this.setState({texModelLoadProgress: null});
@@ -1038,6 +1058,9 @@ this.pointCloudSource(pointCloud =>{
             const mtlLoader = new THREE.MTLLoader();
             mtlLoader.setPath(this.texturedModelDirectoryPath());
 
+            // Fork (UX-21, view-14): a failed legacy load shows a message instead of spinning forever
+            const failModel = err => this.setState({initializingModel: false, error: texturedModelFailureMessage(err)});
+
             this.mtlFilename(mtlPath => {
                 mtlLoader.load(mtlPath, (materials) => {
                     materials.preload();
@@ -1049,9 +1072,9 @@ this.pointCloudSource(pointCloud =>{
                             this.loadGeoreferencingOffset((offset) => {
                                 addObject(object, offset);
                             });
-                        });
+                        }, undefined, failModel);
                     });
-                });
+                }, undefined, failModel);
             });
         }
       }else{
@@ -1091,6 +1114,15 @@ this.pointCloudSource(pointCloud =>{
         type: "mesh",
         icon: "fab fa-connectdevelop"
       });
+    }else{
+      // Fork (UX-21, view-8): say why the option is missing instead of leaving it out
+      modelTypeButtons.push({
+        label: texturedModelMissingLabel(),
+        title: texturedModelMissingTitle(),
+        type: "mesh-missing",
+        icon: "fab fa-connectdevelop",
+        disabled: true
+      });
     }
     if (this.hasSplats()){
       modelTypeButtons.push({
@@ -1123,8 +1155,8 @@ this.pointCloudSource(pointCloud =>{
                 <button
                   key={modelType.type}
                   onClick={() => this.setModelType(modelType.type)}
-                  disabled={initializing}
-                  title={modelType.label}
+                  disabled={initializing || modelType.disabled}
+                  title={modelType.title || modelType.label}
                   className={"btn btn-sm " + (modelType.type === selectedModelType ? "btn-primary" : "btn-default")}><i className={modelType.icon + " fa-fw"}></i><span className="hidden-sm hidden-xs"> {modelType.label}</span></button>
               )}
             </div>
@@ -1143,6 +1175,7 @@ this.pointCloudSource(pointCloud =>{
                 <div id="potree_render_area"
                     ref={(domNode) => { this.container = domNode; }}></div>
                 <div id="potree_sidebar_container"> </div>
+                <ViewNotice text={this.state.notice} /> {/* Fork (UX-21, view-8) */}
 
                 <Standby
                   message={initializingSplats ? _("Loading splats...") : _("Loading textured model...")}

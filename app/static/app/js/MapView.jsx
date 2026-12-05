@@ -4,6 +4,9 @@ import Map from './components/Map';
 import $ from 'jquery';
 import PropTypes from 'prop-types';
 import { _, interpolate } from './classes/gettext';
+import ViewNotice from './components/ViewNotice';
+import { mapTypeButtons as forkMapTypeButtons, missingMapType, mapTypeLabel } from './classes/MapTypes';
+import { missingMapNotice } from './classes/ModelLoadMessages';
 
 class MapView extends React.Component {
   static defaultProps = {
@@ -35,9 +38,13 @@ class MapView extends React.Component {
 
     let selectedMapType = props.selectedMapType;
 
+    // Fork (UX-20, view-8): a requested type the task does not have falls back to "auto", with a notice
+    this.missingType = missingMapType(selectedMapType, type => this.hasTilesOfType(type));
+    if (this.missingType) selectedMapType = "auto";
+
     // Automatically select type based on available tiles
     // and preference order (below)
-    if (props.selectedMapType === "auto"){
+    if (selectedMapType === "auto"){ // Fork (UX-20): was props.selectedMapType, which ignores the fallback above
       let preferredTypes = ['orthophoto', 'dsm', 'dtm'];
       if (this.isThermalMap()) preferredTypes = ['plant'].concat(preferredTypes);
 
@@ -59,6 +66,10 @@ class MapView extends React.Component {
       selectedMapType,
       tiles: this.tilesFromMapType(selectedMapType)
     };
+
+    // Fork (UX-20, view-8)
+    this.notice = this.missingType ?
+      missingMapNotice(mapTypeLabel(this.missingType, this.isThermalMap()), mapTypeLabel(selectedMapType, this.isThermalMap())) : "";
 
     this.tilesFromMapType = this.tilesFromMapType.bind(this);
     this.handleMapTypeButton = this.handleMapTypeButton.bind(this);
@@ -122,28 +133,8 @@ class MapView extends React.Component {
   render(){
     const isThermal = this.isThermalMap();
 
-    let mapTypeButtons = [
-      {
-        label: _("Orthophoto"),
-        type: "orthophoto",
-        icon: "far fa-image"
-      },
-      {
-        label: isThermal ? _("Thermal") : _("Plant Health"),
-        type: "plant",
-        icon: isThermal ? "fa fa-thermometer-half" : "fa fa-seedling"
-      },
-      {
-        label: _("Surface Model"),
-        type: "dsm",
-        icon: "fa fa-chart-area"
-      },
-      {
-        label: _("Terrain Model"),
-        type: "dtm",
-        icon: "fa fa-chart-area"
-      }
-    ].filter(mapType => this.hasTilesOfType(mapType.type));
+    // Fork (UX-20, view-12): distinct icons and always-visible short labels (classes/MapTypes.js)
+    let mapTypeButtons = forkMapTypeButtons(isThermal).filter(mapType => this.hasTilesOfType(mapType.type));
 
     // If we have only one button, hide it...
     if (mapTypeButtons.length === 1) mapTypeButtons = [];
@@ -168,13 +159,14 @@ class MapView extends React.Component {
               <button
                 key={mapType.type}
                 onClick={this.handleMapTypeButton(mapType.type)}
-                title={mapType.label}
-                className={"btn btn-sm " + (mapType.type === this.state.selectedMapType ? "btn-primary" : "btn-default")}><i className={mapType.icon + " fa-fw"}></i><span className="hidden-sm hidden-xs"> {mapType.label}</span></button>
+                title={mapType.title || mapType.label}
+                className={"btn btn-sm " + (mapType.type === this.state.selectedMapType ? "btn-primary" : "btn-default")}><i className={mapType.icon + " fa-fw"}></i><span> {mapType.label}</span></button>
             )}
           </div>
         </div>
       
         <div className="map-container">
+            <ViewNotice text={this.notice} /> {/* Fork (UX-20, view-8) */}
             <Map 
                 tiles={this.state.tiles} 
                 showBackground={true} 

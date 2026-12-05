@@ -249,8 +249,9 @@ def adopt_legacy_model(task):
 
 def finalize_model(run, state_from=SplatRun.IMPORTING):
     """
-    The run's converted model is at run_model_relpath(run): record it, mark the run READY and make
-    it the task's active version, in one transaction under the task lock.
+    The run's converted model is at run_model_relpath(run): record it and mark the run READY, in one
+    transaction under the task lock. It becomes the task's active version unless the user asked to
+    keep the current one (`make_active` false, WS1.7); a task with no active version always shows it.
     """
     with transaction.atomic():
         task = _locked_task(run.task_id)
@@ -262,7 +263,8 @@ def finalize_model(run, state_from=SplatRun.IMPORTING):
                         model_bytes=_file_size(task.assets_path(relpath))):
             raise OpenSplatError(_("This run is no longer being imported."))
         run.refresh_from_db()
-        _point_task_at(task, run)
+        if run.make_active or task.active_splat_run_id is None:
+            _point_task_at(task, run)
     _refresh_task_size(task)
     return run
 
@@ -392,6 +394,30 @@ def delete_run(run):
     return run, failed
 
 
+def _retention_candidates(task, active_id):
+    """
+    Trained versions retention may remove, newest first: READY with a model, not pinned, not an
+    upload and not the version `active_id` points at. One definition for apply_retention and
+    retention_preview, so the notice before Train cannot drift from what is deleted.
+    """
+    return task.splat_runs.filter(state=SplatRun.READY, pinned=False).exclude(model_path='') \
+        .exclude(backend=SplatRun.UPLOAD_BACKEND).exclude(pk=active_id).order_by('-created_at')
+
+
+def retention_preview(task, keep=KEEP_VERSIONS, make_active=True):
+    """
+    The runs a new run would remove once it is imported. Returns the run ids, newest first; read-only.
+
+    A run that becomes the active version (finalize_model) is exempt itself, so the version that is
+    active now stops being exempt and competes with the others for the `keep` newest slots. A run
+    that leaves the current version active (`make_active` false, WS1.7) is itself the newest
+    candidate: the active version stays exempt and the others compete for `keep - 1` slots.
+    """
+    if make_active or task.active_splat_run_id is None:
+        return [run.id for run in _retention_candidates(task, None)[keep:]]
+    return [run.id for run in _retention_candidates(task, task.active_splat_run_id)[max(keep - 1, 0):]]
+
+
 def apply_retention(task, keep=KEEP_VERSIONS):
     """
     Keep the newest `keep` trained versions plus the active one; uploaded, pinned and still-active
@@ -402,9 +428,7 @@ def apply_retention(task, keep=KEEP_VERSIONS):
     try:
         with transaction.atomic():
             task = _locked_task(task.pk)
-            candidates = task.splat_runs.filter(state=SplatRun.READY, pinned=False).exclude(model_path='') \
-                .exclude(backend=SplatRun.UPLOAD_BACKEND).exclude(pk=task.active_splat_run_id).order_by('-created_at')
-            for run in list(candidates[keep:]):
+            for run in list(_retention_candidates(task, task.active_splat_run_id)[keep:]):
                 cleanups.append(_delete_locked(task, run))
                 removed.append(run.id)
         for cleanup in cleanups:
@@ -845,6 +869,21 @@ def node_sizes(user):
     return node_profiles(user)
 
 
+def wants_active(data):
+    """
+    WS1.7: a new run becomes the active version unless the request says otherwise: false, 0, or
+    the strings 0, false, no, off. Anything else, null and a missing field included, is the default.
+    """
+    value = (data or {}).get('make_active')
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() not in ('0', 'false', 'no', 'off')
+    return True
+
+
 def create_run(task, user, data):
     """
     Create a run (at most one active per task) and queue it for staging
@@ -870,7 +909,8 @@ def create_run(task, user, data):
             raise ActiveRunExists(_("This task already has a training run in progress."))
         run = SplatRun.objects.create(task=task, user=user, settings=run_settings,
             preset=preset_for(run_settings, (data or {}).get('preset')),
-            backend=settings.OPENSPLAT_BACKEND, backend_profile=profile)
+            backend=settings.OPENSPLAT_BACKEND, backend_profile=profile,
+            make_active=wants_active(data))
 
     stage_splat_run.delay(str(run.id))
     return run
@@ -1159,6 +1199,7 @@ def run_status(run, is_owner, active_run_id=None, with_output=False):
         'model_path': run.model_path if run.has_model else None,
         'model_bytes': run.model_bytes if run.has_model else 0,
         'is_active_model': run.has_model and run.id == active_run_id,
+        'make_active': run.make_active,
         'pinned': run.pinned,
         # An in-progress run only advances while its owner's Tapis session is valid (the reconciler
         # and ClusterODX both act with that token). Telling the owner beats a run that sits

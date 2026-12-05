@@ -2,7 +2,7 @@
 
 ## Status
 
-**Implementing** (Release 1). Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
+**Implementing.** Release 1 deployed to production on 2026-12-04 (PR #82; see Decisions, "Release 1 deployment"). Releases 2 and 3 to come. Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
 review (architect, skeptic, security) of revision 1. Revision 3 regroups the work into as
 few PRs and deploys as possible, at Will's request: three releases, each one PR and one
 deploy. The changes are summarised under Decisions.
@@ -495,7 +495,7 @@ contrast part of gcp-7 and view-12.
   | Element | Current | Proposed |
   |---|---|---|
   | Secondary buttons, tags, version badges | white on #95A5A6 (2.56) | #2C3E50 on #E9EDF0 (9.33) |
-  | Links | #3498DB (3.15) | #1F6FA8 (5.39) |
+  | Links | #3498DB (3.15) | #3D6ACC (5.08), TACC's link blue; #003399 inside tinted boxes |
   | Muted text | #8D8D8D (3.10) | #5F6B76 (5.09) |
   | "Recommended" badge and success buttons | white on #18BC9C (2.41) | white on #0E7C66 (5.13) |
   | Plan warnings | #F39C12 (2.05) | #9A5B00 (5.06) |
@@ -545,8 +545,8 @@ iterate-4.
 - **Restart advice (iterate-4).** Offer a secondary "Restart from the beginning" button
   whenever the advice recommends it.
 - **Shorter edits (iterate-3).** Add "Review & save" in edit mode.
-- **Quality and run time (setup-2).** Until #38 calibrates the factors, warn and suggest a
-  multiplier for qualities above Low. Hide the "1.0 x" line.
+- **Quality and run time (setup-2).** Until #38 calibrates the factors, warn for qualities
+  above Low and suggest a longer run time, capped at the queue's limit. Hide the "1.0 x" line.
 - **Queue choice (setup-7).** Show queue limits from `HpcQueueCatalog.js`, and use one unit
   for run time.
 - **Review (setup-5).** Show plain-language settings instead of raw flags.
@@ -580,7 +580,8 @@ Findings: nav-2, nav-4, nav-5, nav-6, nav-7.
   - Make Processing Nodes staff-only.
   - Hide the Embeddings menu item from users who would get a 403. The menu tag needs the
     request for this (`app/templatetags/plugins.py`).
-  - Add Help and HPC access entries. Help points to the user guide (WS1.9).
+  - Add Help and HPC access entries. Help points to the user guide (WS1.9). HPC access
+    opens a status page (Will, 2026-12-04).
 - **Error pages (nav-4).**
   - A 403 or 404 page for a signed-in user says "ask the owner to share", with links to
     the Dashboard and DSO support (`dso@tacc.utexas.edu`).
@@ -1344,6 +1345,88 @@ Deviations and choices made while building Release 1:
   scratch copy with the backend added back; with it, the only failures are the two that
   also fail on the base commit (splat-tools missing and an export state, both
   environment-related).
+- **Release 1 deployment (2026-12-04).** PR #82 merged as c426c02c. Production ran
+  `./webodm.sh liveupdate`, then `./webodm.sh restart` at about 19:01 UTC; there were no
+  migrations. Before the restart: a database dump, a `.env` backup, and
+  `WO_NUM_PROXIES=2` plus `WO_ALLOWED_HOSTS=webodm.tacc.utexas.edu,localhost,127.0.0.1` in
+  `.env`. `WO_CORS_ALLOWED_ORIGINS` stays unset (no cross-origin callers). Checks after the
+  deploy:
+  - No `Invalid HTTP_HOST header` errors in the 30 minutes after the restart.
+  - The node API marks the ClusterODX as `default`, and it is online.
+  - A callback with an unknown state goes back to `/login/` with "Sign-in not completed".
+  - A request from another origin gets no CORS header.
+  - Both plugins answer 404.
+  - After the nginx reload, `curl -I` gave the expected headers: a public task's `/map/`
+    and `/3d/` allow the CKAN portal and send no X-Frame-Options; `/dashboard/`,
+    `/login/`, `/iframe/map/` and the public `/iframe/map/` send SAMEORIGIN.
+
+  Deviations and notes:
+  - **node-odx-1:** it already had no group or user view permissions and no tasks, so
+    taking it out of service changed nothing. It stays registered, and the API reports
+    `default: false` for it.
+  - **Port 8000:** Compose publishes it on all interfaces, but it gave no answer from
+    outside TACC, so `WO_NUM_PROXIES=2` went ahead. Binding it to 127.0.0.1
+    (`WO_PORT=127.0.0.1:8000`) would make that certain. Not done. Will (2026-12-04): leave
+    it as it is, because the site works through nginx.
+  - **Plugins:** GCP Interface and Diagnostic were turned off by setting
+    `app_plugin.enabled` to false before the restart.
+  - **Host nginx:** the live site file differs from `setup.sh`: it has extra `robots.txt`
+    and upload-limit locations. Neither location sets its own headers, so the server-level
+    headers reach every path. Will applied the change with a guarded script: expected lines
+    checked, backup taken, `nginx -t` run, then a reload.
+  - **CKAN agent outage:** merging the agent's approval fix (agents PR #6) rebuilt its
+    image from unpinned dependencies. The build got fastapi 0.165.1, and the pod answered
+    every request with 500 from about 18:48 to 19:33 UTC. Agents PR #7 makes the image
+    install the versions pinned in `uv.lock`.
+  - **Still owed for Release 1's exit criteria:** a signed-in, look-only browser check of
+    the changed screens in production, and the merge rehearsal.
+
+### 2026-12-04 · Release 2 follow-ups from the workstreams
+
+- **HPC access page (WS1.5).** The sidebar's HPC access entry opens a status page at
+  `/hpc-access/` instead of the dashboard. It shows the TACC sign-in, job access on each
+  required system (with the one-click setup), and the user's allocations. It reuses the
+  existing `/api/tapis/hpc-access/` and `/api/tas/allocations/` calls; no new API.
+  Upstream call site UX-22.
+- **Measure tool (WS1.4, view-2).** The fork's own "Measure distance" ruler (MAP-01) and
+  its "Last measurement" box are removed; the measure plugin's tool is the only one. Kept
+  as planned unless Will asks for the box back.
+- **Missing mesh (WS1.4, view-8).** The disabled "Textured model: not produced" option on
+  every 3D view without a mesh is accepted.
+- **Quality and run time (WS1.3, setup-2).** Softer wording, and the suggestion is capped:
+  the Options step explains the slower dense stage without a multiplier; the Compute step
+  suggests a run time that never exceeds the queue's and the node's limit, and says when
+  the limit cut it.
+- **TACC colours (WS1.1).** Will asked for a review of TACC's Core-Styles library
+  (v2.59). Links and the focus ring take TACC's link blue #3D6ACC (5.08:1 on white) instead
+  of #1F6FA8. On tinted boxes (alerts, notices) it drops to about 4.2, so links there use
+  TACC's main blue #003399. TACC's success green (#26885F, 4.40 with white text), warning
+  text (#996F0A, 4.53) and grey (#707070, 4.50 on light grey) fail or sit at the limit, so
+  the fork keeps its own. The production Theme change is #3498DB → #3D6ACC. Release 3
+  (WS3.1) aims to match TACC's portals: Roboto, TACC buttons, possibly its icon set.
+- **Active version choice (WS1.7, view-5).** The Train tab has a checkbox, "Show the new
+  version in the 3D view when it is ready", checked by default and offered only when a
+  version is already shown. Unchecked, the finished run becomes a version without
+  replacing the shown one; the notice before Train then names what that run removes
+  (the shown version stays exempt, so the new run takes one of the 5 slots). Uses
+  `SplatRun.make_active` from migration 0066; lifecycle spec D-y.
+- **Pre-PR QA of the whole Release 2 diff (2026-12-04).** Three independent reviews: the
+  lifecycle commits (spec D-x), WS1.1 to WS1.4 and WS1.5 to WS1.8, plus WS1.7 make_active and
+  the §F sign-in. No security finding. Fixed: failure advice fitted to the queue the task ran
+  on, and a time-limit message beats "Killed" (0853779c); "Copied" only after a real copy;
+  the support email body capped; text attributes on the HPC access page; Guided GCPs
+  `reapply=false`; the "Not updating" flash after a restart; retention wording (7734f097);
+  `make_active` null and the 401-only sign-in answer (7383a499). Accepted as they are: the
+  3D view reads `ept.json` once before Potree (same URL and cookies, after a HEAD request
+  that succeeded); the failed-splat dismissal is per browser, not per user (documented in
+  `SplatFailure.js`); "Hide" reuses upstream's delete error text. Left for Release 3:
+  `Toggle` as a real button (Space key, `aria-expanded` on the expand toggle); the unused
+  `memoryError`/`friendlyTaskError` state in `TaskListItem.jsx`; one `SUPPORT_EMAIL`
+  constant; the "safer first try" run-time line when the user's run time is already longer;
+  `ViewNotice` resetting when its text changes; `max-concurrency` in the Review summary.
+- **User guide (WS1.9).** Approved: a new public repo `In-For-Disaster-Analytics/WEBODM_USERGUIDE`
+  (MkDocs, built-in theme, `gh-pages` branch, like `DYNAMO_USERGUIDE`), published with the
+  Release 2 deploy.
 
 ## User feedback / decisions
 
@@ -1388,10 +1471,23 @@ Deviations and choices made while building Release 1:
   - short links: "a" (leave them);
   - `ALLOWED_HOSTS`: "c" (now, in Release 1);
   - remove the old local audit stack on port 8791: "yes" (done).
+- 2026-12-04, Will's answers on the Release 2 workstream questions:
+  - HPC access: "Build an HPC access status page.";
+  - the fork's measure tool: "what measure tool?" (explained; removal kept);
+  - "Textured model: not produced" on every 3D view without a mesh: "yes";
+  - quality run time suggestion: "Soften the wording and cap it.";
+  - create the user guide repo and turn on GitHub Pages: "yes".
+  - bind port 8000 to the host only: "we have access to webodm.tacc.utexas.edu and it
+    works why would i change anything?" (left as it is).
+  - one line about the Release 1 SEC-6 change in the Release 2 announcement: "skip it".
+  - TACC Core-Styles colours: links and the focus ring use TACC's link blue #3D6ACC, and
+    links inside tinted boxes TACC's main blue #003399; the production Theme's link colour
+    becomes #3D6ACC in the Release 2 window; Release 3's theme work matches TACC's portals:
+    "do it".
 
 ## Appendix A · Finding register
 
-IDs are `<area>-<n>`, numbered in the order of the audit page's tables (severity first).
+IDs are `<area>-<n>`, numbered in the order of the audit page's tables (severity first). Ticked 2026-12-04 at the Release 2 merge: Release 1 (WS0.1 to WS0.4, deployed) and the WS1.x findings (Release 2). Not yet ticked: WS0.5 and WS0.6, which are ticked when `WO_TASK_LIFECYCLE_V2` is on in production; view-4 and A11Y-3, whose other half is Release 3 work (WS2.5, WS2.2).
 Evidence: "Local stack" = reproduced on the local audit stack; "Production" = seen on production
 (rows also confirmed there are marked "+ prod"). "Done" is ticked as PRs merge.
 
@@ -1399,52 +1495,52 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| setup-1 | High | Double-clicking Next submits the job without Review. | Fork | S | Local stack | WS0.2 | ☐ |
-| setup-2 | High | The recommended run time ignores the chosen quality. | Fork | S | Local stack | WS1.3 | ☐ |
-| setup-3 | High | The wizard picks its processing node at random. | Upstream | S | Production | WS0.4 | ☐ |
-| setup-4 | High | Missing HPC access does not stop Start. | Fork | S | Code | WS0.2 | ☐ |
-| setup-5 | Medium | Review shows internal flags. | Fork | S | Local stack + prod | WS1.3 | ☐ |
+| setup-1 | High | Double-clicking Next submits the job without Review. | Fork | S | Local stack | WS0.2 | ☑ |
+| setup-2 | High | The recommended run time ignores the chosen quality. | Fork | S | Local stack | WS1.3 | ☑ |
+| setup-3 | High | The wizard picks its processing node at random. | Upstream | S | Production | WS0.4 | ☑ |
+| setup-4 | High | Missing HPC access does not stop Start. | Fork | S | Code | WS0.2 | ☑ |
+| setup-5 | Medium | Review shows internal flags. | Fork | S | Local stack + prod | WS1.3 | ☑ |
 | setup-6 | Medium | The 280 px map and the Name and Node fields repeat on every step. | Fork | M | Local stack + prod | WS2.1 | ☐ |
-| setup-7 | Medium | Queue limits are hidden. | Fork | S | Code | WS1.3 | ☐ |
+| setup-7 | Medium | Queue limits are hidden. | Fork | S | Code | WS1.3 | ☑ |
 | setup-8 | Medium | A failed create discards the files and choices. | Upstream | S | Local stack | WS2.1 | ☐ |
-| setup-9 | Medium | "No usable processing nodes" gives researchers admin instructions | Upstream | S | Local stack | WS1.3 | ☐ |
+| setup-9 | Medium | "No usable processing nodes" gives researchers admin instructions | Upstream | S | Local stack | WS1.3 | ☑ |
 | setup-10 | Medium | Allocation wording and gating. | Mixed | M | Code | WS2.1 | ☐ |
-| setup-11 | Low | The wizard's Cancel is red and sits beside Back and Next | Fork | S | Local stack + prod | WS1.3 | ☐ |
+| setup-11 | Low | The wizard's Cancel is red and sits beside Back and Next | Fork | S | Local stack + prod | WS1.3 | ☑ |
 
 ### Wait (5)
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
 | wait-1 | High | No Lonestar6 job state. | Mixed | L | Local stack | WS0.6 | ☐ |
-| wait-2 | High | Progress can't be seen or heard. | Upstream | S | Local stack | WS1.8 | ☐ |
+| wait-2 | High | Progress can't be seen or heard. | Upstream | S | Local stack | WS1.8 | ☑ |
 | wait-3 | Medium | Nothing helps the user leave and come back. | Mixed | M | Code + prod | WS0.6 | ☐ |
-| wait-4 | Medium | A row looks live when it is stale. | Upstream | S | Code | WS1.8 | ☐ |
-| wait-5 | Medium | The phone layout drops meaning. | Upstream | S | Local stack + prod | WS1.8 | ☐ |
+| wait-4 | Medium | A row looks live when it is stale. | Upstream | S | Code | WS1.8 | ☑ |
+| wait-5 | Medium | The phone layout drops meaning. | Upstream | S | Local stack + prod | WS1.8 | ☑ |
 
 ### Recover (11)
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| recover-1 | High | Failure hints appear only with Task Output switched on. | Upstream | M | Local stack + prod | WS1.2 | ☐ |
-| recover-2 | High | The hints are written for Docker. | Mixed | M | Code | WS1.2 | ☐ |
+| recover-1 | High | Failure hints appear only with Task Output switched on. | Upstream | M | Local stack + prod | WS1.2 | ☑ |
+| recover-2 | High | The hints are written for Docker. | Mixed | M | Code | WS1.2 | ☑ |
 | recover-3 | High | "Canceled" shows even when the Lonestar6 cancel failed. | Mixed | M | Code, re-checked | WS0.5 | ☐ |
 | recover-4 | High | "Resume" or "Restart from stage" can silently become a full rerun. | Upstream | M | Code, re-checked | WS0.5 | ☐ |
 | recover-5 | High | Some submission errors retry forever with no message. | Mixed | S | Code, re-checked | WS0.5 | ☐ |
 | recover-6 | High | The credential panel can contradict the backend. | Fork | S | Code + prod | WS0.5 | ☐ |
 | recover-7 | High | A node outage silently resubmits queued runs. | Upstream | M | Code | WS0.5 | ☐ |
-| recover-8 | Medium | The HPC box overlaps the task details, and Task ID is listed twice. | Fork | S | Local stack + prod | WS1.8 | ☐ |
-| recover-9 | Medium | Raw errors in a narrow cell. | Mixed | S | Local stack + prod | WS1.2 | ☐ |
-| recover-10 | Medium | Cancel is one click, styled primary, and listed first in the ⋯ menu | Upstream | S | Code | WS0.2 | ☐ |
-| recover-11 | Low | Generic messages | Upstream | S | Code | WS1.2 | ☐ |
+| recover-8 | Medium | The HPC box overlaps the task details, and Task ID is listed twice. | Fork | S | Local stack + prod | WS1.8 | ☑ |
+| recover-9 | Medium | Raw errors in a narrow cell. | Mixed | S | Local stack + prod | WS1.2 | ☑ |
+| recover-10 | Medium | Cancel is one click, styled primary, and listed first in the ⋯ menu | Upstream | S | Code | WS0.2 | ☑ |
+| recover-11 | Low | Generic messages | Upstream | S | Code | WS1.2 | ☑ |
 
 ### Iterate (6)
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| iterate-1 | High | Edit resets the compute plan, and Save writes it to the task. | Fork | S–M | Code | WS1.3 | ☐ |
-| iterate-2 | High | Compute-only changes never reach the restart advice. | Fork | M | Code | WS1.3 | ☐ |
-| iterate-3 | Medium | Every edit takes four steps. | Fork | S | Code | WS1.3 | ☐ |
-| iterate-4 | Medium | The restart advice contradicts its own button. | Fork | S | Code | WS1.3 | ☐ |
+| iterate-1 | High | Edit resets the compute plan, and Save writes it to the task. | Fork | S–M | Code | WS1.3 | ☑ |
+| iterate-2 | High | Compute-only changes never reach the restart advice. | Fork | M | Code | WS1.3 | ☑ |
+| iterate-3 | Medium | Every edit takes four steps. | Fork | S | Code | WS1.3 | ☑ |
+| iterate-4 | Medium | The restart advice contradicts its own button. | Fork | S | Code | WS1.3 | ☑ |
 | iterate-5 | Medium | Versions can't be compared (#43), and the newest hides the finished one. | Fork | M–L | Local stack | WS2.1 | ☐ |
 | iterate-6 | Low | Two ideas of a copy | Mixed | S | Code | WS2.1 | ☐ |
 
@@ -1452,43 +1548,43 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| gcp-1 | High | Text renders at 8–9 px. | Fork | S | Production | WS1.6 | ☐ |
-| gcp-2 | High | A point with 29 marks is treated as having one. | Fork | M | Production | WS1.6 | ☐ |
-| gcp-3 | Medium | A draft with no heights is described as a horizontal-only correction. | Fork | S | Production | WS1.6 | ☐ |
-| gcp-4 | Medium | Opening Guided GCPs on the GCP run starts from nothing. | Fork | S | Production | WS1.6 | ☐ |
-| gcp-5 | Medium | Guided GCPs is offered where it can't finish | Fork | S | Local stack + prod | WS1.6 | ☐ |
+| gcp-1 | High | Text renders at 8–9 px. | Fork | S | Production | WS1.6 | ☑ |
+| gcp-2 | High | A point with 29 marks is treated as having one. | Fork | M | Production | WS1.6 | ☑ |
+| gcp-3 | Medium | A draft with no heights is described as a horizontal-only correction. | Fork | S | Production | WS1.6 | ☑ |
+| gcp-4 | Medium | Opening Guided GCPs on the GCP run starts from nothing. | Fork | S | Production | WS1.6 | ☑ |
+| gcp-5 | Medium | Guided GCPs is offered where it can't finish | Fork | S | Local stack + prod | WS1.6 | ☑ |
 | gcp-6 | Medium | The work sits 7,000 px down the page. | Fork | M | Production | WS2.4 | ☐ |
-| gcp-7 | Medium | Grey buttons look disabled. | Fork | S | Production | WS1.6 | ☐ |
-| gcp-8 | Medium | The viewer does not take focus. | Fork | S | Production | WS1.6 | ☐ |
-| gcp-9 | Low | Camera dots cover the ground you pick on. | Fork | S | Production | WS1.6 | ☐ |
-| gcp-10 | Low | Point names break mid-word | Fork | S | Production | WS1.6 | ☐ |
+| gcp-7 | Medium | Grey buttons look disabled. | Fork | S | Production | WS1.6 | ☑ |
+| gcp-8 | Medium | The viewer does not take focus. | Fork | S | Production | WS1.6 | ☑ |
+| gcp-9 | Low | Camera dots cover the ground you pick on. | Fork | S | Production | WS1.6 | ☑ |
+| gcp-10 | Low | Point names break mid-word | Fork | S | Production | WS1.6 | ☑ |
 | gcp-11 | Low | Guided GCP feedback appears off screen. | Fork | S | Code | WS2.4 | ☐ |
 
 ### View and export (14)
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| view-1 | High | The main DSM and DTM Export button produces a coloured image, not elevations. | Upstream | S | Code, re-checked + prod | WS1.4 | ☐ |
-| view-2 | High | Two measure tools with the same icon. | Fork | S–M | Local stack + prod | WS1.4 | ☐ |
+| view-1 | High | The main DSM and DTM Export button produces a coloured image, not elevations. | Upstream | S | Code, re-checked + prod | WS1.4 | ☑ |
+| view-2 | High | Two measure tools with the same icon. | Fork | S–M | Local stack + prod | WS1.4 | ☑ |
 | view-3 | High | The layer panel fails with a keyboard or screen reader. | Upstream | M | Code | WS2.2 | ☐ |
 | view-4 | High | Splat training: "Cancel" stops a paid Lonestar6 run in one click, and its cost is never shown before Train. | Fork | S–M | Code + prod | WS0.2 + WS2.5 | ☐ |
-| view-5 | High | Splat failures vanish and versions are deleted silently. | Fork | S | Code | WS1.7 | ☐ |
+| view-5 | High | Splat failures vanish and versions are deleted silently. | Fork | S | Code | WS1.7 | ☑ |
 | view-6 | High | The 3D sidebar can't be used from the keyboard | Upstream | M | Code | WS2.2 | ☐ |
 | view-7 | Medium | The top-right corner is overloaded. | Mixed | M | Local stack + prod | WS2.2 | ☐ |
-| view-8 | Medium | A missing mesh is unexplained (#48) | Upstream | S | Local stack + prod | WS1.4 | ☐ |
+| view-8 | Medium | A missing mesh is unexplained (#48) | Upstream | S | Local stack + prod | WS1.4 | ☑ |
 | view-9 | Medium | Downloads are hard to find on the map (#41). | Upstream | M | Code | WS2.2 | ☐ |
-| view-10 | Medium | Fullscreen hides Share, 3D, Snapshot, the opacity slider and the dialogs. | Upstream | S | Inferred | WS1.4 | ☐ |
+| view-10 | Medium | Fullscreen hides Share, 3D, Snapshot, the opacity slider and the dialogs. | Upstream | S | Inferred | WS1.4 | ☑ |
 | view-11 | Medium | No legend or scale bar. | Upstream | M | Code | WS2.2 | ☐ |
-| view-12 | Medium | Surface Model and Terrain Model share one icon | Upstream | S | Local stack + prod | WS1.4 | ☐ |
+| view-12 | Medium | Surface Model and Terrain Model share one icon | Upstream | S | Local stack + prod | WS1.4 | ☑ |
 | view-13 | Medium | Terrain is unexplained. | Fork | M | Code | WS2.2 | ☐ |
-| view-14 | Medium | 3D load failures are silent or crash. | Mixed | S | Code | WS1.4 | ☐ |
+| view-14 | Medium | 3D load failures are silent or crash. | Mixed | S | Code | WS1.4 | ☑ |
 
 ### Share and publish (5)
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| share-1 | High | Opening Share makes the task or project public. | Upstream | S–M | Code, re-checked | WS0.1 | ☐ |
-| share-2 | High | CKAN publish makes the task public before it publishes, and never reverts. | Fork | M | Code, re-checked | WS0.1 | ☐ |
+| share-1 | High | Opening Share makes the task or project public. | Upstream | S–M | Code, re-checked | WS0.1 | ☑ |
+| share-2 | High | CKAN publish makes the task public before it publishes, and never reverts. | Fork | M | Code, re-checked | WS0.1 | ☑ |
 | share-3 | Medium | CKAN Confirm is enabled before the proposal is ready | Fork | M | Code | WS2.3 | ☐ |
 | share-4 | Medium | The Upstream ⚙ appears on every map | Fork | M | Code | WS2.3 | ☐ |
 | share-5 | Low | Shared links lack context. | Fork | S–M | Code | WS2.3 | ☐ |
@@ -1497,32 +1593,32 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| nav-1 | High | GCP Interface is a blank page on production. | Fork | S | Production | WS0.3 | ☐ |
-| nav-2 | Medium | Researchers see Processing Nodes and Embeddings. | Mixed | S–M | Local stack | WS1.5 | ☐ |
+| nav-1 | High | GCP Interface is a blank page on production. | Fork | S | Production | WS0.3 | ☑ |
+| nav-2 | Medium | Researchers see Processing Nodes and Embeddings. | Mixed | S–M | Local stack | WS1.5 | ☑ |
 | nav-3 | Medium | CKAN and Embeddings dialogs bypass the core modal. | Fork | M | Code | WS2.3 | ☐ |
-| nav-4 | Medium | Error pages don't help. | Upstream | S | Code | WS1.5 | ☐ |
-| nav-5 | Medium | The shared project's "Delete" only hides it | Upstream | S | Local stack | WS1.5 | ☐ |
-| nav-6 | Medium | Two GCP tools, and Diagnostic, for everyone. | Mixed | S | Production | WS1.5 | ☐ |
-| nav-7 | Low | The About page is upstream WebODM only | Fork | S | Code | WS1.5 | ☐ |
+| nav-4 | Medium | Error pages don't help. | Upstream | S | Code | WS1.5 | ☑ |
+| nav-5 | Medium | The shared project's "Delete" only hides it | Upstream | S | Local stack | WS1.5 | ☑ |
+| nav-6 | Medium | Two GCP tools, and Diagnostic, for everyone. | Mixed | S | Production | WS1.5 | ☑ |
+| nav-7 | Low | The About page is upstream WebODM only | Fork | S | Code | WS1.5 | ☑ |
 
 ### Outside the finding tables (15)
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| SEC-1 | High | Reflected DOM XSS on /login/: `oauth_error` and `oauth_error_description` are built into HTML and passed to `$()` (`login.html:49-59`) | Fork | S | Code (not run in a browser) | WS0.1 | ☐ |
-| SEC-2 | High | Non-GET task routes skip the permission check for public tasks (`api/tasks.py:589-591`): CKAN chat start/message/confirm, splat export and overlay convert are writable without `change_project`, some anonymously; plugin task routes unaudited | Mixed | M | Code (security review) | WS0.1 | ☐ |
-| SEC-3 | Medium | Upstream plugin puts `station.name` and sensor types into tooltip HTML unescaped (`coreplugins/upstream/public/app.jsx:500`) | Fork | S | Code | WS0.1 | ☐ |
-| SEC-4 | Medium | Open redirect after login: unvalidated `next` goes into `redirect_after` (`login.html:27`, `tapis_login.html:11`, `tapis_auth.py:70-71`) | Fork | S | Code (security review) | WS0.1 | ☐ |
-| SEC-5 | Medium | HTML sinks: layer name in popup HTML (`Map.jsx:626`), GCP parse errors (`NewTaskPanel.jsx:285`), `state.error` (`EditTaskForm.jsx:779`) | Mixed | S | Code (security review) | WS0.1 | ☐ |
-| SEC-6 | High | CORS echoes any origin with credentials allowed, and the session cookie has no SameSite (`settings.py:289-291`) | Upstream | S | Code + prod (anonymous curl) | WS0.1 | ☐ |
-| SEC-7 | Medium | The Tapis sign-in callback accepts a `state` that another browser started (`api/tapis_oauth2.py`) | Fork | S | Code (security re-review) | WS0.1 | ☐ |
-| SEC-8 | Medium | Signed-out visitors can start contour and object-detection jobs on public tasks | Upstream | S | Code (security re-review) | WS0.1 | ☐ |
-| SEC-9 | Medium | The CKAN chat could reach the agent's publish step without Confirm & Publish | Fork | S | Code (agent repo) | WS0.1 | ☐ |
-| SEC-10 | Low | `ALLOWED_HOSTS` is `*` (`settings.py:72`) | Upstream | S | Code (security re-review) | WS0.1 | ☐ |
-| A11Y-1 | High | Every page blocks pinch-zoom (`maximum-scale=1`, `base.html:25`) | Upstream | S | Local stack + prod (axe) | WS1.1 | ☐ |
-| A11Y-2 | High | The focus ring is hidden (`a:focus{outline:none}`) | Upstream | S | Code | WS1.1 | ☐ |
+| SEC-1 | High | Reflected DOM XSS on /login/: `oauth_error` and `oauth_error_description` are built into HTML and passed to `$()` (`login.html:49-59`) | Fork | S | Code (not run in a browser) | WS0.1 | ☑ |
+| SEC-2 | High | Non-GET task routes skip the permission check for public tasks (`api/tasks.py:589-591`): CKAN chat start/message/confirm, splat export and overlay convert are writable without `change_project`, some anonymously; plugin task routes unaudited | Mixed | M | Code (security review) | WS0.1 | ☑ |
+| SEC-3 | Medium | Upstream plugin puts `station.name` and sensor types into tooltip HTML unescaped (`coreplugins/upstream/public/app.jsx:500`) | Fork | S | Code | WS0.1 | ☑ |
+| SEC-4 | Medium | Open redirect after login: unvalidated `next` goes into `redirect_after` (`login.html:27`, `tapis_login.html:11`, `tapis_auth.py:70-71`) | Fork | S | Code (security review) | WS0.1 | ☑ |
+| SEC-5 | Medium | HTML sinks: layer name in popup HTML (`Map.jsx:626`), GCP parse errors (`NewTaskPanel.jsx:285`), `state.error` (`EditTaskForm.jsx:779`) | Mixed | S | Code (security review) | WS0.1 | ☑ |
+| SEC-6 | High | CORS echoes any origin with credentials allowed, and the session cookie has no SameSite (`settings.py:289-291`) | Upstream | S | Code + prod (anonymous curl) | WS0.1 | ☑ |
+| SEC-7 | Medium | The Tapis sign-in callback accepts a `state` that another browser started (`api/tapis_oauth2.py`) | Fork | S | Code (security re-review) | WS0.1 | ☑ |
+| SEC-8 | Medium | Signed-out visitors can start contour and object-detection jobs on public tasks | Upstream | S | Code (security re-review) | WS0.1 | ☑ |
+| SEC-9 | Medium | The CKAN chat could reach the agent's publish step without Confirm & Publish | Fork | S | Code (agent repo) | WS0.1 | ☑ |
+| SEC-10 | Low | `ALLOWED_HOSTS` is `*` (`settings.py:72`) | Upstream | S | Code (security re-review) | WS0.1 | ☑ |
+| A11Y-1 | High | Every page blocks pinch-zoom (`maximum-scale=1`, `base.html:25`) | Upstream | S | Local stack + prod (axe) | WS1.1 | ☑ |
+| A11Y-2 | High | The focus ring is hidden (`a:focus{outline:none}`) | Upstream | S | Code | WS1.1 | ☑ |
 | A11Y-3 | Medium | About 81 `javascript:void(0)` links act as unnamed buttons | Mixed | M | Local stack (axe) | WS1.1 + WS2.2 | ☐ |
-| STYLE-1 | High | Five theme colour pairs fail contrast (secondary buttons 2.56, links 3.15, muted 3.10, success 2.41, warnings 2.05) | Mixed | S | Local stack + prod | WS1.1 | ☐ |
+| STYLE-1 | High | Five theme colour pairs fail contrast (secondary buttons 2.56, links 3.15, muted 3.10, success 2.41, warnings 2.05) | Mixed | S | Local stack + prod | WS1.1 | ☑ |
 | STYLE-2 | Medium | No shared style variables: 39 hex colours, 27 font sizes, 34 `!important`, 4 icon systems | Mixed | L | Code | WS3.1 | ☐ |
 
 ## Appendix B · Workstream index

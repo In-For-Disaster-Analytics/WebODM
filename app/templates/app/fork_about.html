@@ -1,0 +1,25 @@
+{% load i18n fork_nav %}
+{% fork_about as about %}
+<div class="fork-about">
+    <p class="fork-about-identity">{% trans "This WebODM is run by the Digital Strategy Office (DSO) at the Texas Advanced Computing Center (TACC), University of Texas at Austin. Processing runs on the Lonestar6 supercomputer." %}</p>
+
+    <div class="fork-about-source">
+        <i class="fab fa-github"></i> {% trans "Source of this version:" %}
+        <a target="_blank" rel="noopener" href="{{ about.source_url }}">{{ about.source_url }}</a>
+    </div>
+
+    <section id="help" class="fork-about-help" aria-labelledby="fork-about-help-title">
+        <h3 id="fork-about-help-title">{% trans "Help and support" %}</h3>
+        <ul class="list-unstyled">
+            <li>{% trans "Questions or problems:" %} <a href="mailto:{{ about.support_email }}">{{ about.support_email }}</a></li>
+            {% if about.guide_url %}
+            <li><a target="_blank" rel="noopener" href="{{ about.guide_url }}">{% trans "WebODM user guide" %}</a></li>
+            {% endif %}
+            {# Links Will approved on 2026-12-04; add no others without asking #}
+            <li><a target="_blank" rel="noopener" href="https://docs.tacc.utexas.edu/basics/help/">{% trans "TACC help" %}</a></li>
+            <li><a target="_blank" rel="noopener" href="https://docs.tacc.utexas.edu/hpc/lonestar6/">{% trans "Lonestar6 user guide" %}</a></li>
+            <li><a target="_blank" rel="noopener" href="https://tacc.utexas.edu/use-tacc/allocations/">{% trans "TACC allocations" %}</a></li>
+            <li><a target="_blank" rel="noopener" href="https://docs.opendronemap.org/arguments/">{% trans "ODM processing options" %}</a></li>
+        </ul>
+    </section>
+</div>

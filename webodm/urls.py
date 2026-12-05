@@ -63,3 +63,6 @@ if settings.DEBUG or settings.FORCE_MEDIA_STATICFILES:
 #from django.contrib.staticfiles.urls import staticfiles_urlpatterns
 #urlpatterns += staticfiles_urlpatterns()
 
+# Fork (UX-25, nav-4): 403 and 404 pages that say what to do (Django reads these from this module)
+handler403 = 'app.views.fork_errors.handler403'
+handler404 = 'app.views.fork_errors.handler404'

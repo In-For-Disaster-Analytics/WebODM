@@ -1,0 +1,25 @@
+{% extends "app/logged_in_base.html" %}
+{% load i18n fork_nav %}
+{% load render_bundle from webpack_loader %}
+
+{# Fork (UX-22, nav-2): the checklist is rendered by HpcAccessStatus.jsx #}
+{% block content %}
+{% fork_about as about %}
+<div class="fork-hpc-access">
+    <h2>{% trans "HPC access" %}</h2>
+    <p class="fork-hpc-access-intro">{% trans "WebODM runs your processing jobs on Lonestar6 under your own TACC account. This page shows whether your account is ready." %}</p>
+
+    <div id="hpc-access-status" data-hpc-access-status
+         data-username="{{ user.username }}"
+         data-support-email="{{ support_email }}">
+        <p class="text-muted"><i class="fa fa-circle-notch fa-spin" aria-hidden="true"></i> {% trans "Checking your HPC access…" %}</p>
+    </div>
+
+    <p class="fork-hpc-access-help">
+        {% trans "Need help?" %}
+        <a href="{% fork_help_url %}">{% if about.guide_url %}{% trans "WebODM user guide" %}{% else %}{% trans "Help and support" %}{% endif %}</a>
+        {% trans "or write to" %} <a href="mailto:{{ support_email }}">{{ support_email }}</a>.
+    </p>
+</div>
+{% render_bundle 'HpcAccessStatus' attrs='async' %}
+{% endblock %}

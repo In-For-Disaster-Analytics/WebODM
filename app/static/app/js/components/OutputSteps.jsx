@@ -2,6 +2,7 @@ import React from 'react';
 import PropTypes from 'prop-types';
 import { OUTPUTS, SETUP, IMAGERY } from '../classes/TaskOutputs';
 import { CUSTOM, isOutputAvailable, isImageryAvailable, isChoiceAvailable, visibleChoices } from '../classes/TaskOptionsComposer';
+import ComputePlanText from '../classes/ComputePlanText';
 import { _, interpolate } from '../classes/gettext';
 
 const outputTitle = id => {
@@ -118,13 +119,15 @@ class OutputOptionsStep extends React.Component {
     choices: {},
     factor: 1,
     availableOptions: null,
-    options: []
+    options: [],
+    multiplier: null
   };
 
   static propTypes = {
     selected: PropTypes.array,
     choices: PropTypes.object,         // {choiceId: valueKey}
     factor: PropTypes.number,          // run-time factor of the current choices
+    multiplier: PropTypes.number,      // suggested run-time multiplier while factors are uncalibrated (null: none)
     availableOptions: PropTypes.array, // processing node options (null: everything is offered)
     options: PropTypes.array,          // [{name, value}] the composed list that will be sent
     onChoice: PropTypes.func.isRequired, // (choiceId, valueKey) => void
@@ -210,9 +213,14 @@ class OutputOptionsStep extends React.Component {
           </div>
         ))}
         {setup.map(card => this.renderSetupGroup(card.group, card.choices))}
-        <p className="runtime-factor text-muted">
-          <i className="fa fa-clock"></i> {interpolate(_("Estimated run-time factor: %(factor)s x (an initial estimate, not yet measured)"), { factor: this.props.factor.toFixed(1) })}
-        </p>
+        {this.props.factor !== 1 ?
+          <p className="runtime-factor text-muted">
+            <i className="fa fa-clock"></i> {interpolate(_("Estimated run-time factor: %(factor)s x (an initial estimate, not yet measured)"), { factor: this.props.factor.toFixed(1) })}
+          </p>
+          : this.props.multiplier ?
+          <p className="quality-warning text-warning">
+            <i className="fa fa-exclamation-triangle"></i> {ComputePlanText.qualityWarning()}
+          </p> : ""}
         {this.renderOptionsList()}
         {this.props.onAdvanced ?
           <p className="advanced-options-link">

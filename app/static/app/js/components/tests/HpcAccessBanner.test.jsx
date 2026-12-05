@@ -143,4 +143,60 @@ describe('<HpcAccessBanner />', () => {
     expect(wrapper.find('.hpc-access-error').text()).toMatch(/allocation/);
     expect(wrapper.find('.hpc-access-setup').exists()).toBe(true);
   });
+
+  describe('ready codes (D14)', () => {
+    // The backend reports a ready account as code `ok` or `already_ready`. Whatever the
+    // status field says, the panel must not call a ready account "unconfirmed".
+    ['ok', 'already_ready'].forEach(code => {
+      it(`never shows "Could not confirm HPC access" for code ${code}`, () => {
+        const wrapper = render();
+        statusDeferred.resolve(payload('unknown', code));
+        wrapper.update();
+        expect(wrapper.text()).not.toMatch(/Could not confirm HPC access/);
+        expect(wrapper.find('.hpc-access-setup').exists()).toBe(false);
+      });
+
+      it(`treats a create answer with code ${code} as set up`, () => {
+        const createDeferred = $.Deferred();
+        jest.spyOn(HpcAccess, 'createCredential').mockReturnValue(createDeferred.promise());
+        const wrapper = render();
+        statusDeferred.resolve(payload('missing', 'credential_missing'));
+        allocationsDeferred.resolve({allocations: [{chargeCode: 'BCS26030'}]});
+        wrapper.update();
+        wrapper.find('.hpc-access-setup').simulate('click');
+        createDeferred.reject({status: 409, responseJSON: payload('ready', code)});
+        wrapper.update();
+        expect(wrapper.find('.alert-success').exists()).toBe(true);
+        expect(wrapper.text()).not.toMatch(/Could not confirm/);
+      });
+    });
+
+    it('offers Restart after a successful create when a restart handler is given', () => {
+      const createDeferred = $.Deferred();
+      const onRestart = jest.fn();
+      jest.spyOn(HpcAccess, 'createCredential').mockReturnValue(createDeferred.promise());
+      const wrapper = render({onRestart});
+      statusDeferred.resolve(payload('missing', 'credential_missing'));
+      wrapper.setState({allocations: null});
+      wrapper.update();
+      wrapper.find('.hpc-access-setup').simulate('click');
+      createDeferred.resolve(payload('ready'));
+      wrapper.update();
+      wrapper.find('.hpc-access-restart').simulate('click');
+      expect(onRestart).toHaveBeenCalled();
+    });
+
+    it('does not offer Restart without a handler', () => {
+      const createDeferred = $.Deferred();
+      jest.spyOn(HpcAccess, 'createCredential').mockReturnValue(createDeferred.promise());
+      const wrapper = render();
+      statusDeferred.resolve(payload('missing', 'credential_missing'));
+      wrapper.setState({allocations: null});
+      wrapper.update();
+      wrapper.find('.hpc-access-setup').simulate('click');
+      createDeferred.resolve(payload('ready'));
+      wrapper.update();
+      expect(wrapper.find('.hpc-access-restart').exists()).toBe(false);
+    });
+  });
 });

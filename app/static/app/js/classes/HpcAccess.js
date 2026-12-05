@@ -19,6 +19,10 @@ const STAGING_FAILED_SIGNAL = 'JOBS_TRANSFER_INCOMPLETE';
 // (stock WebODM login, Tapis not configured). The UI stays silent for these.
 const HIDDEN_CODES = ['no_tapis_token', 'misconfigured', 'not_applicable'];
 
+// Backend codes that mean the credential exists (app/services/tapis_credentials.py).
+// Whatever the status field says, these never read as "could not confirm".
+const READY_CODES = ['ok', 'already_ready'];
+
 const buildUrl = ({ refresh = false, systemId = null } = {}) => {
   const params = [];
   if (refresh) params.push('refresh=1');
@@ -31,7 +35,12 @@ const HpcAccess = {
   MISSING_CREDENTIALS_SIGNAL,
   STAGING_FAILED_SIGNAL,
   HIDDEN_CODES,
+  READY_CODES,
   buildUrl,
+
+  isReadyCode(code) {
+    return READY_CODES.indexOf(code) !== -1;
+  },
 
   fetchStatus(options = {}) {
     return $.getJSON(buildUrl(options));
@@ -82,6 +91,7 @@ const HpcAccess = {
         return _("Could not confirm your HPC access status, so no key was created. Please try again.");
       case 'in_progress':
         return _("A setup request is already in progress. Please wait a moment.");
+      case 'ok':
       case 'already_ready':
         return _("Your HPC access is already set up.");
       case 'create_failed':

@@ -1,10 +1,11 @@
 from django.contrib.auth.decorators import login_required
+from django.http import Http404
 from django.shortcuts import get_object_or_404, render
 
-from app.api.common import check_project_perms
 from app.models import Task
 from app.plugins import MountPoint, PluginBase
 
+from . import strings
 from .api_views import ApplyView, CandidatesView, CropView, DraftView, ExportView, FootprintsView, HeightView, StateView, SurveyPreviewView
 
 
@@ -18,10 +19,14 @@ class Plugin(PluginBase):
         @login_required
         def workspace(request, pk):
             task = get_object_or_404(Task.objects.select_related('project'), pk=pk)
-            check_project_perms(request, task.project, ('view_project',))
+            # Fork (UX-28, nav-4): a plain Django view answers 404 itself; the DRF NotFound
+            # that check_project_perms raises would be a 500 here
+            if not request.user.has_perm('view_project', task.project):
+                raise Http404()
             return render(request, plugin.template_path('workspace.html'), {
                 'title': 'Guided GCPs',
                 'task_id': str(task.id),
+                'gcp_config': strings.workspace_config(),
             })
 
         def load_buttons(request):

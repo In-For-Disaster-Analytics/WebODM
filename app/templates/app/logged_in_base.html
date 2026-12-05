@@ -56,7 +56,7 @@
                 <li>
                     <a href="/dashboard/"><i class="fa fa-tachometer-alt fa-fw"></i> {% trans 'Dashboard' %}</a>
                 </li>
-                {% load processingnode_extras plugins %}
+                {% load processingnode_extras plugins fork_nav %}
                 {% can_view_processing_nodes as view_nodes %}
                 {% can_add_processing_nodes as add_nodes %}
                 {% get_visible_processing_nodes as nodes %}
@@ -78,7 +78,8 @@
                     </li>
                 {% endfor %}
 
-                {% if view_nodes %}
+                {% fork_can_see_processing_nodes as staff_nodes %}{# Fork (UX-24, nav-2): staff only #}
+                {% if view_nodes and staff_nodes %}
                 <li>
                     <a href="#"><i class="fa fa-wrench fa-fw"></i> {% trans 'Processing Nodes' %}<span class="fa arrow"></span></a>
                     <ul class="nav nav-second-level">
@@ -136,6 +137,16 @@
                     </ul>
                 </li>
                 {% endif %}
+
+                {# Fork (UX-24, nav-2): Help and HPC access entries #}
+                {% if user.is_authenticated %}
+                <li>
+                    <a href="{% fork_hpc_access_url %}"><i class="fa fa-server fa-fw"></i> {% trans 'HPC access' %}</a>
+                </li>
+                {% endif %}
+                <li>
+                    <a href="{% fork_help_url %}"><i class="fa fa-question-circle fa-fw"></i> {% trans 'Help' %}</a>
+                </li>
 
                 {% is_dev_mode as dev_mode %}
                 {% if dev_mode and user.is_superuser %}

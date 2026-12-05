@@ -16,6 +16,8 @@ import { _, interpolate } from './gettext';
 //   runMode         'replace' | 'version'
 //   changed         [{name, value}] options whose value differs from the saved task
 //   removedOutputs  [outputId] outputs that were ticked in the saved task and are not now
+//   computeChanged  subset of ['queue', 'nodes', 'maxMinutes', 'allocation'] that differ from
+//                   the saved task (WS1.3). They apply to any restart and do not choose a stage.
 //   order           pipeline stage ids in order
 //
 // advise() output:
@@ -23,6 +25,8 @@ import { _, interpolate } from './gettext';
 //   action          null (Save only) or {type: 'restart' | 'version', restartFrom, resumeClass}
 //                   restartFrom null and resumeClass null: a full run
 //   partialStage    stage of a non-split partial run, for the compute step
+//   fullAction      null, or the full run to offer beside `action` when the advice itself
+//                   recommends restarting from the beginning (WS1.3, iterate-4)
 
 const CLOSE_TO_FULL_STAGES = ['dataset', 'opensfm'];
 
@@ -59,7 +63,21 @@ function outcome({ task, resume, changed, stage, order }){
   return { kind: 'partial', restartFrom: target, resumeClass: null, until, requested: stage };
 }
 
-export function advise({ task, restartable, resume = null, runMode = 'replace', changed = [], removedOutputs = [], order = pipelineOrder() }){
+// Lines that tell the user to restart from the beginning.
+const RECOMMENDS_FULL = ['failed_safety', 'outputs_removed', 'no_stage'];
+
+const isFull = action => !!action && action.restartFrom === null && action.resumeClass === null;
+
+export function advise(input){
+  const advice = adviseOptions(input);
+  const recommends = advice.lines.some(line => RECOMMENDS_FULL.indexOf(line.code) !== -1);
+  const fullAction = recommends && !isFull(advice.action)
+    ? { type: input.runMode === 'version' ? 'version' : 'restart', restartFrom: null, resumeClass: null }
+    : null;
+  return Object.assign(advice, { fullAction });
+}
+
+function adviseOptions({ task, restartable, resume = null, runMode = 'replace', changed = [], removedOutputs = [], computeChanged = [], order = pipelineOrder() }){
   if (!restartable) return { lines: [{ code: 'not_restartable' }], action: null, partialStage: null };
 
   const lines = [];
@@ -74,6 +92,12 @@ export function advise({ task, restartable, resume = null, runMode = 'replace', 
 
   if (removed) lines.push({ code: 'outputs_removed', outputs: removedOutputs });
   if (!version && unmapped) lines.push({ code: 'no_stage' });
+  if (computeChanged.length > 0) lines.push({ code: 'compute_changed', fields: computeChanged });
+
+  // Compute settings alone say nothing about a stage: they apply to a full run.
+  if (computeChanged.length > 0 && names.length === 0 && (version || !removed)){
+    return { lines, action: { type: version ? 'version' : 'restart', restartFrom: null, resumeClass: null }, partialStage: null };
+  }
 
   // A replace run is offered only when something changed that a restart can apply; a new
   // version is always offered and is a full run when it cannot resume.
@@ -117,6 +141,13 @@ const outputTitles = ids => ids.map(id => {
   return output ? output.title() : id;
 }).join(", ");
 
+const COMPUTE_FIELDS = () => ({
+  queue: _("Queue"),
+  nodes: _("Node count"),
+  maxMinutes: _("Run time"),
+  allocation: _("Allocation")
+});
+
 const REASONS = () => ({
   no_manifest: _("no saved checkpoint exists for this task"),
   legacy_manifest: _("its checkpoint was written by an older version and cannot be resumed"),
@@ -131,6 +162,7 @@ const REASONS = () => ({
   no_stage: _("an option you changed has no stage to restart from"),
   no_changes: _("no options were changed"),
   lookup_failed: _("the resume check failed"),
+  signin_required: _("the Tapis session this task runs under has expired; sign in again to use its checkpoint"),
   class_unavailable: _("this checkpoint cannot resume this kind of change"),
   unknown: _("this task cannot be resumed")
 });
@@ -150,6 +182,10 @@ export function adviceText(line){
       return interpolate(_("Existing files for %(outputs)s are not deleted; restart from the beginning if you want the results regenerated without them."), { outputs: outputTitles(line.outputs) });
     case 'no_stage':
       return _("Restart from the beginning to apply these changes.");
+    case 'compute_changed': {
+      const labels = COMPUTE_FIELDS();
+      return interpolate(_("%(fields)s changed: restart to apply."), { fields: line.fields.map(f => labels[f] || f).join(", ") });
+    }
     case 'partial':
       return interpolate(_("Only %(stage)s and later stages need to re-run."), { stage: stageLabel(line.stage) });
     case 'stage_moved':

@@ -22,7 +22,8 @@
     
     <meta charset="UTF-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <!-- Fork (UX-05, A11Y-1): maximum-scale=1 removed so people can pinch-zoom -->
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="author" content="WebODM Contributors">
     <meta name="robots" content="noindex, nofollow">
     {% if thumb %}
@@ -101,6 +102,9 @@
     <style type="text/css">
         {{ SETTINGS.theme.css|safe }}
     </style>
+
+    <!-- Fork (UX-05, STYLE-1, A11Y-2): fork colours and focus ring; last so it wins over the theme CSS -->
+    <link href="{% static 'app/css/fork.css' %}" rel="stylesheet" type="text/css">
 </head>
 <body data-admin-utc-offset="{% now "Z" %}">
 {% if desktop_mode %}

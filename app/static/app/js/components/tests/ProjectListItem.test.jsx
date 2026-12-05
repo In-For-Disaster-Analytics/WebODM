@@ -27,6 +27,43 @@ describe('<ProjectListItem />', () => {
     expect(wrapper.exists()).toBe(true);
   });
 
+  // Fork (UX-26, nav-5)
+  describe('shared project', () => {
+    const shared = permissions => mountItem(Object.assign({}, projectMock, {owned: false, permissions}));
+    const linkLabels = wrapper => wrapper.find('a[href="javascript:void(0);"]').map(a => a.text().trim());
+
+    it('offers "Hide", not "Delete", because it only hides the project', () => {
+      const labels = linkLabels(shared(['view']));
+      expect(labels).toContain("Hide");
+      expect(labels).not.toContain("Delete");
+    });
+
+    it('does not offer Hide to the owner', () => {
+      const wrapper = mountItem(Object.assign({}, projectMock, {owned: true, permissions: ['view', 'change', 'delete']}));
+      expect(linkLabels(wrapper)).not.toContain("Hide");
+    });
+  });
+
+  // Fork (UX-19, wait-5)
+  describe('phone layout and task count', () => {
+    const taskLink = wrapper => wrapper.find('.project-links a').first().text();
+
+    it('says "1 Task" for one task and "2 Tasks" for more', () => {
+      expect(taskLink(mountItem(Object.assign({}, projectMock, {tasks: [1]})))).toMatch(/^1 Task\s/);
+      expect(taskLink(mountItem(Object.assign({}, projectMock, {tasks: [1, 2]})))).toMatch(/^2 Tasks\s/);
+    });
+
+    it('gives the upload and import buttons a word on phones', () => {
+      // With "add" the upload area needs a real DOM (Dropzone), so skip componentDidMount
+      const wrapper = shallow(<ProjectListItem history={createHistory()} data={Object.assign({}, projectMock, {permissions: ['add']})} />,
+                              {disableLifecycleMethods: true});
+      expect(wrapper.find('.project-buttons .visible-xs-inline').map(n => n.text())).toContain('Images');
+      const importLabel = wrapper.find('.btn-import span').filterWhere(n => n.text() === 'Import');
+      expect(importLabel.length).toBe(1);
+      expect(importLabel.hasClass('hidden-xs')).toBe(false);
+    });
+  });
+
   it('shows the non-zero task counts in the header, collapsed', () => {
     const wrapper = mountItem(withCounts({total: 4, queued: 1, running: 2, failed: 1}));
     expect(wrapper.state('showTaskList')).toBe(false);

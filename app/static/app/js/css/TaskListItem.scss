@@ -201,3 +201,21 @@
     font-weight: normal;
     vertical-align: middle;
 }
+
+// Fork (UX-17, view-5): a failed splat run stays until dismissed; colours come from fork.css
+.task-list-item .splat-failed-badge{
+    margin-left: 6px;
+    font-weight: normal;
+    vertical-align: middle;
+    background-color: var(--fork-error-bg);
+    color: var(--fork-error);
+    border: 1px solid var(--fork-error);
+    a{ color: var(--fork-error); text-decoration: none; }
+    .splat-failed-dismiss{
+        background: none;
+        border: 0;
+        padding: 0 0 0 4px;
+        color: var(--fork-error);
+        cursor: pointer;
+    }
+}
