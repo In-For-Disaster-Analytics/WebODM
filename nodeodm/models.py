@@ -322,18 +322,19 @@ class ProcessingNode(models.Model):
         """
         Asks a Tapis-backed cluster node (ClusterODX) whether the task's checkpoint can be
         resumed (GET /task/<uuid>/resume). Returns the node's JSON ({resumable, reason,
-        expiresAt, stagesCompleted, engineVersion, checkpointBytes, split, ...}) or None
+        expiresAt, stagesCompleted, engineVersion, checkpointBytes, split, ...}), or None
         when the node does not answer the route. Never raises.
 
-        Fork (UX-34, lifecycle §F): a Tapis-backed node that refuses the token (401 or 403)
-        answers {'resumable': False, 'reason': RESUME_SIGNIN_REQUIRED}: the sign-in, not the
-        checkpoint, is the problem.
+        Fork (UX-34, lifecycle §F): when a Tapis-backed node refuses the token with 401 (ClusterODX
+        with token checking answers a missing, invalid or expired token so; another user's task is
+        a 404), the answer is {'resumable': False, 'reason': RESUME_SIGNIN_REQUIRED}: the sign-in,
+        not the checkpoint, is the problem.
         """
         try:
             url, params = self._node_request_target('/task/{}/resume'.format(uuid), jwt_token)
             # No service header here: this read is reachable by users who can only view the task
             res = requests.get(url, params=params, timeout=10)
-            if res.status_code in (401, 403) and is_tapis_backed_node(self):
+            if res.status_code == 401 and is_tapis_backed_node(self):
                 return {'resumable': False, 'reason': RESUME_SIGNIN_REQUIRED}
             result = res.json() if res.status_code == 200 else None
             return result if isinstance(result, dict) else None

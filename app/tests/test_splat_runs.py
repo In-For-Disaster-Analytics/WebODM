@@ -134,10 +134,14 @@ class TestSplatRuns(BootTestCase):
 
     def test_create_records_whether_the_run_becomes_active(self):
         """WS1.7: make_active defaults to true; 0, false, no and off keep the shown version."""
-        for sent, expected in ((None, True), ('1', True), ('true', True), ('0', False), ('false', False),
-                               ('No', False), ('off', False), (False, False), (True, True)):
-            data = {} if sent is None else {'make_active': sent}
-            res = self.api.post(self.url(), data, format='json')
+        missing = object()
+        cases = [(missing, True, 'json'), (None, True, 'json'), ([], True, 'json'), ('1', True, 'json'),
+                 ('true', True, 'json'), ('0', False, 'json'), ('false', False, 'json'), ('No', False, 'json'),
+                 ('off', False, 'json'), (False, False, 'json'), (True, True, 'json'), (0, False, 'json'),
+                 (1, True, 'json'), ('false', False, None), ('0', False, None), ('1', True, None)]
+        for sent, expected, fmt in cases:
+            data = {} if sent is missing else {'make_active': sent}
+            res = self.api.post(self.url(), data, format=fmt) if fmt else self.api.post(self.url(), data)
             self.assertEqual(res.status_code, status.HTTP_201_CREATED, sent)
             self.assertEqual(res.data['run']['make_active'], expected, sent)
             run = SplatRun.objects.get(pk=res.data['run']['id'])

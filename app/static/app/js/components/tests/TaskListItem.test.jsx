@@ -383,11 +383,14 @@ describe('<TaskListItem />', () => {
 
     it('asks to sign in again when the node refused the token, and keeps Resume offered (§F)', () => {
       const w = mount(failed);
-      w.setState({ resumeCheck: { resumable: false, reason: 'signin_required', gated: false } });
+      w.setState({ resumeCheck: { resumable: false, reason: 'signin_required', gated: false, signin_self: true } });
       const item = resumeItem(w);
       expect(item.disabled).toBe(false);
-      expect(item.note).toBe('Sign in again to resume: the Tapis session this task runs under has expired.');
+      expect(item.note).toBe('Sign in again to resume: your Tapis session has expired.');
       expect(item.note).not.toMatch(/cannot be resumed|Not available/);
+      // Someone else's session: signing in yourself would not help
+      w.setState({ resumeCheck: { resumable: false, reason: 'signin_required', gated: false, signin_self: false } });
+      expect(resumeItem(w).note).toBe('To resume, the user who started this task needs to sign in again: their Tapis session has expired.');
     });
 
     it('reads the check when the menu opens, only for a failed or canceled task with a node task', () => {

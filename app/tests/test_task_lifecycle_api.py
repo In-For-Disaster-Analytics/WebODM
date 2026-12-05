@@ -228,15 +228,21 @@ class ResumeGateTests(ApiCase):
         refused = {'resumable': False, 'reason': 'signin_required'}
         with self.lookup(return_value=refused) as lookup:
             data = self.client_for(self.owner).get(self.url(self.task, 'resume')).data
-            self.assertEqual((data['reason'], data['gated']), ('signin_required', False))
+            self.assertEqual((data['reason'], data['gated'], data['signin_self']), ('signin_required', False, True))
+            # The check used the owner's session, so another editor is told it is not theirs
+            self.assertIs(self.client_for(self.editor).get(self.url(self.task, 'resume')).data['signin_self'], False)
+            lookup.reset_mock()
             # Not cached: the next check (after signing in again) asks the node
+            self.client_for(self.owner).get(self.url(self.task, 'resume'))
             self.client_for(self.owner).get(self.url(self.task, 'resume'))
             self.assertEqual(lookup.call_count, 2)
             res, delay = self.post(self.task, 'resume', rerun_from='odm_dem')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         delay.assert_called_once()
         with self.lookup(return_value={'resumable': True}):
-            self.assertIs(self.client_for(self.owner).get(self.url(self.task, 'resume')).data['resumable'], True)
+            data = self.client_for(self.owner).get(self.url(self.task, 'resume')).data
+        self.assertIs(data['resumable'], True)
+        self.assertNotIn('signin_self', data)
 
     def test_a_refused_sign_in_reads_as_before_with_the_flag_off(self):
         with self.lookup(return_value={'resumable': False, 'reason': 'signin_required'}):

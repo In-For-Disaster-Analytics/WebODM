@@ -520,7 +520,8 @@ class TaskListItem extends React.Component {
             icon: "fa fa-bolt",
             disabled: refused,
             note: refused ? interpolate(_("Not available: %(reason)s."), { reason: reasonText(check.reason) }) :
-                  signin ? _("Sign in again to resume: the Tapis session this task runs under has expired.") : null,
+                  signin ? (check.signin_self ? _("Sign in again to resume: your Tapis session has expired.") :
+                            _("To resume, the user who started this task needs to sign in again: their Tapis session has expired.")) : null,
             onClick: this.genRestartAction(task.can_rerun_from[task.can_rerun_from.length - 1])
         });
     }

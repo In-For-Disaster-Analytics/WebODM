@@ -442,6 +442,7 @@ class SplatsDialog extends React.Component {
       .done(resp => {
         if (!this._mounted) return;
         this.setState(state => ({ls6Busy: false, ls6: {...state.ls6, runs: (state.ls6.runs || []).map(r => r.id === resp.run.id ? {...r, ...resp.run} : r)}}));
+        this.loadLs6(); // WS1.7: a pin changes what the next run removes
       })
       .fail(e => { if (this._mounted) this.setState({ls6Busy: false, error: this.ls6Error(e)}); });
   }

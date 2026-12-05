@@ -870,11 +870,18 @@ def node_sizes(user):
 
 
 def wants_active(data):
-    """WS1.7: a new run becomes the active version unless the request says otherwise (0, false, no)."""
-    value = (data or {}).get('make_active', True)
+    """
+    WS1.7: a new run becomes the active version unless the request says otherwise: false, 0, or
+    the strings 0, false, no, off. Anything else, null and a missing field included, is the default.
+    """
+    value = (data or {}).get('make_active')
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
     if isinstance(value, str):
         return value.strip().lower() not in ('0', 'false', 'no', 'off')
-    return bool(value)
+    return True
 
 
 def create_run(task, user, data):

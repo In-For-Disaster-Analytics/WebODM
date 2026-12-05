@@ -498,6 +498,10 @@ class TaskViewSet(viewsets.ViewSet):
         if lifecycle_enabled():
             # Fork (UX-34): true when POST would refuse, so the row can say why instead of offering it
             data = dict(data, gated=self.resume_refused(task, data))
+            if data.get('reason') == RESUME_SIGNIN_REQUIRED:
+                # Fork (UX-34, §F): whose session it is: the check uses the token of the user the
+                # task runs under, who may not be the one asking
+                data['signin_self'] = request.user.pk == task._tapis_token_user().pk
         return Response(data)
 
     def resume_check(self, task):
