@@ -41,7 +41,7 @@ from .common import get_and_check_project, get_asset_download_filename, check_pr
 from .task_write_access import check_task_write_access  # fork (UX-02)
 from .task_node_ids import (can_see_node_ids, hide_node_ids, node_ids_of, strip_node_ids,  # fork (UX-31)
                             uuid_input_allowed, HIDDEN_ORDERING_FIELDS,
-                            lifecycle_enabled, add_tapis_fields, add_cancel_state)  # Fork (UX-36)
+                            lifecycle_enabled, add_tapis_fields, add_cancel_state, add_staff_clear)  # Fork (UX-36)
 from app.services import node_requests  # fork (UX-32)
 from .permissions import HasRequiredAllocation
 from .tags import TagsField
@@ -88,6 +88,7 @@ class TaskSerializer(serializers.ModelSerializer):
             add_tapis_fields(data, obj)
         if lifecycle_enabled():  # Fork (UX-36): the state of a pending cancel, shown to every viewer
             add_cancel_state(data, obj, sees_ids)
+            add_staff_clear(data, obj, self.context.get('request'))  # Fork (UX-36): staff only
         return data
 
     def validate_uuid(self, value):
@@ -236,6 +237,23 @@ class TaskViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['post'])
     def compact(self, *args, **kwargs):
         return self.set_pending_action(pending_actions.COMPACT, *args, perms=('delete_project', ), **kwargs)
+
+    # Fork (UX-34): staff end a task held for them, after checking the job in Tapis (D11)
+    @action(detail=True, methods=['post'])
+    def staff_clear(self, request, pk=None, project_pk=None):
+        if not request.user.is_staff:
+            raise exceptions.PermissionDenied()
+        try:
+            task = self.queryset.get(pk=pk, project=project_pk)
+        except (ObjectDoesNotExist, ValidationError):
+            raise exceptions.NotFound()
+        if str(request.data.get('confirm', '')).lower() not in ('1', 'true', 'yes'):
+            return Response({'error': _("Confirm the clear: check the job in Tapis first.")},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if node_requests.staff_clear(task, request.user) is None:
+            return Response({'error': _("This task is not held, so there is nothing to clear.")},
+                            status=status.HTTP_409_CONFLICT)
+        return Response({'success': True})
 
     @action(detail=True, methods=['get'])
     def output(self, request, pk=None, project_pk=None):

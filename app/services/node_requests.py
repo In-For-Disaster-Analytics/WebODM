@@ -26,12 +26,19 @@ With ``WO_TASK_LIFECYCLE_V2`` on, for Tapis-backed tasks only (Fork UX-34, spec 
   the task with the reason; a refusal made before any submission that may succeed later (the
   concurrency limit) is tried again, at most ``WO_TASK_CREATE_MAX_ATTEMPTS`` times and at least
   ``WO_TASK_CREATE_RETRY_SECONDS`` apart; a connection failure fails the task at once; any other
-  failure may have left a job behind, so the task is held as UNCONFIRMED and never submitted again.
+  failure may have left a job behind, so the task is held as UNCONFIRMED
+  (``Task.create_unconfirmed_at``) and never submitted again. The hold is kept whatever the flag:
+  turning the flag off does not submit a held task.
 * A node outage (``outage_hold``) never clears the node task of a queued task and never fails a
   running one. A queued task is submitted again only when the node says its Tapis job does not
   exist. A poll that fails, or that gets an error answer, keeps the task as it is.
 * A restart that the node refuses for a ``rerun-from`` stage keeps the node task and its options
   (``hold_refused_restart``) instead of starting a full run.
+
+Staff clear (Fork UX-34, spec D11): ``staff_clear_reason`` says whether a task is held in a way
+only staff can end (a cancel not confirmed within the bound, an unconfirmed submission, a node
+that stopped answering); ``staff_clear`` ends it as CANCELED after staff checked Tapis, and writes
+a Django admin log entry. It never calls the node or Tapis.
 """
 import logging
 import time
@@ -527,8 +534,12 @@ def _wait_before_create_retry(task):
 
 
 def create_unconfirmed(task):
-    """Flag on, Tapis-backed task: True while its submission is held as UNCONFIRMED."""
-    if not (lifecycle_v2() and is_tapis_task(task)):
+    """
+    Tapis-backed task: True while its submission is held as UNCONFIRMED. Not gated on the flag:
+    only the flag-on create path sets the hold, and turning the flag off must not submit a task
+    whose first job may exist.
+    """
+    if not is_tapis_task(task):
         return False
     from app.services import tapis_jobs
     return tapis_jobs.is_create_unconfirmed(task)
@@ -687,3 +698,88 @@ def hold_refused_restart(task, error):
                                    'Restart from the beginning to rerun everything.')
                 % {'stage': stages[0], 'reason': str(error)})
     return True
+
+
+# -- staff clear (task lifecycle, D11) ------------------------------------------------------
+
+STAFF_CLEAR_CANCEL = 'cancel_not_confirmed'
+STAFF_CLEAR_SUBMISSION = 'submission_unconfirmed'
+STAFF_CLEAR_UNREACHABLE = 'node_unreachable'
+
+
+def staff_clear_reason(task):
+    """
+    Read-only. Why staff may clear this Tapis-backed task, or None:
+
+    * ``submission_unconfirmed``: the create got no usable answer (``create_unconfirmed_at``),
+      so a job may exist that WebODM has no id for;
+    * ``cancel_not_confirmed``: a cancel is pending and the bound has passed (``cancel_view``);
+    * ``node_unreachable``: a queued or running task whose node has not answered since
+      ``unreachable_since`` (an outage hold, or failed polls).
+
+    A finished, failed or canceled task, and a task being removed, has nothing to clear.
+    """
+    if not is_tapis_task(task) or task.status in _TERMINAL or task.pending_action == pending_actions.REMOVE:
+        return None
+    if task.create_unconfirmed_at is not None and not task.uuid:
+        return STAFF_CLEAR_SUBMISSION
+    view = cancel_view(task)
+    if view is not None and view['state'] == CANCEL_NOT_CONFIRMED:
+        return STAFF_CLEAR_CANCEL
+    if task.uuid and task.status in (status_codes.QUEUED, status_codes.RUNNING) and unreachable_since(task):
+        return STAFF_CLEAR_UNREACHABLE
+    return None
+
+
+def staff_clear(task, user):
+    """
+    Ends a held task as CANCELED, once staff have checked the job in Tapis (D11). Re-reads the
+    row under a lock and returns the reason it cleared, or None when there is nothing to clear.
+
+    The task gets status CANCELED and ``last_error`` "Canceled by staff. Check job <id> in Tapis."
+    (the job ID is stripped for users who may not see it). The submission hold and the attempt
+    counter are reset, so the user can restart it; ``cancel_requested_at`` is kept for the record.
+    A pending cancel, restart or resume is dropped. One Django admin log entry (``LogEntry``,
+    "Recent actions") records who cleared what (Q10).
+    """
+    from django.contrib.admin.models import LogEntry, CHANGE
+    from django.contrib.contenttypes.models import ContentType
+
+    with transaction.atomic():
+        row = type(task).objects.select_for_update(of=('self', )).select_related('processing_node').get(pk=task.pk)
+        reason = staff_clear_reason(row)
+        if reason is None:
+            return None
+        job_id = row.tapis_job_id
+        old_status = row.status
+        if job_id:
+            message = gettext('Canceled by staff. Check job %(id)s in Tapis.') % {'id': job_id}
+        else:
+            message = gettext('Canceled by staff.')
+        fields = {'status': status_codes.CANCELED, 'last_error': message, 'needs_tapis_login': False,
+                  'create_unconfirmed_at': None, 'create_attempts': None}
+        for name, value in fields.items():
+            setattr(row, name, value)
+        update = list(fields)
+        if row.pending_action is not None:
+            row.pending_action = None
+            update.append('pending_action')
+        row.save(update_fields=update)
+
+        LogEntry.objects.log_action(
+            user_id=user.pk,
+            content_type_id=ContentType.objects.get_for_model(type(row)).pk,
+            object_id=str(row.pk),
+            object_repr=str(row)[:200],
+            action_flag=CHANGE,
+            change_message="Staff clear ({}): status {} changed to canceled. Tapis job: {}.".format(
+                reason, old_status, job_id or "not known"))
+
+    for name in update:
+        setattr(task, name, getattr(row, name))
+    cache.delete(_outcome_key(task))
+    clear_unreachable(task)
+    cache.delete(_create_retry_key(task))
+    _create_retry_after.pop(task.pk, None)
+    logger.warning("{} was cleared by staff user {} ({})".format(task, user.pk, reason))
+    return reason

@@ -89,6 +89,17 @@ class CreateFailureTests(CreateCase):
             submit.assert_not_called()
         self.assertEqual(self.fresh(task).uuid, '')
 
+    def test_the_unconfirmed_hold_is_kept_with_the_flag_off(self):
+        task = self.new_task()
+        self.submit(task, side_effect=failure(CREATE_UNKNOWN))
+        with override_settings(WO_TASK_LIFECYCLE_V2=False):
+            submit = self.submit(self.fresh(task), return_value='new-uuid')
+            submit.assert_not_called()
+            Task.objects.filter(pk=task.pk).update(pending_action=pending_actions.RESTART)
+            submit = self.submit(self.fresh(task), return_value='new-uuid')
+            submit.assert_not_called()
+        self.assertEqual(self.fresh(task).uuid, '')
+
     def test_the_unconfirmed_hold_survives_a_cache_flush(self):
         task = self.new_task()
         self.submit(task, side_effect=failure(CREATE_UNKNOWN))

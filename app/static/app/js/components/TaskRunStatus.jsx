@@ -40,8 +40,7 @@ class TaskRunStatus extends React.Component {
     part: PropTypes.oneOf(['state', 'details']),
     // Not carried by the task JSON yet (the bound and the staff clear are built in WP8/WP12/WP14).
     // Until a field tells the row, callers leave these unset and the lines do not render.
-    cancelBoundExceeded: PropTypes.bool,   // "Could not confirm that the job stopped."
-    canceledByStaff: PropTypes.bool        // "Canceled by staff. Check job <id> in Tapis."
+    cancelBoundExceeded: PropTypes.bool    // "Could not confirm that the job stopped."
   };
 
   static defaultProps = { part: 'state' };
@@ -57,13 +56,10 @@ class TaskRunStatus extends React.Component {
 
   // The status line, or null when there is nothing to say (for example a live state while a
   // cancel is requested)
-  static stateText(task, { cancelBoundExceeded, canceledByStaff } = {}){
+  static stateText(task, { cancelBoundExceeded } = {}){
     if (!TaskRunStatus.isAvailable(task)) return null;
     const state = task.tapis_state;
     const raw = task.tapis_status;
-    const jobId = task.tapis_job_id;
-
-    if (canceledByStaff && jobId) return interpolate(_("Canceled by staff. Check job %(id)s in Tapis."), {id: jobId});
 
     // The last read failed: say what was last known, not a state that may have changed
     if (task.tapis_stale){

@@ -108,6 +108,19 @@ def add_tapis_fields(data, task):
     return data
 
 
+def add_staff_clear(data, task, request):
+    """Fork (UX-36): for staff only, `staff_clear` names why the task may be cleared
+    (submission_unconfirmed, cancel_not_confirmed or node_unreachable), or is None. Other users
+    never get the key. Read from the database and the cache, never from a node.
+    """
+    user = getattr(request, 'user', None)
+    if user is None or not user.is_authenticated or not user.is_staff:
+        return data
+    from app.services import node_requests
+    data['staff_clear'] = node_requests.staff_clear_reason(task)
+    return data
+
+
 def add_cancel_state(data, task, sees_ids):
     """Fork (UX-36): add the state of a pending cancel to a serialized task (read only).
 

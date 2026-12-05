@@ -168,7 +168,7 @@ class TaskListItem extends React.Component {
   // under the status.
   // Fork (UX-36): the Lonestar6 run state. Both render nothing unless the task JSON carries
   // `tapis_state`, so a row without the new fields is unchanged. `cancelBoundExceeded` comes
-  // from `cancel_state`; `canceledByStaff` is not wired (WP14).
+  // from `cancel_state`. A staff clear is shown through `last_error` ("Canceled by staff...").
   statusExtraLines(){
     const task = this.state.task;
     const cancelBoundExceeded = task.cancel_state === 'not_confirmed';
@@ -335,9 +335,9 @@ class TaskListItem extends React.Component {
 
         let url = `/api/projects/${this.state.task.project}/tasks/${this.state.task.id}/${action}/`;
         $.post(url,
-          {
+          Object.assign({
             uuid: this.state.task.uuid
-          }
+          }, options.data || {}) // Fork (UX-34): extra fields, such as the staff clear's confirm
         ).done(json => {
             if (json.success || json.id){
               this.refresh();
@@ -988,10 +988,19 @@ class TaskListItem extends React.Component {
     }
 
 
-    if (cancelable || this.props.hasPermission("delete")){
+    if (cancelable || this.props.hasPermission("delete") || task.staff_clear){
         taskActions.push(
             <li key="sep" role="separator" className="divider"></li>
         );
+    }
+
+    // Fork (UX-34, D11): staff only (the API sends `staff_clear` to staff alone), for a held task
+    if (task.staff_clear){
+        addTaskAction(_("Mark canceled (staff)"), "fa fa-user-shield", this.genActionApiCall("staff_clear", {
+            confirm: TaskCancel.staffClearConfirmText(task),
+            data: {confirm: "true"},
+            defaultError: _("Cannot clear task.")
+        }));
     }
 
     if (cancelable){

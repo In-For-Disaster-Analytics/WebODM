@@ -1500,9 +1500,15 @@ the workstream's issue on the fork.
   cached status marked stale, instead of failing the task. A refused `rerun-from` restart
   keeps the node task and the options and shows the reason. A restart, a resume and the
   outage resubmit clear `tapis_job_id`, `create_attempts` and `create_unconfirmed_at`.
-- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py), [app/services/node_requests.py](../../app/services/node_requests.py), [app/tests/test_task_cancel_lifecycle.py](../../app/tests/test_task_cancel_lifecycle.py), [app/tests/test_task_lifecycle_api.py](../../app/tests/test_task_lifecycle_api.py), [app/tests/test_task_create_and_outage.py](../../app/tests/test_task_create_and_outage.py)
+  The UNCONFIRMED hold is kept with the flag off. Staff clear (flag on or off): POST
+  `/api/projects/{project}/tasks/{task}/staff_clear/` with `confirm=true`, `is_staff` only,
+  ends a held task (unconfirmed submission, cancel not confirmed within the bound, node not
+  answering) as CANCELED with "Canceled by staff…", resets the hold and the attempts, sends
+  nothing to the node, and writes one Django admin log entry (`node_requests.staff_clear`).
+- **Source:** [app/models/task.py](../../app/models/task.py), [app/models/splat_run.py](../../app/models/splat_run.py), [app/migrations/0066_task_lifecycle.py](../../app/migrations/0066_task_lifecycle.py), [app/services/tapis_jobs.py](../../app/services/tapis_jobs.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py), [app/tests/test_tapis_jobs.py](../../app/tests/test_tapis_jobs.py), [app/tests/test_task_process_writes.py](../../app/tests/test_task_process_writes.py), [app/services/node_requests.py](../../app/services/node_requests.py), [app/tests/test_task_cancel_lifecycle.py](../../app/tests/test_task_cancel_lifecycle.py), [app/tests/test_task_lifecycle_api.py](../../app/tests/test_task_lifecycle_api.py), [app/tests/test_task_create_and_outage.py](../../app/tests/test_task_create_and_outage.py), [app/tests/test_task_staff_clear.py](../../app/tests/test_task_staff_clear.py)
 - **Upgrade checks:** Run `app.tests.test_task_lifecycle_schema`, `app.tests.test_tapis_jobs`,
-  `app.tests.test_task_process_writes` and `app.tests.test_task_create_and_outage`. When merging upstream's `process()`, every `self.save()`
+  `app.tests.test_task_process_writes`, `app.tests.test_task_create_and_outage` and
+  `app.tests.test_task_staff_clear`. When merging upstream's `process()`, every `self.save()`
   there must become a `save_worker_fields(...)` call again; a plain `save()` brings back lost cancels. The migration number may
   collide with upstream's at upgrade time; renumber per UPGRADE-01.
 - **Upgrade disposition:** Unreviewed.
@@ -1542,8 +1548,8 @@ the workstream's issue on the fork.
   `TaskListItem.jsx`: the two imports, `statusExtraLines()` and `statusSecondary()` (the UX-29
   hooks, now filled) and one `TaskNotices.statusChanged` call in `refresh()`, marked
   `Fork (UX-36)`. `TaskStatus.jsx`: a comment only. Server side, upstream `app/api/tasks.py`
-  (marked `Fork (UX-36)`): `TaskSerializer` excludes the columns `tapis_job_id` and
-  `create_attempts` and, only when `WO_TASK_LIFECYCLE_V2` is on and the user may change the
+  (marked `Fork (UX-36)`): `TaskSerializer` excludes the columns `tapis_job_id`,
+  `create_attempts` and `create_unconfirmed_at` and, only when `WO_TASK_LIFECYCLE_V2` is on and the user may change the
   project, `add_tapis_fields` (in the fork module `app/api/task_node_ids.py`) adds
   `tapis_job_id` (when stored) and, from the status cache, `tapis_status`, `tapis_status_at`,
   `tapis_queue`, `tapis_submitted_at`, `tapis_last_checked_at`, `tapis_state` and
@@ -1553,11 +1559,14 @@ the workstream's issue on the fork.
   failed or not_confirmed) and `cancel_reason` (node IDs removed for users who cannot see
   them) while a cancel is pending (`add_cancel_state`); the row then shows "Sign in to finish
   cancel" or "Cancel did not go through: <reason>. Retrying." instead of "Cancel requested",
-  and "Could not confirm that the job stopped." after the bound.
+  and "Could not confirm that the job stopped." after the bound. Staff (`is_staff`) also get
+  `staff_clear`, the reason a task is held for them or null (`add_staff_clear`), and the row's
+  menu then offers "Mark canceled (staff)" with a confirmation that asks them to check the job
+  in Tapis first (`TaskCancel.staffClearConfirmText`); the post sends `confirm`.
 - **Source:** [app/static/app/js/components/TaskRunStatus.jsx](../../app/static/app/js/components/TaskRunStatus.jsx), [app/static/app/js/classes/TaskNotices.js](../../app/static/app/js/classes/TaskNotices.js), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/components/tests/TaskRunStatus.test.jsx](../../app/static/app/js/components/tests/TaskRunStatus.test.jsx), [app/static/app/js/classes/tests/TaskNotices.test.js](../../app/static/app/js/classes/tests/TaskNotices.test.js), [app/api/task_node_ids.py](../../app/api/task_node_ids.py), [app/api/tasks.py](../../app/api/tasks.py), [app/tests/test_task_tapis_fields.py](../../app/tests/test_task_tapis_fields.py)
 - **Upgrade checks:** Run the Jest suites `TaskRunStatus`, `TaskNotices` and `TaskListItem`, and
-  `app.tests.test_task_tapis_fields`. Keep `tapis_job_id` and `create_attempts` in the
-  serializer's `exclude` when merging upstream's `TaskSerializer`.
+  `app.tests.test_task_tapis_fields`. Keep `tapis_job_id`, `create_attempts` and
+  `create_unconfirmed_at` in the serializer's `exclude` when merging upstream's `TaskSerializer`.
   If upstream rewrites the status area of `TaskListItem`, re-point the two methods and the one
   call.
 - **Upgrade disposition:** Unreviewed.
@@ -1603,3 +1612,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-34 adds cancel reconciliation and status polling behind the lifecycle flag (WP8); UX-32 exposes the raw `/info` answer.
 - 2026-12-04: UX-34 adds the REMOVE guard and the resume gate (WP13, WP11 API and UI); UX-36 adds the cancel state to the task API and the row.
 - 2026-12-04: UX-34 adds the create retry and unconfirmed hold, the outage hold and the refused-restart hold behind the lifecycle flag (WP9 to WP11), with the column `Task.create_unconfirmed_at`; UX-32 adds the retryable create class and `request_never_sent`.
+- 2026-12-04: UX-34 adds the staff clear (WP14) and keeps the UNCONFIRMED hold with the flag off; UX-36 adds the staff-only `staff_clear` field and the row's "Mark canceled (staff)"; UX-03's `TaskCancel` gains the staff confirmation text.

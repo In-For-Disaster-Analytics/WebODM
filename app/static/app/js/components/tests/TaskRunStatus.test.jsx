@@ -75,9 +75,8 @@ describe('<TaskRunStatus /> (fork UX-36)', () => {
     it('shows a final state', () => {
       expect(stateOf(Object.assign({ tapis_state: 'finished' }, cancel))).toMatch(/finished/);
     });
-    it('shows the bound and staff-clear texts only when told to', () => {
+    it('shows the bound text only when told to', () => {
       expect(TaskRunStatus.stateText(Object.assign({}, base, cancel), { cancelBoundExceeded: true })).toBe('Could not confirm that the job stopped.');
-      expect(TaskRunStatus.stateText(Object.assign({ tapis_job_id: 'job-9', tapis_state: 'cancelled' }, base, cancel), { canceledByStaff: true })).toBe('Canceled by staff. Check job job-9 in Tapis.');
       expect(stateOf(cancel)).toBe(null);
     });
   });

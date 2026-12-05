@@ -310,6 +310,41 @@ describe('<TaskListItem />', () => {
     });
   });
 
+  describe('staff clear (fork UX-34, D11)', () => {
+    const held = { status: 20, processing_node: 1, import_url: '', uuid: 'u1', options: [],
+                   cancel_requested_at: '2026-12-04T10:00:00Z', tapis_job_id: 'job-9' };
+    const menuItem = wrapper => wrapper.find('.dropdown-menu-right li').filterWhere(li => li.key() === 'Mark canceled (staff)');
+
+    it('is offered only when the API names a reason (staff only)', () => {
+      expect(menuItem(mount(held)).length).toBe(0);
+      expect(menuItem(mount(Object.assign({ staff_clear: null }, held))).length).toBe(0);
+      expect(menuItem(mount(Object.assign({ staff_clear: 'cancel_not_confirmed' }, held))).length).toBe(1);
+    });
+
+    it('is offered to staff who may not change the task, with its divider', () => {
+      const wrapper = mount(Object.assign({ staff_clear: 'node_unreachable' }, held), { hasPermission: () => false });
+      const keys = wrapper.find('.dropdown-menu-right li').map(li => li.key());
+      expect(keys).toContain('sep');
+      expect(keys).toContain('Mark canceled (staff)');
+    });
+
+    it('asks first, then posts the confirmation', () => {
+      global.$ = $;
+      const post = jest.spyOn($, 'post').mockImplementation(() => $.Deferred().promise());
+      const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+      const wrapper = mount(Object.assign({ staff_clear: 'cancel_not_confirmed' }, held));
+      menuItem(wrapper).find('a').simulate('click');
+      expect(confirm.mock.calls[0][0]).toMatch(/Check job job-9 in Tapis/);
+      expect(post).not.toHaveBeenCalled();
+
+      confirm.mockReturnValue(true);
+      menuItem(wrapper).find('a').simulate('click');
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0][0]).toMatch(/\/staff_clear\/$/);
+      expect(post.mock.calls[0][1]).toEqual({ uuid: 'u1', confirm: 'true' });
+    });
+  });
+
   describe('cancel state and resume gate (fork UX-34, UX-36)', () => {
     const running = { status: 20, processing_node: 1, import_url: '', options: [], cancel_requested_at: '2026-12-04T10:00:00Z' };
     const stateTask = { tapis_state: 'queued', tapis_status: 'QUEUED' };

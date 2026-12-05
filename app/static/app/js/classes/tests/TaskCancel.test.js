@@ -22,3 +22,30 @@ describe('TaskCancel.confirmText (fork UX-03, recover-10)', () => {
     expect(TaskCancel.confirmText({ status: null, options: tapis })).toMatch(/will not be sent/);
   });
 });
+
+describe('TaskCancel.staffClearConfirmText (fork UX-34, D11)', () => {
+  const originalInterpolate = window.interpolate;
+  beforeAll(() => {
+    window.interpolate = (text, params) => text.replace(/%\((\w+)\)s/g, (m, k) => params[k]);
+  });
+  afterAll(() => {
+    window.interpolate = originalInterpolate;
+  });
+
+  it('names the job and asks staff to check Tapis first', () => {
+    const text = TaskCancel.staffClearConfirmText({ staff_clear: 'cancel_not_confirmed', tapis_job_id: 'job-9' });
+    expect(text).toMatch(/^The cancel of this task was not confirmed\./);
+    expect(text).toMatch(/Check job job-9 in Tapis/);
+    expect(text).toMatch(/mark this task canceled\?/);
+  });
+
+  it('explains an unconfirmed submission without a job ID', () => {
+    const text = TaskCancel.staffClearConfirmText({ staff_clear: 'submission_unconfirmed', tapis_job_id: null });
+    expect(text).toMatch(/did not confirm that this task was submitted/);
+    expect(text).toMatch(/Check the task's job in Tapis/);
+  });
+
+  it('explains a node that stopped answering', () => {
+    expect(TaskCancel.staffClearConfirmText({ staff_clear: 'node_unreachable' })).toMatch(/has not answered/);
+  });
+});
