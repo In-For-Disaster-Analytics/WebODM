@@ -87,6 +87,11 @@
     </style>
     {% endcache %}
 
+    {# Fork (UX-49, STYLE-2): Theme-derived --wo-* tokens. Per request, outside the theme_css cache, so a fallback is never cached. #}
+    <style type="text/css">
+    {% include "app/wo_theme_tokens.css" %}
+    </style>
+
     {% is_desktop_mode as desktop_mode %}
     {% if desktop_mode %}
     <!-- Hide top nav bar -->

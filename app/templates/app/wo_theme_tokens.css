@@ -1,0 +1,13 @@
+{% load wo_tokens %}
+:root {
+    --wo-text: {% wo_theme_color "primary" %};
+    --wo-bg: {% wo_theme_color "secondary" %};
+    --wo-btn-primary: {% wo_theme_color "button_primary" %};
+    --wo-header-bg: {% wo_theme_color "header_background" %};
+    --wo-header-text: {% wo_theme_color "header_primary" %};
+    --wo-border: {% wo_theme_color "border" %};
+    --wo-panel: {% wo_theme_color "highlight" %};
+    --wo-notice-success: {% wo_theme_color "success" %};
+    --wo-notice-failed: {% wo_theme_color "failed" %};
+    --wo-dialog-warning: {% wo_theme_color "dialog_warning" %};
+}
