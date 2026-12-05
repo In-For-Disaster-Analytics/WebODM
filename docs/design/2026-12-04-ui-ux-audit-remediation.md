@@ -1591,6 +1591,19 @@ Deviations and choices made while building Release 1:
   - Still owed by Will: a development-queue task with the flag on; the signed-in user guide
     walk-through; a signed-in look at the changed screens.
 
+### 2026-12-05 · Release 3 issues
+
+- **Approved by Will (2026-12-05, "yes do both").** Release 3's workstream issues #76 to #81
+  are closed with a pointer to PR #85. The comments on #77, #78, #80 and #81 name their
+  follow-ups or deviation (the list above).
+- **#41 and #43 stay open, with a progress comment each.**
+  - #41: the Downloads panel and the missing-mesh note exist, but the task from the original
+    report has not been checked against them.
+  - #43: "What changed" compares versions in a group only. Tasks made with "Copy as new
+    task" and in-place reruns have no comparison view.
+- **This record waits.** It is on the local branch `ux/post-release-3` and is pushed with the
+  next change, not as a documentation-only PR.
+
 ## User feedback / decisions
 
 - 2026-12-04, Will: "I think we should build a plan to fix your audit."
