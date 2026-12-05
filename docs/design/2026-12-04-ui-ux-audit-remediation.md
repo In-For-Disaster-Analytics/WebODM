@@ -1500,6 +1500,42 @@ Deviations and choices made while building Release 1:
   one allocation in its splat configuration, and its node-size list does not report it.
   Naming it waits for a ClusterODX change.
 
+### 2026-12-05 · Release 3 integration (WS2.1 to WS2.5)
+
+- **All five WS2.x commits are on `ux/release-3`** (local, not pushed): WS2.4 `5a3a9324`,
+  WS2.5 `caa38f19`, WS2.1 `a562d0f7`, WS2.3 `f335518d`, WS2.2 `4a4f01b0`. Appendix A is
+  ticked when the Release 3 PR merges, as in Release 2.
+- **Tests on the integrated branch:** Jest 112 suites / 866 tests pass; the full browser
+  check run (`scripts/ux-audit/checks.py`, lifecycle flag on, fresh seed) has 391 passed and
+  0 failed.
+- **UX ids used:** WS2.1 UX-37 to UX-39 (UX-40 unused); WS2.2 UX-41 to UX-45; WS2.3 UX-46 to
+  UX-48. WS2.4 and WS2.5 changed fork-owned files only and needed no id. WS3.1 starts at UX-49.
+- **Audit harness fix (`9869df5b`).** Opening a node's page refreshes the node from its host,
+  which replaced the seeded Lonestar6 options and broke every later wizard check. The seed
+  adds an unreachable spare node, which researchers cannot see, for the node-page checks.
+- **WS2.2 deviation: Downloads sizes.** The workstream read sizes with HEAD requests. On this
+  server a HEAD is not cheap: the ZIP downloads (`all.zip`, tiles, textured model, 3D Tiles)
+  are zipped from a folder on every request, files under 100 MB are read into memory, and
+  gunicorn's sync worker still iterates (and for files sends) the body. The list now sizes
+  single files only, with a one-byte `Range` read (the total is in `Content-Range`), and
+  never requests a ZIP. A browser check enforces it.
+- **WS2.2 decisions for Will:** the terrain toggle's coverage pre-check is a client heuristic
+  (UTM zones 13–15); a real check needs a small API field. Sizes would be cheaper as an API
+  field, if an API change is ever allowed.
+- **WS2.3 notes:** Confirm on the CKAN dialog is gated on the client only (the server half
+  was out of scope); the gate copies the server's "record is ready" text. The rebuilt plugin
+  bundles (`ckan`, `upstream`, `embeddings`) were built in the audit container: rebuild and
+  re-check them at merge. `FormDialog` now has `role="dialog"`, which affects every form
+  dialog.
+- **WS2.1 choices:** the head of a version group is the newest completed version; a failed
+  create shows its error above the wizard, which stays open; the staged import button reads
+  "Choose settings and start".
+- **WS3.1** is built in `ux/r3-ws31` from `4a4f01b0`, in two phases: phase A (the Roboto
+  licence and page weight, the expected-differences list for Will, the `--fork-*` rename and
+  the non-visual token code); phase B (the visible changes and the look-regression pass) after
+  Will approves the list, as the WS3.1 spec requires. The rename also covers
+  `coreplugins/guidedgcp/public/workspace.css`, which WS2.4 added after the spec was written.
+
 ## User feedback / decisions
 
 - 2026-12-04, Will: "I think we should build a plan to fix your audit."
