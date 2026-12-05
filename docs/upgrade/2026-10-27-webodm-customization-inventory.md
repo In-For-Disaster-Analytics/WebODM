@@ -112,6 +112,7 @@ Navigation (stable IDs):
 - [UX-48 — One support address constant](#ux-48)
 - [UX-49 — Theme-derived `--wo-*` token block in the base template](#ux-49)
 - [UX-50 — Theme admin: contrast warning on save](#ux-50)
+- [UX-51 — A node that stopped reporting on a task](#ux-51)
 
 <a id="auth-01"></a>
 
@@ -1930,6 +1931,46 @@ the workstream's issue on the fork.
 - **Upgrade checks:** Run `app.tests.test_theme` (`TestThemeAdminWarning`) and
   `app.tests.test_theme_contrast`. If upstream adds its own `ThemeAdmin.save_model`, call
   `super()` first and keep the loop.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-51"></a>
+
+### UX-51 — A node that stopped reporting on a task
+
+- **State:** Present (2026-12-05, after the task lifecycle watch found a timed-out Lonestar6 job
+  shown as running for hours).
+- **What it does:** With `WO_TASK_LIFECYCLE_V2` on, for a queued or running task on a
+  Tapis-backed node:
+  - once the node has not reported on a task that has a node task for 10 minutes, the task's
+    editors get `node_silent_since` on the task API (detail and list) and the task row says
+    "Not reporting since <time>", with a longer text naming the support address; a task being
+    removed shows nothing;
+  - the task is then polled at most once a minute, and the failed poll is logged at most once
+    an hour (the first failure is logged at once); other connection errors, such as a restart
+    the node did not answer, are logged every time;
+  - a restart, a resume or a re-queue after an outage starts a new job, so it ends the silence
+    (`forget_job_status`), as a report from the node does;
+  - a FAILED answer for a task whose cancel is pending ends it as CANCELED, with "Canceled (the
+    job had already stopped with an error): <node error>", as a Tapis FAILED already did. The
+    node's last output is still added to the task console. Decided 2026-12-05 after review:
+    the owner asked for the cancel and the job had already stopped, so CANCELED with the error
+    text is kept over FAILED.
+  The task is still held, never failed, while the node does not report (UX-32, G4).
+- **Why:** ClusterODX answered "no task table entry" for a task whose worker it had removed, and
+  WebODM showed the task as running, with no sign to its owner and a log line every few seconds.
+  ClusterODX now fails such tasks (fork be19c23); this covers the hour before that and nodes that
+  do not.
+- **How:** Fork modules: `app/services/node_requests.py` (`silent_since`, `slow_silent_poll`,
+  `log_poll_failure`, `advance_cancel(node_failure=...)`), `app/api/task_node_ids.py`
+  (`add_node_silent_since`), `app/static/app/js/classes/TaskNodeRequests.js` (`nodeSilent`).
+  `poll_task_info` marks its connection errors `from_poll`, and `forget_job_status` clears the
+  silence. Upstream files: `app/models/task.py` (the `NodeConnectionError` handler, 1 line, and
+  the console line in the canceled-by-poll branch, 2 lines) and `app/api/tasks.py` (one import
+  and one call), each marked `Fork (UX-51)`.
+- **Source:** [app/services/node_requests.py](../../app/services/node_requests.py), [app/api/task_node_ids.py](../../app/api/task_node_ids.py), [app/api/tasks.py](../../app/api/tasks.py), [app/models/task.py](../../app/models/task.py), [app/static/app/js/classes/TaskNodeRequests.js](../../app/static/app/js/classes/TaskNodeRequests.js)
+- **Upgrade checks:** Run `app.tests.test_task_create_and_outage` (`SilentNodeTests`),
+  `app.tests.test_task_cancel_lifecycle`, `app.tests.test_task_tapis_fields`
+  (`TestNodeSilentSince`) and the Jest `TaskNodeRequests.test.js`.
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision

@@ -1621,12 +1621,26 @@ Deviations and choices made while building Release 1:
   task but the stuck one, no splat run), with backups `~/backups/*.pre-offline-fail-20261205-232156.json`.
   It does not reach the stuck task, whose route was already gone: it needs "Mark canceled
   (staff)".
-- **Next WebODM release (Will: "2 with next release"):**
-  - tell the task's owner when the node has stopped reporting a task (today only staff see
-    it, through the staff clear), and log it once, not every 5 seconds (~25,000 lines in 3.5 h);
+- **WebODM side, brought forward (Will, 2026-12-05: "go ahead wwith fix 2 then i'll reset";
+  first planned for the next release). UX-51, shipped with this record:**
+  - after 10 minutes in which the node has not reported on a queued or running task, its
+    editors get `node_silent_since` and the row says "Not reporting since <time>" (today only
+    staff could tell, through the staff clear);
+  - the task is then polled at most once a minute, and WebODM's warning is logged at most once
+    an hour (it was every tick, ~25,000 worker log lines in 3.5 h with the wrapper's own lines);
   - a FAILED answer for a task whose cancel is pending ends it as canceled: a cancel of a
     routed task goes to the worker and leaves no cancel state in ClusterODX, so the new
-    failure reaches a task the user was cancelling (QA review).
+    failure reaches a task the user was cancelling (QA review). The node's last output is
+    still added to the console;
+  - a restart, a resume or a re-queue after an outage ends the silence; a task with no node
+    task, or one being removed, never shows it; other connection errors are still logged
+    every time.
+  The task is still held, never failed, while the node does not report (G4). One QA review
+  of UX-51 (no blocker, three should-fix items, all fixed: the last three points above).
+  Kept after review: CANCELED, not FAILED, for a cancel that meets a failed job, because the
+  owner asked to stop it and the error text stays in the task's message and console. Not changed:
+  failure advice does not read ClusterODX's "most likely reached its time limit" as a time
+  limit, since it is a guess; with a usable token the task carries Tapis's own TIMEOUT text.
 - **Later, each needs a design:**
   - end a job once its last task has failed. The same task's first run (job 13dab7f5, 4 h on
     `vm-small`) failed after 7 minutes but its worker ran to the wall limit; the worker

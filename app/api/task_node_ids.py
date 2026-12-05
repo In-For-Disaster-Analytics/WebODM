@@ -22,6 +22,8 @@ TAPIS_STATUS_FIELDS = ('tapis_status', 'tapis_status_at', 'tapis_queue', 'tapis_
                        'tapis_last_checked_at', 'tapis_state', 'tapis_stale')
 TAPIS_FIELDS = (TAPIS_JOB_FIELD,) + TAPIS_STATUS_FIELDS
 HIDDEN_ORDERING_FIELDS = NODE_ID_FIELDS
+# Fork (UX-51): since when the node has not reported on a queued or running task
+NODE_SILENT_FIELD = 'node_silent_since'
 REMOVED = '[hidden]'
 
 
@@ -81,7 +83,7 @@ def hide_node_ids(data, task):
         data['resume_info'] = {k: v for k, v in resume_info.items() if k != 'checkpoint_uuid'}
     # Fork (UX-36): the Tapis job and status fields are never added for these users; remove
     # them should another path have added them.
-    for name in TAPIS_FIELDS:
+    for name in TAPIS_FIELDS + (NODE_SILENT_FIELD,):
         data.pop(name, None)
     if 'last_error' in data:
         data['last_error'] = strip_node_ids(data['last_error'], ids)
@@ -105,6 +107,19 @@ def add_tapis_fields(data, task):
                  'tapis_last_checked_at', 'tapis_state'):
         data[name] = entry.get(name)
     data['tapis_stale'] = bool(entry.get('stale'))
+    return data
+
+
+def add_node_silent_since(data, task):
+    """Fork (UX-51): add `node_silent_since` (ISO time) when the node has not reported on a
+    queued or running task for a while (see `node_requests.silent_since`); absent otherwise. For
+    users who pass `can_see_node_ids`, with the lifecycle flag on. Read from the cache, never
+    from a node.
+    """
+    from app.services import node_requests
+    since = node_requests.silent_since(task)
+    if since:
+        data[NODE_SILENT_FIELD] = since
     return data
 
 

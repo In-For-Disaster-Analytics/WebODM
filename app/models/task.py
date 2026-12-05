@@ -1149,6 +1149,8 @@ class Task(models.Model):
                     node_requests.clear_notice(self)  # Fork (UX-32)
                     if canceled:
                         # Fork (UX-34): the pending cancel ended the task (the job had stopped): record the run
+                        if info.output:
+                            self.console += "\n".join(info.output) + '\n'  # Fork (UX-51): keep the node's last output
                         tapis_job = self.lookup_tapis_job(jwt_token)
                         TaskRun.record_from(self, tapis_job=tapis_job)
                         self.log_terminal_state(tapis_job)
@@ -1257,7 +1259,8 @@ class Task(models.Model):
             # Fork (UX-32): the node declined a request: keep the status, leave a notice, try again at the next tick
             node_requests.note_declined(self, e, backoff=True)
         except NodeConnectionError as e:
-            logger.warning("{} connection/timeout error: {}. We'll try reprocessing at the next tick.".format(self, str(e)))
+            if node_requests.log_poll_failure(self, e):  # Fork (UX-51): failed polls once an hour while the node does not report
+                logger.warning("{} connection/timeout error: {}. We'll try reprocessing at the next tick.".format(self, str(e)))
         except TaskInterruptedException as e:
             # Task was interrupted during image resize / upload
             logger.warning("{} interrupted: {}".format(self, str(e)))

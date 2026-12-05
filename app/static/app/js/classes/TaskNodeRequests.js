@@ -1,5 +1,12 @@
 import { _, interpolate } from './gettext';
 import statusCodes from './StatusCodes';
+import { SUPPORT_EMAIL } from './Support';
+
+// Fork (UX-51): "Dec 5, 1:43 PM" in the viewer's locale; the raw value if it cannot be read
+const shortTime = iso => {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? String(iso) : d.toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+};
 
 // Fork (UX-32): what to say when a request to the processing node was not completed.
 // `short` is for the task row, `text` for the expanded task.
@@ -20,6 +27,13 @@ const notices = {
     text: task => task.cancel_reason ?
       interpolate(_("Cancel did not go through: %(reason)s. Retrying."), {reason: task.cancel_reason}) :
       _("Cancel requested. Lonestar6 has not confirmed that the job stopped. The cancel is sent again until it does.")
+  },
+  // Fork (UX-51): the node has not reported on this queued or running task for a while
+  // (task.node_silent_since, sent to the task's editors with the lifecycle flag on)
+  nodeSilent: {
+    short: task => interpolate(_("Not reporting since %(time)s"), {time: shortTime(task.node_silent_since)}),
+    text: task => interpolate(_("Lonestar6 has not reported on this task since %(time)s. The job may have ended, for example at its time limit. WebODM keeps checking. If this does not change, write to %(email)s."),
+                              {time: shortTime(task.node_silent_since), email: SUPPORT_EMAIL})
   },
   needsTapisLogin: {
     short: () => _("Needs Tapis login"),
@@ -53,6 +67,7 @@ export default {
                   task.cancel_state === 'failed' ? 'cancelFailed' : 'cancelNotConfirmed';
       list.push(pick(key, task));
     }
+    if (task.node_silent_since && ENDED.indexOf(task.status) === -1) list.push(pick('nodeSilent', task)); // Fork (UX-51)
     if (task.needs_tapis_login && task.status !== statusCodes.CANCELED) list.push(pick('needsTapisLogin'));
     if (task.node_notice && notices[task.node_notice]) list.push(pick(task.node_notice));
     return list;
