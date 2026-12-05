@@ -1876,7 +1876,7 @@ the workstream's issue on the fork.
 
 ### UX-49 — Theme-derived `--wo-*` token block in the base template
 
-- **State:** Present (Release 3, WS3.1 phase A).
+- **State:** Present (Release 3, WS3.1 phases A and B).
 - **What it does:** Every page that extends `app/base.html` gets one `:root` block of ten CSS
   custom properties taken from the Theme record: `--wo-text`, `--wo-bg`, `--wo-btn-primary`,
   `--wo-header-bg`, `--wo-header-text`, `--wo-border`, `--wo-panel`, `--wo-notice-success`,
@@ -1884,18 +1884,30 @@ the workstream's issue on the fork.
   value that is not a colour gives that field's model default; a missing `SETTINGS` or theme
   gives the model default and a logged warning. The fixed tokens (links, muted, danger,
   on-accent, focus, error, spacing and text scales, font) live in `fork.css`; no `--wo-*`
-  name is defined in both places. Nothing in phase A reads the Theme tokens yet, so the look
-  is unchanged.
+  name is defined in both places. Nothing reads the Theme tokens yet, so they change no look.
+  Phase B also loads Roboto as the body face (`fork.css` `body{font-family:var(--wo-font)}`,
+  Inter stays in the stack), turns `btn-danger` and `.theme-color-button-danger` to the fixed
+  `--wo-danger`, sets `btn-primary`, `btn-success` and `btn-danger` text to `--wo-on-accent`,
+  and makes `btn-secondary` an alias of the `btn-default` look. These all live in `fork.css`.
 - **Why:** Audit finding STYLE-2 (no shared style variables); spec
   `docs/design/2026-12-05-theme-tokens.md`.
 - **How:** Upstream file `app/templates/app/base.html`: one `<style>` with an `{% include %}`
   placed after the `{% endcache %}` of the `theme_css` block, not inside it, so a fallback
-  value is never cached; marked `Fork (UX-49, STYLE-2)`. Fork files: the tag
+  value is never cached; marked `Fork (UX-49, STYLE-2)`. Phase B adds to the same file, in the
+  `<head>` just before the `fork.css` link: a `<link rel="preload">` for
+  `fonts/Roboto-normal-400-latin.woff2`, a `<link>` for `fonts/Roboto.css`, and `?v=r3` on the
+  `fork.css`, `Roboto.css` and preload URLs (static files are not content-hashed, so a release
+  changes the number; the font URLs inside `Roboto.css` carry the same `?v=r3`). Fork files: the tag
   `app/templatetags/wo_tokens.py`, the template `app/templates/app/wo_theme_tokens.css`, the
   pure helpers `app/theme_contrast.py`, and the token block in `app/static/app/css/fork.css`.
   `theme.css` is untouched.
 - **Source:** [app/templates/app/base.html](../../app/templates/app/base.html), [app/templatetags/wo_tokens.py](../../app/templatetags/wo_tokens.py), [app/templates/app/wo_theme_tokens.css](../../app/templates/app/wo_theme_tokens.css), [app/theme_contrast.py](../../app/theme_contrast.py), [app/static/app/css/fork.css](../../app/static/app/css/fork.css), [app/tests/test_theme_render.py](../../app/tests/test_theme_render.py)
-- **Upgrade checks:** The include is still after the `theme_css` `{% endcache %}`; run
+- **Upgrade checks:** The include is still after the `theme_css` `{% endcache %}`; the Roboto
+  links and the `?v=` strings are still before `</head>` and `fork.css` is still last; the
+  Roboto and Inter licence texts (`Roboto-OFL.txt`, `Inter-OFL.txt`) still sit next to the
+  font files; bump `?v=` with each release that changes `fork.css` or the fonts; run
+  `scripts/ux-audit/looks.py snap` before and after and `looks.py diff` to compare against
+  the approved expected-differences list; run
   `app.tests.test_theme`, `app.tests.test_theme_render` and the Jest suite
   `ForkStylesheets` (one definition per token, every read defined, fallbacks, no `rem`).
 - **Upgrade disposition:** Unreviewed.
@@ -1969,3 +1981,4 @@ the workstream's issue on the fork.
 - 2026-12-05: Added UX-46 (share links: map view and CKAN record), UX-47 (publishing and plugin dialogs, with the `FormDialog` role) and UX-48 (one support address constant); extended UX-01 (SharePopup) and UX-25 (500 page) (WS2.3).
 - 2026-12-05: Added UX-41 to UX-45 and extended UX-06, UX-07 and UX-21 for map and 3D usability: keyboard layer panel and toggles, sidebar buttons in the 3D view, void-link buttons, one "Add data" menu, analysis toolbar, Downloads panel, scale bar, legend and snapshot contents (WS2.2).
 - 2026-12-05: Added UX-49 (Theme-derived `--wo-*` token block in `base.html`) and UX-50 (Theme admin contrast warning); `--fork-*` custom properties renamed to `--wo-*` (WS3.1 phase A).
+- 2026-12-05: UX-49 extended for WS3.1 phase B: Roboto body face, `?v=r3` cache-busting on the `fork.css` and Roboto links, `btn-danger` and `.theme-color-button-danger` on `--wo-danger`, `--wo-on-accent` button text, `btn-secondary` alias; Inter's OFL text added.
