@@ -132,6 +132,18 @@ class TestSplatRuns(BootTestCase):
         self.assertEqual(res.status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(SplatRun.objects.count(), 1)
 
+    def test_create_records_whether_the_run_becomes_active(self):
+        """WS1.7: make_active defaults to true; 0, false, no and off keep the shown version."""
+        for sent, expected in ((None, True), ('1', True), ('true', True), ('0', False), ('false', False),
+                               ('No', False), ('off', False), (False, False), (True, True)):
+            data = {} if sent is None else {'make_active': sent}
+            res = self.api.post(self.url(), data, format='json')
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED, sent)
+            self.assertEqual(res.data['run']['make_active'], expected, sent)
+            run = SplatRun.objects.get(pk=res.data['run']['id'])
+            self.assertEqual(run.make_active, expected, sent)
+            SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.CANCELED)
+
     def test_database_enforces_single_active_run(self):
         from django.db import IntegrityError, transaction
         self.make_run()
@@ -439,8 +451,8 @@ class TestSplatRuns(BootTestCase):
 
     # --- versions ----------------------------------------------------------
 
-    def import_version(self, content, job):
-        run = self.make_run(state=SplatRun.IMPORTING, tapis_job_uuid=job)
+    def import_version(self, content, job, **kwargs):
+        run = self.make_run(state=SplatRun.IMPORTING, tapis_job_uuid=job, **kwargs)
         self.write_result(run)
         with self.fake_convert(content):
             opensplat.import_run(str(run.id))
@@ -624,6 +636,48 @@ class TestSplatRuns(BootTestCase):
         self.assertEqual(res.data['failed_run']['id'], str(run.id))
         SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.CANCELED)
         self.assertIsNone(self.api.get(self.url("?active=1")).data['failed_run'])
+
+    def test_a_run_that_is_not_made_active_leaves_the_shown_version(self):
+        """WS1.7: make_active false keeps the active version and its model file."""
+        first = self.import_version(b'one', 'job-1')
+        second = self.import_version(b'two', 'job-2', make_active=False)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.active_splat_run_id, first.id)
+        self.assertEqual(self.active_model(), b'one')
+        with open(self.task.assets_path(second.model_path), 'rb') as f:
+            self.assertEqual(f.read(), b'two')
+        by_id = {r['id']: r for r in self.api.get(self.url()).data['runs']}
+        self.assertFalse(by_id[str(second.id)]['is_active_model'])
+        self.assertTrue(by_id[str(second.id)]['has_model'])
+        # The size counts the new version's file
+        sizes = Task.objects.get(pk=self.task.pk).size
+        self.assertGreater(sizes, 0)
+        # It can still be shown later
+        opensplat.activate_run(second)
+        self.assertEqual(self.active_model(), b'two')
+
+    def test_a_task_with_no_shown_version_shows_the_new_one_anyway(self):
+        run = self.import_version(b'one', 'job-1', make_active=False)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.active_splat_run_id, run.id)
+        self.assertEqual(self.active_model(), b'one')
+
+    def test_retention_preview_when_the_shown_version_is_kept(self):
+        """WS1.7: the kept-active preview names exactly what such an import removes."""
+        runs = [self.import_version(str(i).encode(), 'job-{}'.format(i)) for i in range(6)]
+        opensplat.activate_run(SplatRun.objects.get(pk=runs[0].id))  # the oldest is shown
+        data = self.api.get(self.url()).data
+        # Becoming active: the shown version stops being exempt, and as the oldest it goes.
+        self.assertEqual(data['would_remove'], [str(runs[0].id)])
+        # Kept active: it stays exempt and the new run takes a slot, so the next oldest goes.
+        predicted = data['would_remove_kept_active']
+        self.assertEqual(predicted, [str(runs[1].id)])
+        self.import_version(b'new', 'job-new', make_active=False)
+        removed = [str(r.id) for r in runs if SplatRun.objects.get(pk=r.id).state == SplatRun.REMOVED]
+        self.assertEqual(removed, predicted)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.active_splat_run_id, runs[0].id)
+        self.assertEqual(self.active_model(), b'0')
 
     def test_retention_preview_names_exactly_what_the_next_import_removes(self):
         runs = [self.import_version(str(i).encode(), 'job-{}'.format(i)) for i in range(7)]

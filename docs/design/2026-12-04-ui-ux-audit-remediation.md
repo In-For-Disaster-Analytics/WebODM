@@ -1404,6 +1404,12 @@ Deviations and choices made while building Release 1:
   text (#996F0A, 4.53) and grey (#707070, 4.50 on light grey) fail or sit at the limit, so
   the fork keeps its own. The production Theme change is #3498DB → #3D6ACC. Release 3
   (WS3.1) aims to match TACC's portals: Roboto, TACC buttons, possibly its icon set.
+- **Active version choice (WS1.7, view-5).** The Train tab has a checkbox, "Show the new
+  version in the 3D view when it is ready", checked by default and offered only when a
+  version is already shown. Unchecked, the finished run becomes a version without
+  replacing the shown one; the notice before Train then names what that run removes
+  (the shown version stays exempt, so the new run takes one of the 5 slots). Uses
+  `SplatRun.make_active` from migration 0066; lifecycle spec D-y.
 - **User guide (WS1.9).** Approved: a new public repo `In-For-Disaster-Analytics/WEBODM_USERGUIDE`
   (MkDocs, built-in theme, `gh-pages` branch, like `DYNAMO_USERGUIDE`), published with the
   Release 2 deploy.

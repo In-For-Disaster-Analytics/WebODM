@@ -285,6 +285,8 @@ class TaskSplatsRuns(TaskNestedView):
             'max_pinned': opensplat.MAX_PINNED,
             'keep_versions': opensplat.KEEP_VERSIONS,
             'would_remove': [str(run_id) for run_id in opensplat.retention_preview(task)],
+            # WS1.7: what the next run removes when it leaves the current version active
+            'would_remove_kept_active': [str(run_id) for run_id in opensplat.retention_preview(task, make_active=False)],
             'runs': [opensplat.run_status(r, r.user_id == request.user.id, active_id, with_output=True) for r in task.splat_runs.all()[:50]],
             'run': opensplat.run_status(run, run.user_id == request.user.id, active_id) if run else None
         }, status=status.HTTP_200_OK)

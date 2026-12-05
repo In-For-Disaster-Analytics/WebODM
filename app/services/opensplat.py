@@ -249,8 +249,9 @@ def adopt_legacy_model(task):
 
 def finalize_model(run, state_from=SplatRun.IMPORTING):
     """
-    The run's converted model is at run_model_relpath(run): record it, mark the run READY and make
-    it the task's active version, in one transaction under the task lock.
+    The run's converted model is at run_model_relpath(run): record it and mark the run READY, in one
+    transaction under the task lock. It becomes the task's active version unless the user asked to
+    keep the current one (`make_active` false, WS1.7); a task with no active version always shows it.
     """
     with transaction.atomic():
         task = _locked_task(run.task_id)
@@ -262,7 +263,8 @@ def finalize_model(run, state_from=SplatRun.IMPORTING):
                         model_bytes=_file_size(task.assets_path(relpath))):
             raise OpenSplatError(_("This run is no longer being imported."))
         run.refresh_from_db()
-        _point_task_at(task, run)
+        if run.make_active or task.active_splat_run_id is None:
+            _point_task_at(task, run)
     _refresh_task_size(task)
     return run
 
@@ -402,13 +404,18 @@ def _retention_candidates(task, active_id):
         .exclude(backend=SplatRun.UPLOAD_BACKEND).exclude(pk=active_id).order_by('-created_at')
 
 
-def retention_preview(task, keep=KEEP_VERSIONS):
+def retention_preview(task, keep=KEEP_VERSIONS, make_active=True):
     """
-    The runs a new run would remove once it is imported. A finished run becomes the active version
-    (finalize_model), so the version that is active now stops being exempt and competes with the
-    others for the `keep` newest slots. Returns the run ids, newest first; read-only.
+    The runs a new run would remove once it is imported. Returns the run ids, newest first; read-only.
+
+    A run that becomes the active version (finalize_model) is exempt itself, so the version that is
+    active now stops being exempt and competes with the others for the `keep` newest slots. A run
+    that leaves the current version active (`make_active` false, WS1.7) is itself the newest
+    candidate: the active version stays exempt and the others compete for `keep - 1` slots.
     """
-    return [run.id for run in _retention_candidates(task, None)[keep:]]
+    if make_active or task.active_splat_run_id is None:
+        return [run.id for run in _retention_candidates(task, None)[keep:]]
+    return [run.id for run in _retention_candidates(task, task.active_splat_run_id)[max(keep - 1, 0):]]
 
 
 def apply_retention(task, keep=KEEP_VERSIONS):
@@ -862,6 +869,14 @@ def node_sizes(user):
     return node_profiles(user)
 
 
+def wants_active(data):
+    """WS1.7: a new run becomes the active version unless the request says otherwise (0, false, no)."""
+    value = (data or {}).get('make_active', True)
+    if isinstance(value, str):
+        return value.strip().lower() not in ('0', 'false', 'no', 'off')
+    return bool(value)
+
+
 def create_run(task, user, data):
     """
     Create a run (at most one active per task) and queue it for staging
@@ -887,7 +902,8 @@ def create_run(task, user, data):
             raise ActiveRunExists(_("This task already has a training run in progress."))
         run = SplatRun.objects.create(task=task, user=user, settings=run_settings,
             preset=preset_for(run_settings, (data or {}).get('preset')),
-            backend=settings.OPENSPLAT_BACKEND, backend_profile=profile)
+            backend=settings.OPENSPLAT_BACKEND, backend_profile=profile,
+            make_active=wants_active(data))
 
     stage_splat_run.delay(str(run.id))
     return run
@@ -1176,6 +1192,7 @@ def run_status(run, is_owner, active_run_id=None, with_output=False):
         'model_path': run.model_path if run.has_model else None,
         'model_bytes': run.model_bytes if run.has_model else 0,
         'is_active_model': run.has_model and run.id == active_run_id,
+        'make_active': run.make_active,
         'pinned': run.pinned,
         # An in-progress run only advances while its owner's Tapis session is valid (the reconciler
         # and ClusterODX both act with that token). Telling the owner beats a run that sits
