@@ -82,16 +82,21 @@ def shot(page, name, full=False, selector=None, out=OUT):
     return path
 
 
-def axe(page, name, context=None, out=OUT):
-    """Run axe-core on the page (or a CSS context) and save the violations."""
-    os.makedirs(out, exist_ok=True)
+def axe_scan(page, context=None):
+    """Run axe-core on the page (or a CSS context); returns the violations."""
     with open(AXE_PATH) as f:
         page.evaluate(f.read())
-    result = page.evaluate("""async (ctx) => {
+    return page.evaluate("""async (ctx) => {
         const r = await axe.run(ctx || document, {resultTypes: ['violations']});
         return r.violations.map(v => ({id: v.id, impact: v.impact, help: v.help, count: v.nodes.length,
             samples: v.nodes.slice(0, 4).map(n => ({target: n.target.join(' '), summary: (n.failureSummary || '').slice(0, 300)}))}));
     }""", context)
+
+
+def axe(page, name, context=None, out=OUT):
+    """Run axe-core on the page (or a CSS context) and save the violations."""
+    os.makedirs(out, exist_ok=True)
+    result = axe_scan(page, context)
     with open(os.path.join(out, 'axe-' + name + '.json'), 'w') as f:
         json.dump(result, f, indent=1)
     print('axe', name, [(v['id'], v['impact'], v['count']) for v in result])
