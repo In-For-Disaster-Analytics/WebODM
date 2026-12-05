@@ -66,8 +66,13 @@ export const classify = (task, lines = []) => {
   const texts = lines.filter(l => typeof l === 'string').concat(lastError ? [lastError] : []);
 
   if (HpcAccess.errorLooksLikeMissingCredential(lastError)) return CLASS.CREDENTIALS;
-  if (matchesAny(MEMORY_PATTERNS, texts)) return CLASS.MEMORY;
+  // A time limit is named precisely, while a process the scheduler stops for time can also print
+  // "Killed": the time-limit wording wins, and the task's own error before the console tail.
+  const lastErrors = lastError ? [lastError] : [];
+  if (matchesAny(TIME_LIMIT_PATTERNS, lastErrors)) return CLASS.TIME_LIMIT;
+  if (matchesAny(MEMORY_PATTERNS, lastErrors)) return CLASS.MEMORY;
   if (matchesAny(TIME_LIMIT_PATTERNS, texts)) return CLASS.TIME_LIMIT;
+  if (matchesAny(MEMORY_PATTERNS, texts)) return CLASS.MEMORY;
   if (matchesAny(ALLOCATION_PATTERNS, texts)) return CLASS.ALLOCATION;
   if (matchesAny(DATASET_PATTERNS, texts)) return CLASS.DATASET;
   if (matchesAny(OLD_CPU_PATTERNS, texts)) return CLASS.OLD_CPU;
@@ -76,9 +81,40 @@ export const classify = (task, lines = []) => {
   return CLASS.UNKNOWN;
 };
 
+// The Lonestar6 queue a task asked for (its tapis-queue option), or ''.
+export const queueOf = task => {
+  const option = (Array.isArray(task.options) ? task.options : []).find(o => o && o.name === 'tapis-queue');
+  return option && typeof option.value === 'string' ? option.value : '';
+};
+
+// Lonestar6 steps that depend on the queue the task ran on; null when the queue is not known.
+const memoryStepFor = queue => {
+  const ran = queue ? HpcQueueCatalog.lookup(queue) : null;
+  const normal = HpcQueueCatalog.lookup('normal');
+  if (!ran || !normal || !ran.memoryGB) return null;
+  if (ran.memoryGB < normal.memoryGB){
+    return interpolate(_("Edit the task and, in the Compute step, choose the normal queue: its nodes have %(full)s GB of memory, against %(small)s GB on %(queue)s. Then restart it."),
+      {full: normal.memoryGB, small: ran.memoryGB, queue});
+  }
+  return interpolate(_("It already ran on a node with %(memory)s GB of memory, the most Lonestar6 offers for this work. Edit the task to lower the quality or use fewer or smaller images, then restart it."),
+    {memory: ran.memoryGB});
+};
+const timeLimitStepFor = queue => {
+  const ran = queue ? HpcQueueCatalog.lookup(queue) : null;
+  const normal = HpcQueueCatalog.lookup('normal');
+  if (!ran || !normal || !ran.maxMinutes) return null;
+  if (ran.maxMinutes < normal.maxMinutes){
+    return interpolate(_("Edit the task and choose the normal queue, which allows jobs of up to %(hours)s hours instead of %(short)s on %(queue)s, then restart it."),
+      {hours: Math.round(normal.maxMinutes / 60), short: Math.round(ran.maxMinutes / 60), queue});
+  }
+  return interpolate(_("Edit the task and ask for more run time, up to %(hours)s hours on the %(queue)s queue. If it already had the most, lower the quality or use fewer or smaller images. Then restart it."),
+    {hours: Math.round(ran.maxMinutes / 60), queue});
+};
+
 // Advice for one failure class: { key, summary, step, links: [{href, label}] }.
 // `onLs6` picks the Lonestar6 wording; otherwise the advice names generic local remedies.
-export const adviceFor = (key, { onLs6 = false, optionsDocsLink = '' } = {}) => {
+// `queue` (Lonestar6 only) is the queue the task ran on, so the step fits it.
+export const adviceFor = (key, { onLs6 = false, optionsDocsLink = '', queue = '' } = {}) => {
   switch (key){
     case CLASS.CREDENTIALS:
       return {
@@ -92,7 +128,7 @@ export const adviceFor = (key, { onLs6 = false, optionsDocsLink = '' } = {}) => 
         key,
         summary: _("The processing node ran out of memory."),
         // The Compute step has no memory setting: the queue decides the node, and with it the memory.
-        step: interpolate(_("Edit the task and, in the Compute step, choose the normal queue: its nodes have %(full)s GB of memory, against %(small)s GB on vm-small. Then restart it. If it already ran on normal, lower the quality or use fewer or smaller images."), {
+        step: memoryStepFor(queue) || interpolate(_("Edit the task and, in the Compute step, choose the normal queue: its nodes have %(full)s GB of memory, against %(small)s GB on vm-small. Then restart it. If it already ran on normal, lower the quality or use fewer or smaller images."), {
           full: HpcQueueCatalog.lookup('normal').memoryGB, small: HpcQueueCatalog.lookup('vm-small').memoryGB
         }),
         links: [{href: LS6_DOCS_URL, label: _("Lonestar6 nodes and limits")}]
@@ -106,7 +142,7 @@ export const adviceFor = (key, { onLs6 = false, optionsDocsLink = '' } = {}) => 
       return onLs6 ? {
         key,
         summary: _("The job reached its run time limit before processing finished."),
-        step: _("Edit the task and ask for more run time, or choose the normal queue, which allows longer jobs, then restart it."),
+        step: timeLimitStepFor(queue) || _("Edit the task and ask for more run time, or choose the normal queue, which allows longer jobs, then restart it."),
         links: [{href: LS6_DOCS_URL, label: _("Lonestar6 queues and limits")}]
       } : {
         key,
@@ -160,7 +196,7 @@ export const adviceFor = (key, { onLs6 = false, optionsDocsLink = '' } = {}) => 
 };
 
 export const adviceForTask = (task, lines, optionsDocsLink = '') =>
-  adviceFor(classify(task, lines), {onLs6: TaskCancel.runsOnLonestar6(task), optionsDocsLink});
+  adviceFor(classify(task, lines), {onLs6: TaskCancel.runsOnLonestar6(task), optionsDocsLink, queue: queueOf(task)});
 
 // The raw error text: last_error plus, when the class has patterns, the console lines that
 // matched (at most 5), else the last 5 console lines. Capped so the Copy text stays short.
@@ -182,7 +218,11 @@ export const copyText = (task, advice, details) => [
   `Error: ${details || '(no error text recorded)'}`
 ].join('\n');
 
-export const mailtoHref = (task, text) =>
-  `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('WebODM task ' + task.id + ' failed')}&body=${encodeURIComponent(text)}`;
+// Some mail clients cut a long mailto link, so the body is capped; Copy keeps the full text.
+const MAILTO_BODY_CHARS = 800;
+export const mailtoHref = (task, text) => {
+  const body = text.length > MAILTO_BODY_CHARS ? text.slice(0, MAILTO_BODY_CHARS) + '\n…' : text;
+  return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('WebODM task ' + task.id + ' failed')}&body=${encodeURIComponent(body)}`;
+};
 
 export { CLASS };

@@ -25,7 +25,7 @@ export function texturedModelMissingLabel(){
 }
 
 export function texturedModelMissingTitle(){
-  return _("This task did not produce a textured model. Tasks processed in split-merge mode don't produce one.");
+  return _("This task did not produce a textured model, for example because it was processed in split-merge mode.");
 }
 
 // A notice for a link that asks for a view this task cannot show ("" when nothing is missing).

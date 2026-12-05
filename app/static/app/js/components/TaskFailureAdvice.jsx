@@ -30,30 +30,43 @@ class TaskFailureAdvice extends React.Component {
   }
 
   componentWillUnmount(){
+    this.unmounted = true;
     if (this.request && this.request.abort) this.request.abort();
     clearTimeout(this.copyTimeout);
   }
 
-  copy = text => {
-    if (navigator.clipboard !== undefined){
-      navigator.clipboard.writeText(text);
-    }else{
-      // navigator.clipboard is only available in secure contexts (HTTPS)
-      const el = document.createElement('textarea');
-      el.value = text;
-      el.style.position = 'fixed';
-      el.style.opacity = '0';
-      document.body.appendChild(el);
-      el.select();
-      try{
-        document.execCommand('copy');
-      }finally{
-        document.body.removeChild(el);
-      }
+  // A copy through a hidden textarea; true when the browser says it copied
+  copyWithTextarea = text => {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    try{
+      return document.execCommand('copy');
+    }catch(e){
+      return false;
+    }finally{
+      document.body.removeChild(el);
     }
+  }
+
+  // "Copied" only once the copy is known to have worked
+  copied = () => {
+    if (this.unmounted) return;
     this.setState({copied: true});
     clearTimeout(this.copyTimeout);
     this.copyTimeout = setTimeout(() => this.setState({copied: false}), 2000);
+  }
+
+  copy = text => {
+    // navigator.clipboard is only available in secure contexts (HTTPS), and the browser may refuse it
+    if (navigator.clipboard !== undefined && typeof navigator.clipboard.writeText === 'function'){
+      navigator.clipboard.writeText(text).then(this.copied, () => { if (this.copyWithTextarea(text)) this.copied(); });
+    }else if (this.copyWithTextarea(text)){
+      this.copied();
+    }
   }
 
   render(){

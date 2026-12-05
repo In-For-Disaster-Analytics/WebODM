@@ -41,6 +41,16 @@ describe('FailureAdvice.classify (fork UX-03, recover-1/2/11)', () => {
   });
 });
 
+describe('FailureAdvice.classify: time limit against memory', () => {
+  it('a job stopped for time that printed Killed is a time limit', () => {
+    expect(classify(task({ last_error: 'JOB 1 CANCELLED AT 2026-12-04 DUE TO TIME LIMIT' }), ['Killed'])).toBe(CLASS.TIME_LIMIT);
+    expect(classify(task(), ['Killed', 'slurmstepd: error: JOB 1 CANCELLED DUE TO TIME LIMIT'])).toBe(CLASS.TIME_LIMIT);
+  });
+  it('the task\'s own error wins over the console tail', () => {
+    expect(classify(task({ last_error: 'Job state OUT_OF_MEMORY' }), ['Job state TIMEOUT'])).toBe(CLASS.MEMORY);
+  });
+});
+
 describe('FailureAdvice.adviceFor', () => {
   it('sends out-of-memory on Lonestar6 to the normal queue, with each queue\'s memory', () => {
     const plain = global.interpolate;
@@ -77,8 +87,33 @@ describe('FailureAdvice.adviceFor', () => {
     expect(adviceFor(CLASS.EXIT_CODE_ONE).links).toEqual([]);
   });
   it('picks the Lonestar6 wording from the task options', () => {
-    expect(adviceForTask(task({ options: tapis }), ['Killed']).step).toMatch(/normal queue/);
+    const small = [{ name: 'tapis-queue', value: 'vm-small' }];
+    expect(adviceForTask(task({ options: small }), ['Killed']).step).toMatch(/normal queue/);
     expect(adviceForTask(task(), ['Killed']).step).not.toMatch(/normal queue/);
+  });
+
+  describe('fits the Lonestar6 step to the queue the task ran on', () => {
+    const plain = global.interpolate;
+    beforeEach(() => { global.interpolate = window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m)); });
+    afterEach(() => { global.interpolate = window.interpolate = plain; });
+    const step = (key, queue) => adviceFor(key, { onLs6: true, queue }).step;
+
+    it('out of memory: a small node goes to normal; a full node lowers the work', () => {
+      expect(step(CLASS.MEMORY, 'vm-small')).toMatch(/choose the normal queue: its nodes have 256 GB of memory, against 29 GB on vm-small/);
+      for (const queue of ['normal', 'development']){
+        expect(step(CLASS.MEMORY, queue)).toMatch(/already ran on a node with 256 GB/);
+        expect(step(CLASS.MEMORY, queue)).not.toMatch(/choose the normal queue/);
+      }
+    });
+    it('time limit: development goes to normal; a 48-hour queue asks for more time first', () => {
+      expect(step(CLASS.TIME_LIMIT, 'development')).toMatch(/normal queue, which allows jobs of up to 48 hours instead of 2 on development/);
+      expect(step(CLASS.TIME_LIMIT, 'normal')).toMatch(/up to 48 hours on the normal queue/);
+      expect(step(CLASS.TIME_LIMIT, 'vm-small')).toMatch(/up to 48 hours on the vm-small queue/);
+    });
+    it('an unknown or missing queue keeps the general step', () => {
+      expect(step(CLASS.MEMORY, 'gpu-a100')).toMatch(/If it already ran on normal/);
+      expect(step(CLASS.TIME_LIMIT, '')).toMatch(/more run time, or choose the normal queue/);
+    });
   });
   it('has no user guide link until the guide exists', () => {
     expect(USER_GUIDE_FAILURES_URL).toBe('');
@@ -110,6 +145,9 @@ describe('FailureAdvice error details and Copy text', () => {
     expect(copyText(task(), adviceFor(CLASS.UNKNOWN), '')).toContain('(no error text recorded)');
   });
   it('the email goes to TACC support with the task id and text', () => {
+    const long = decodeURIComponent(mailtoHref(task(), 'x'.repeat(5000)).split('&body=')[1]);
+    expect(long.length).toBeLessThan(820);
+    expect(long.endsWith('…')).toBe(true);
     const href = mailtoHref(task(), 'a b');
     expect(href.startsWith('mailto:' + SUPPORT_EMAIL + '?subject=')).toBe(true);
     expect(href).toContain('WebODM%20task%2042%20failed');

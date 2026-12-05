@@ -45,13 +45,30 @@ describe('<TaskFailureAdvice /> (fork UX-03, WS1.2)', () => {
 
   it('Copy puts the summary, next step and error on the clipboard', () => {
     mockTail(['Killed']);
-    const writeText = jest.fn();
+    const writeText = jest.fn(() => Promise.resolve());
     Object.defineProperty(global.navigator, 'clipboard', { value: { writeText }, configurable: true });
     const w = shallow(<TaskFailureAdvice task={task} />);
     w.find('button.failure-copy').simulate('click');
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText.mock.calls[0][0]).toMatch(/Summary: .*ran out of memory[\s\S]*Error: Process exited with code 1\nKilled/);
     delete global.navigator.clipboard;
+    return Promise.resolve().then(() => expect(w.state('copied')).toBe(true));
+  });
+
+  it('does not say Copied when the browser refuses the copy', () => {
+    mockTail(['Killed']);
+    const writeText = jest.fn(() => Promise.reject(new Error('denied')));
+    Object.defineProperty(global.navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const realExec = document.execCommand;
+    document.execCommand = jest.fn(() => false);
+    const w = shallow(<TaskFailureAdvice task={task} />);
+    w.find('button.failure-copy').simulate('click');
+    delete global.navigator.clipboard;
+    return new Promise(r => setTimeout(r, 0)).then(() => {
+      expect(document.execCommand).toHaveBeenCalledWith('copy');
+      expect(w.state('copied')).toBe(false);
+      document.execCommand = realExec;
+    });
   });
 
   it('shows the generic advice and the options link for a bare exit code 1', () => {
