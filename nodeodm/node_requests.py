@@ -26,6 +26,9 @@ SERVICE_HEADER = 'X-ODX-Service'
 # for the output and remove routes).
 UNKNOWN_TASK_MARKERS = ('no task table entry', 'invalid route')
 
+# Fork (UX-34, lifecycle §F): the resume check's reason when the node refused the token.
+RESUME_SIGNIN_REQUIRED = 'signin_required'
+
 
 class NodeAuthRefused(Exception):
     """The node declined a request for a task (HTTP 401, 403, or a 404 that is not an unknown-task answer)."""

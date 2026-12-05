@@ -371,6 +371,14 @@ class TestNodeResumeClient(VersionTestCase):
         with patch("nodeodm.models.requests.get", side_effect=Exception("boom")):
             self.assertIsNone(node.get_task_resume_info(NODE_UUID))
 
+    def test_get_resume_info_names_a_refused_sign_in(self):
+        """Fork (UX-34, §F): 401/403 from a Tapis node is a sign-in problem, not a checkpoint one."""
+        for code in (401, 403):
+            with patch("nodeodm.models.requests.get", return_value=self.Response(code, {"error": "auth_required"})):
+                self.assertEqual(self.make_node().get_task_resume_info(NODE_UUID, "jwt"),
+                                 {"resumable": False, "reason": "signin_required"}, code)
+                self.assertIsNone(self.make_node(tapis=False).get_task_resume_info(NODE_UUID, "jwt"), code)
+
     def test_resume_task_posts_and_raises_node_message(self):
         node = self.make_node()
         with patch("nodeodm.models.requests.post", return_value=self.Response(200, {"uuid": NEW_UUID})) as post:

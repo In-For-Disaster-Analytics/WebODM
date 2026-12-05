@@ -222,6 +222,27 @@ class ResumeGateTests(ApiCase):
             cache.clear()
             self.assertIs(self.client_for(self.owner).get(self.url(self.task, 'resume')).data['gated'], False)
 
+    @override_settings(WO_TASK_LIFECYCLE_V2=True)
+    def test_a_refused_sign_in_asks_to_sign_in_and_does_not_gate(self):
+        """§F: after token rotation the check can refuse a valid owner; that is not 'not resumable'."""
+        refused = {'resumable': False, 'reason': 'signin_required'}
+        with self.lookup(return_value=refused) as lookup:
+            data = self.client_for(self.owner).get(self.url(self.task, 'resume')).data
+            self.assertEqual((data['reason'], data['gated']), ('signin_required', False))
+            # Not cached: the next check (after signing in again) asks the node
+            self.client_for(self.owner).get(self.url(self.task, 'resume'))
+            self.assertEqual(lookup.call_count, 2)
+            res, delay = self.post(self.task, 'resume', rerun_from='odm_dem')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        delay.assert_called_once()
+        with self.lookup(return_value={'resumable': True}):
+            self.assertIs(self.client_for(self.owner).get(self.url(self.task, 'resume')).data['resumable'], True)
+
+    def test_a_refused_sign_in_reads_as_before_with_the_flag_off(self):
+        with self.lookup(return_value={'resumable': False, 'reason': 'signin_required'}):
+            data = self.client_for(self.owner).get(self.url(self.task, 'resume')).data
+        self.assertEqual(data, {'resumable': False, 'reason': 'unavailable'})
+
     def test_get_has_no_new_key_with_the_flag_off(self):
         with self.lookup(return_value={'resumable': False, 'reason': 'expired'}):
             data = self.client_for(self.owner).get(self.url(self.task, 'resume')).data

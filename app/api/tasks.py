@@ -36,6 +36,7 @@ from django.db.models import Q
 from app import models, pending_actions
 from nodeodm import status_codes
 from nodeodm.models import ProcessingNode
+from nodeodm.node_requests import RESUME_SIGNIN_REQUIRED  # Fork (UX-34)
 from worker import tasks as worker_tasks
 from .common import get_and_check_project, get_asset_download_filename, check_project_perms
 from .task_write_access import check_task_write_access  # fork (UX-02)
@@ -510,8 +511,13 @@ class TaskViewSet(viewsets.ViewSet):
         data = cache.get(cache_key)
         if data is None:
             info = task.processing_node.get_task_resume_info(task.uuid, task._get_tapis_jwt_token())
-            if info is None:
+            signin = isinstance(info, dict) and info.get('reason') == RESUME_SIGNIN_REQUIRED
+            if info is None or (signin and not lifecycle_enabled()):
                 return {'resumable': False, 'reason': 'unavailable'}
+            if signin:
+                # Fork (UX-34, §F): the node refused the token, not the checkpoint. Not cached, so
+                # the first check after signing in again asks the node.
+                return {'resumable': False, 'reason': RESUME_SIGNIN_REQUIRED}
 
             data = {
                 'resumable': bool(info.get('resumable')),
@@ -532,10 +538,11 @@ class TaskViewSet(viewsets.ViewSet):
         """
         Fork (UX-34): True when the node itself answered that the task cannot be resumed.
         A task that is not on a Tapis node, has no node task, or whose check could not be
-        answered ('unavailable') is not refused here: the node and the task loop decide.
+        answered ('unavailable', or the token was refused: 'signin_required') is not refused
+        here: the node and the task loop decide.
         """
-        return bool(task.uuid and task.has_tapis_node() and
-                    data.get('resumable') is False and data.get('reason') != 'unavailable')
+        return bool(task.uuid and task.has_tapis_node() and data.get('resumable') is False and
+                    data.get('reason') not in ('unavailable', RESUME_SIGNIN_REQUIRED))
 
     def post_resume(self, request, pk, project_pk):
         try:

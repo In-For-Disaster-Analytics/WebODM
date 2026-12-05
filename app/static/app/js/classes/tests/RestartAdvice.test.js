@@ -56,7 +56,7 @@ describe('advise: replace mode', () => {
   });
 
   it('every reason code has its own text', () => {
-    ['no_manifest', 'legacy_manifest', 'partial', 'write_failed', 'expired', 'optimize_disk_space', 'inconsistent', 'disabled', 'not_owner', 'not_tapis'].forEach(reason => {
+    ['no_manifest', 'legacy_manifest', 'partial', 'write_failed', 'expired', 'optimize_disk_space', 'inconsistent', 'disabled', 'not_owner', 'not_tapis', 'signin_required'].forEach(reason => {
       const text = adviceText(run({ resume: { resumable: false, reason }, changed: opts('dtm') }).lines[0]);
       expect(text).toBe('Full run: ' + reasonText(reason) + '.');
       expect(reasonText(reason)).not.toBe(reasonText('something-new'));

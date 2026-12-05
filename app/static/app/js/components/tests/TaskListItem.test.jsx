@@ -381,6 +381,15 @@ describe('<TaskListItem />', () => {
       expect(item.note).toBe('Not available: its checkpoint has expired.');
     });
 
+    it('asks to sign in again when the node refused the token, and keeps Resume offered (§F)', () => {
+      const w = mount(failed);
+      w.setState({ resumeCheck: { resumable: false, reason: 'signin_required', gated: false } });
+      const item = resumeItem(w);
+      expect(item.disabled).toBe(false);
+      expect(item.note).toBe('Sign in again to resume: the Tapis session this task runs under has expired.');
+      expect(item.note).not.toMatch(/cannot be resumed|Not available/);
+    });
+
     it('reads the check when the menu opens, only for a failed or canceled task with a node task', () => {
       const getJSON = jest.spyOn($, 'getJSON').mockReturnValue({ done(f){ f({ resumable: false, reason: 'expired', gated: true }); return this; }, fail(){ return this; } });
       const w = mount(failed);

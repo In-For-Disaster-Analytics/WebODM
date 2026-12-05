@@ -162,6 +162,7 @@ const REASONS = () => ({
   no_stage: _("an option you changed has no stage to restart from"),
   no_changes: _("no options were changed"),
   lookup_failed: _("the resume check failed"),
+  signin_required: _("the Tapis session this task runs under has expired; sign in again to use its checkpoint"),
   class_unavailable: _("this checkpoint cannot resume this kind of change"),
   unknown: _("this task cannot be resumed")
 });

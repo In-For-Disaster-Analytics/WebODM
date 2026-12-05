@@ -12,7 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from urllib.parse import urlparse, urlencode
 
 from webodm import settings
-from nodeodm.node_requests import is_tapis_backed_node, service_headers, NodeAuthRefused  # Fork (UX-32, UX-33)
+from nodeodm.node_requests import is_tapis_backed_node, service_headers, NodeAuthRefused, RESUME_SIGNIN_REQUIRED  # Fork (UX-32, UX-33, UX-34)
 
 import json
 import re
@@ -324,11 +324,17 @@ class ProcessingNode(models.Model):
         resumed (GET /task/<uuid>/resume). Returns the node's JSON ({resumable, reason,
         expiresAt, stagesCompleted, engineVersion, checkpointBytes, split, ...}) or None
         when the node does not answer the route. Never raises.
+
+        Fork (UX-34, lifecycle §F): a Tapis-backed node that refuses the token (401 or 403)
+        answers {'resumable': False, 'reason': RESUME_SIGNIN_REQUIRED}: the sign-in, not the
+        checkpoint, is the problem.
         """
         try:
             url, params = self._node_request_target('/task/{}/resume'.format(uuid), jwt_token)
             # No service header here: this read is reachable by users who can only view the task
             res = requests.get(url, params=params, timeout=10)
+            if res.status_code in (401, 403) and is_tapis_backed_node(self):
+                return {'resumable': False, 'reason': RESUME_SIGNIN_REQUIRED}
             result = res.json() if res.status_code == 200 else None
             return result if isinstance(result, dict) else None
         except Exception as e:

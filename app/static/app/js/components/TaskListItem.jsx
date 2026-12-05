@@ -513,11 +513,14 @@ class TaskListItem extends React.Component {
         // Fork (UX-34): when the server will refuse a resume (`gated`, flag on), say why instead
         const check = this.state.resumeCheck;
         const refused = !!(check && check.gated);
+        // Fork (UX-34, §F): the node refused the sign-in, not the checkpoint (flag on only)
+        const signin = !!(check && check.reason === 'signin_required');
         items.unshift({
             label: _("Resume Processing"),
             icon: "fa fa-bolt",
             disabled: refused,
-            note: refused ? interpolate(_("Not available: %(reason)s."), { reason: reasonText(check.reason) }) : null,
+            note: refused ? interpolate(_("Not available: %(reason)s."), { reason: reasonText(check.reason) }) :
+                  signin ? _("Sign in again to resume: the Tapis session this task runs under has expired.") : null,
             onClick: this.genRestartAction(task.can_rerun_from[task.can_rerun_from.length - 1])
         });
     }
