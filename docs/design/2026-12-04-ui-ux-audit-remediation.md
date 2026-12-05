@@ -1484,6 +1484,21 @@ Deviations and choices made while building Release 1:
   - WS2.3: one `SUPPORT_EMAIL` constant.
 - **Release 3 ships only after** the Release 2 watch ends (2026-12-12) and Will's run on the
   development queue has passed.
+- **WS3.1 spec approved (Will, 2026-12-05).** `docs/design/2026-12-05-theme-tokens.md`,
+  revision 3, after a design review and architect and skeptic reviews. Release 3 takes the
+  trimmed scope:
+  - the `--wo-` tokens (`--fork-*` renamed after the WS2.x commits land);
+  - the Theme colours emitted as tokens with fallbacks;
+  - a non-blocking contrast warning on Theme save;
+  - Roboto (Inter stays as the fallback);
+  - a fixed danger red, #C0392B;
+  - white text on coloured buttons.
+
+  Plugin and core-file conversion, the z-index map and the TACC button layout come later.
+- **WS2.5 cost line (Will, 2026-12-05).** The line before Train shows the node, the time limit
+  and "up to ~X SU", without an allocation name. ClusterODX charges every splat job to the
+  one allocation in its splat configuration, and its node-size list does not report it.
+  Naming it waits for a ClusterODX change.
 
 ## User feedback / decisions
 
