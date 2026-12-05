@@ -1608,6 +1608,163 @@ def ws24_apply_status():
         shot(page, 'ws24-apply-status', selector='#gcp-bar', out=OUT_CHECKS)
 
 
+# --- WS2.1: wizard and versions -----------------------------------------------
+
+TWO_ALLOCATIONS = {"allocations": [{"chargeCode": "BCS26030", "title": "UAS processing (demo)"},
+                                   {"chargeCode": "PT2050-DataX", "title": "PT2050 DataX"}],
+                   "default": "", "preferred": ""}
+
+
+def ws21_versions():
+    with browser('researcher') as page:
+        open_project(page, 'Version comparison')
+        group = page.locator('.task-version-group').first
+        items = group.locator('.task-list-item')
+        check('iterate-5 one group, with one full row', page.locator('.task-version-group').count() == 1 and items.count() == 1,
+              (page.locator('.task-version-group').count(), items.count()))
+        check('iterate-5 the head is the newest finished version (v2), not the queued v3',
+              items.first.locator('.task-version-badge').inner_text().strip() == 'v2',
+              items.first.locator('.task-version-badge').all_inner_texts())
+        badge = items.first.locator('.task-version-badge').inner_text().strip()
+        check('iterate-5 the badge reads "v2", not "v2 of <name>"', badge == 'v2', badge)
+        check('iterate-5 a hidden version is flagged as queued while collapsed', group.locator('.version-status-dot.active').count() == 1)
+        label = group.locator('.task-version-toggle-link').inner_text().strip()
+        check('iterate-5 the toggle counts the two other versions', '2 other versions' in label, label)
+
+        group.locator('.task-version-toggle-link').click()
+        page.wait_for_timeout(500)
+        rows = group.locator('.task-version-row')
+        texts = rows.all_inner_texts()
+        check('iterate-5 the others are v3 (queued) and v1', len(texts) == 2 and 'v3' in texts[0] and 'v1' in texts[1], texts)
+
+        group.locator('.task-version-toggle .task-version-diff-link').click()
+        page.wait_for_timeout(500)
+        diff = group.locator('.task-version-diff').first.inner_text()
+        check('iterate-5 "What changed" lists the option that changed', 'Pc quality: low \u2192 high' in diff, diff)
+        check('iterate-5 and the compute setting that changed', 'Queue: vm-small \u2192 normal' in diff, diff)
+        check('iterate-5 and nothing that stayed the same', 'Allocation' not in diff and 'Nodes' not in diff, diff)
+        shot(page, 'ws21-version-diff', selector='.task-version-group', out=OUT_CHECKS)
+
+        items.first.locator('.dropdown-toggle.task-actions').click()
+        menu = items.first.locator('.dropdown-menu').inner_text()
+        check('iterate-6 the unlinked copy is "Copy as new task"', 'Copy as new task' in menu and 'Duplicate' not in menu, menu)
+
+
+def ws21_wizard_layout():
+    with browser('researcher') as page:
+        _wizard(page)
+        check('setup-6 step 1 shows the name and the node', page.locator('.edit-task-form input[type=text]').first.is_visible()
+              and page.locator('.edit-task-form select').first.is_visible())
+        has_map = page.locator('.map-preview').count() > 0
+        check('setup-6 step 1 shows the map when the photos have a position', not has_map or page.locator('.map-preview').first.is_visible())
+        step1_top = page.locator('.output-select-step').bounding_box()['y']
+        shot(page, 'ws21-wizard-step1', full=True, out=OUT_CHECKS)
+
+        _next(page)
+        check('setup-6 step 2 hides the name and the node fields', not page.locator('.edit-task-form input[type=text]').first.is_visible()
+              and not page.locator('.edit-task-form select').first.is_visible())
+        check('setup-6 step 2 hides the map', not has_map or not page.locator('.map-preview').first.is_visible())
+        summary = page.locator('.wizard-summary').inner_text()
+        check('setup-6 step 2 shows one summary line with the images and the node', 'images' in summary and 'lonestar6' in summary, summary)
+        step2_top = page.locator('.output-options-step').bounding_box()['y']
+        check('setup-6 the step content starts higher up', step2_top < step1_top, (step1_top, step2_top))
+        shot(page, 'ws21-wizard-step2', full=True, out=OUT_CHECKS)
+
+        page.locator('.wizard-summary-change').click()
+        page.wait_for_timeout(1200)
+        check('setup-6 Change goes back to step 1 with the fields back',
+              _current_step(page).endswith('Outputs') and page.locator('.edit-task-form input[type=text]').first.is_visible())
+        if has_map:
+            box = page.locator('.map-preview').first.bounding_box()
+            check('setup-6 the map is back at its size', box and box['height'] > 200, box)
+
+
+def ws21_allocation():
+    with browser('researcher') as page:
+        page.route('**/api/tas/allocations/**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(TWO_ALLOCATIONS)))
+        _wizard(page)
+        _next(page, 2)
+        check('setup-10 on Compute with two allocations and none chosen, Next is off', page.locator('.wizard-next').is_disabled())
+        reason = page.locator('.wizard-blocked').inner_text()
+        check('setup-10 and the page says why, with one term', reason == 'Choose a TACC allocation to continue.', reason)
+        shot(page, 'ws21-compute-blocked', selector='.task-wizard', out=OUT_CHECKS)
+        page.locator('.compute-plan-step select.form-control').first.select_option('PT2050-DataX')
+        page.wait_for_timeout(600)
+        check('setup-10 choosing one turns Next on and removes the reason',
+              page.locator('.wizard-next').is_enabled() and page.locator('.wizard-blocked').count() == 0)
+        _next(page)
+        review = page.locator('.wizard-review').inner_text()
+        check('setup-10 Review names the allocation as the Compute step does', 'PT2050 DataX (PT2050-DataX)' in review, review)
+        check('setup-10 nowhere says "TAS allocation"', 'TAS ' not in page.locator('.task-wizard').inner_text())
+        check('setup-8 Review says to keep the tab open until the upload finishes',
+              'Keep this tab open until the upload finishes' in review, review)
+        shot(page, 'ws21-review', selector='.wizard-review', out=OUT_CHECKS)
+
+
+def ws21_failed_create():
+    """A refused create leaves the files and the choices, so the user can try again."""
+    attempts = []
+
+    def refuse(route):
+        if route.request.method == 'POST':
+            attempts.append(route.request.url)
+            route.fulfill(status=500, content_type='application/json', body='{"detail": "boom"}')
+        else:
+            route.continue_()
+
+    with browser('researcher') as page:
+        page.route(TASK_CREATE, refuse)
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        item = page.locator('.project-list-item', has_text='Montreal church')
+        with page.expect_file_chooser() as fc:
+            item.locator('button', has_text='Select Images and GCP').click()
+        fc.value.set_files(PHOTOS)
+        page.wait_for_selector('.task-wizard .output-select-step', timeout=30000)
+        page.wait_for_timeout(1500)
+        page.locator('.output-item[data-output-id="point-cloud"] input').set_checked(True)
+        _to_last_step(page)
+        page.locator('.wizard-next').click()
+        page.wait_for_timeout(1200)
+        page.locator('.wizard-start').click()
+        page.wait_for_timeout(2500)
+        check('setup-8 the create was tried', len(attempts) == 1, attempts)
+        check('setup-8 the wizard is still open on Review', page.locator('.task-wizard').count() == 1 and 'Review' in _current_step(page))
+        alert = page.locator('.alert-warning', has_text='Cannot create new task')
+        check('setup-8 the user is told, and that nothing was lost', alert.count() == 1 and 'kept' in alert.first.inner_text(), alert.all_inner_texts())
+        check('setup-8 Start is back, so the user can try again', page.locator('.wizard-start').is_enabled())
+        shot(page, 'ws21-failed-create', full=True, out=OUT_CHECKS)
+
+        page.locator('.wizard-start').click()
+        page.wait_for_timeout(2500)
+        check('setup-8 trying again sends the create again', len(attempts) == 2, attempts)
+        page.locator('.wizard-back').click()
+        page.wait_for_timeout(800)
+        page.locator('.wizard-back').click()
+        page.wait_for_timeout(800)
+        page.locator('.wizard-back').click()
+        page.wait_for_timeout(1200)
+        check('setup-8 the selected files and choices are still there',
+              page.locator('.output-item[data-output-id="point-cloud"] input').is_checked()
+              and 'files selected' in page.locator('.task-wizard').inner_text())
+
+
+def ws21_run_time_line():
+    with browser('researcher') as page:
+        _wizard(page)
+        page.locator('.output-item[data-output-id="point-cloud"] input').set_checked(True)
+        _next(page)
+        page.locator('[data-choice-id="pc-quality"] input[type=radio]').nth(2).check()  # Medium
+        _next(page)
+        advice = page.locator('.plan-quality-advice')
+        check('deferred the safer-first-try line shows while the run time is short', advice.count() == 1, advice.count())
+        page.locator('.toggle-adjust').click()
+        page.locator('.plan-hours').fill('48')
+        page.locator('.plan-hours').blur()
+        page.wait_for_timeout(600)
+        check('deferred the line is gone once the run time is already long', page.locator('.plan-quality-advice').count() == 0,
+              page.locator('.plan-expectation').inner_text())
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
@@ -1621,6 +1778,7 @@ GROUPS = {
     'ws18': [ws18_progress, ws18_stale, ws18_phone, ws18_hpc_box],
     'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about, ws15_hpc_page],
     'lifecycle': [lifecycle_rows, lifecycle_viewer, lifecycle_staff_clear],
+    'ws21': [ws21_versions, ws21_wizard_layout, ws21_allocation, ws21_failed_create, ws21_run_time_line],
     'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,
              ws16_viewer_focus, ws16_map_markers, ws16_names_and_polish, ws16_contrast],
     'ws24': [ws24_howto_and_csv, ws24_bar_and_points, ws24_unsaved_and_status, ws24_apply_status],

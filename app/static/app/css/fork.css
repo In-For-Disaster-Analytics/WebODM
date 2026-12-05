@@ -384,3 +384,43 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     outline: 3px solid var(--fork-focus);
     outline-offset: 2px;
 }
+
+/* WS2.1 — wizard and versions */
+/* After step 1 the map, Name and Node are hidden; WizardSummary shows them in one line */
+.task-wizard .wizard-collapsed .map-preview,
+.task-wizard .wizard-collapsed > p,
+.task-wizard .wizard-collapsed .edit-task-form > .form-group,
+.task-wizard .wizard-collapsed .edit-task-form > div > .form-group {
+    display: none;
+}
+.task-wizard .wizard-summary {
+    margin: 4px 0 12px;
+}
+.task-wizard .wizard-blocked {
+    margin-top: 6px;
+    color: var(--fork-muted);
+}
+.task-wizard .wizard-upload-note {
+    color: var(--fork-muted);
+}
+/* What changed between two versions */
+.task-version-diff {
+    margin: 2px 0 6px 24px;
+    padding: 4px 10px;
+    border-left: 2px solid var(--fork-secondary-border);
+    font-size: 90%;
+}
+.task-version-diff ul {
+    margin: 2px 0 6px;
+}
+.task-version-diff-link {
+    margin-left: auto;
+    white-space: nowrap;
+}
+.task-version-diff-slot {
+    padding: 0 10px 4px 24px;
+    font-size: 90%;
+}
+.staged-task-settings {
+    margin-top: 8px;
+}

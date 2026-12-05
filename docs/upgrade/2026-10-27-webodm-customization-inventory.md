@@ -99,6 +99,9 @@ Navigation (stable IDs):
 - [UX-28 — Guided GCP workspace: 404 without access](#ux-28)
 - [UX-29 — Task status display: progress, freshness, phones](#ux-29)
 - [UX-30 — Task row: Task ID once, advice below the details](#ux-30)
+- [UX-37 — Task versions: head, badge and settings diff](#ux-37)
+- [UX-38 — Task creation: keep the wizard on failure; staged imports use the wizard](#ux-38)
+- [UX-39 — Task wizard: collapsed header, allocation wording and reasons, Review](#ux-39)
 
 <a id="auth-01"></a>
 
@@ -806,8 +809,8 @@ the workstream's issue on the fork.
   fork comment above it. (3) `<TaskFailureAdvice>` replaces the console-only hint blocks
   (memory, friendly error, "code 1" and missing credential) in the expanded row, and the
   `TaskFailureAdvice` import. The `HpcAccess`, `HpcAccessBanner` and `Trans` imports went
-  with them. `checkForCommonErrors` and its `memoryError` and `friendlyTaskError` state stay
-  in place but nothing reads them. `TASK_OPTIONS_DOCS_LINK` in `webodm/settings.py` is
+  with them. `checkForCommonErrors`, its `memoryError` and `friendlyTaskError` state and the
+  Console's `onAddLines` prop were removed in WS2.1 (nothing read them). `TASK_OPTIONS_DOCS_LINK` in `webodm/settings.py` is
   `https://docs.opendronemap.org/arguments/`. The patterns and wording live in the fork
   module `classes/FailureAdvice.js`; the component fetches the console tail itself; its
   styles are in `fork.css`. `USER_GUIDE_FAILURES_URL` in `FailureAdvice.js` is empty until
@@ -1577,6 +1580,76 @@ the workstream's issue on the fork.
   call.
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-37"></a>
+
+### UX-37 — Task versions: head, badge and settings diff
+
+- **State:** Present (Release 3, WS2.1).
+- **What it does:** A version group shows its newest finished version as the head, not its
+  newest version, so a queued or failed v3 no longer hides v2's finished map (a group with
+  no finished version keeps the newest as head; hidden versions are still polled and flagged
+  by the status dot). The version badge reads "v2" (the parent's name is its tooltip). A
+  "What changed" link on each version made from another lists the options and the compute
+  settings (`tapis-*`, `max-concurrency`) that differ from its parent. The task menu's
+  "Duplicate" (an unlinked copy) reads "Copy as new task"; "New version" stays in the Edit
+  wizard.
+- **Why:** Audit findings iterate-5 (GitHub issue #43) and iterate-6.
+- **How:** Fork modules: `classes/TaskVersions.js` (head rule), `classes/TaskVersionDiff.js`,
+  `components/TaskVersionDiff.jsx`, `components/TaskVersionGroup.jsx`. Upstream file
+  `TaskListItem.jsx`: the badge text and the menu label, each marked `Fork (UX-37)`. No API
+  change: the diff reads `options` of tasks already in the list. Styles: `fork.css` ("WS2.1").
+- **Source:** [app/static/app/js/classes/TaskVersions.js](../../app/static/app/js/classes/TaskVersions.js), [app/static/app/js/classes/TaskVersionDiff.js](../../app/static/app/js/classes/TaskVersionDiff.js), [app/static/app/js/components/TaskVersionGroup.jsx](../../app/static/app/js/components/TaskVersionGroup.jsx), [app/static/app/js/components/TaskVersionDiff.jsx](../../app/static/app/js/components/TaskVersionDiff.jsx), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx).
+- **Upgrade checks:** Jest `TaskVersions`, `TaskVersionDiff`, `TaskVersionGroup`,
+  `TaskList.integration`, `TaskListItem` tests; browser check group `ws21` (versions).
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-38"></a>
+
+### UX-38 — Task creation: keep the wizard on failure; staged imports use the wizard
+
+- **State:** Present (Release 3, WS2.1).
+- **What it does:** (1) When creating a task fails, the new-task panel stays open with the
+  selected files and the wizard's choices, the progress bar stops, and a message above the
+  panel says so; Start works again. The panel now closes only once the task exists.
+  (2) A task staged from the server import browser ("Process Images") no longer starts
+  with default options: "Choose settings and start" opens the new-task wizard (including
+  the Compute step), saves its answers on the staged task, then commits it.
+- **Why:** Audit findings setup-8 and setup-10.
+- **How:** Upstream `ProjectListItem.jsx`: `handleTaskSaved` keeps `editing` until the create
+  answers, returns a promise, and a new `handleTaskCreateFailed` replaces `handleTaskCanceled`
+  on the two failure paths. Upstream `NewTaskPanel.jsx`: `onSave` results are returned and
+  `leaveBusyOnFailure`. Upstream `ImportTaskPanel.jsx`: the staged panel's button and one
+  branch rendering the fork component `StagedTaskSettings.jsx`; `handleStartStagedTask`
+  returns its request. All marked `Fork (UX-38)`. `TaskWizard.handleSubmit` leaves its
+  Loading state when the promise fails.
+- **Source:** [app/static/app/js/components/ProjectListItem.jsx](../../app/static/app/js/components/ProjectListItem.jsx), [app/static/app/js/components/NewTaskPanel.jsx](../../app/static/app/js/components/NewTaskPanel.jsx), [app/static/app/js/components/ImportTaskPanel.jsx](../../app/static/app/js/components/ImportTaskPanel.jsx), [app/static/app/js/components/StagedTaskSettings.jsx](../../app/static/app/js/components/StagedTaskSettings.jsx).
+- **Upgrade checks:** Jest `ProjectListItem` ("creating a task"), `NewTaskPanel`,
+  `ImportTaskPanel`, `StagedTaskSettings`; browser check `ws21_failed_create`. The staged
+  import path is covered by Jest only.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-39"></a>
+
+### UX-39 — Task wizard: collapsed header, allocation wording and reasons, Review
+
+- **State:** Present (Release 3, WS2.1).
+- **What it does:** After step 1 the map, Name and Node are hidden (still mounted) and one
+  line shows the name, image count and node, with "Change". Next says why it is off ("Choose a
+  TACC allocation to continue", no output ticked, no allocation). The allocation is called
+  "TACC allocation" everywhere (Edit's messages said "TAS"); Review shows an Allocation row
+  labelled as the Compute step does, `max-concurrency`, and "Keep this tab open until the
+  upload finishes". The "safer first try" run-time line is hidden once the run time is already
+  that long.
+- **Why:** Audit findings setup-6, setup-8, setup-10 and three Release 2 QA items.
+- **How:** Fork modules `components/WizardSummary.jsx`, `classes/WizardGates.js`;
+  `TaskWizard.jsx`, `ComputePlanStep.jsx`, `ComputeRecommender.js` (fork files) use them.
+  Upstream `EditTaskForm.jsx`: two message strings. Styles: `fork.css` ("WS2.1").
+- **Source:** [app/static/app/js/components/TaskWizard.jsx](../../app/static/app/js/components/TaskWizard.jsx), [app/static/app/js/components/WizardSummary.jsx](../../app/static/app/js/components/WizardSummary.jsx), [app/static/app/js/classes/WizardGates.js](../../app/static/app/js/classes/WizardGates.js), [app/static/app/js/components/EditTaskForm.jsx](../../app/static/app/js/components/EditTaskForm.jsx).
+- **Upgrade checks:** Jest `TaskWizard` ("wizard and versions"), `WizardGates`, `WizardSummary`,
+  `ComputeRecommender`, `ComputePlanStep`; browser check groups `ws21` and `ws02` (the
+  double-click guard).
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -1622,3 +1695,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-35: `docker-compose.yml` passes the lifecycle variables to the webapp and the worker; without it the flag could not be turned on.
 - 2026-12-04: UX-34: a task PATCH writes only the columns it sets; the staff clear takes the worker's task lock. UX-32/UX-36: no cancel notice on a task that finished, failed or was canceled.
 - 2026-12-04: UX-34: a resume check the node refuses for the sign-in (401/403) reads "Sign in again to resume", uncached and not gated, with the lifecycle flag on (`nodeodm/models.py`, `app/api/tasks.py`, `TaskListItem.jsx`, `RestartAdvice.js`).
+- 2026-12-05: Added UX-37 (task versions), UX-38 (failed create keeps the wizard; staged imports use it) and UX-39 (wizard header, allocation wording, Review); UX-03 loses the unused `checkForCommonErrors` state; UX-04's allocation messages say "TACC" (WS2.1).

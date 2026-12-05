@@ -189,6 +189,21 @@ t8 = complete(task(p5, 'Public ridge', images=180))
 t8.public = True
 t8.save()
 
+# A version group (WS2.1): v1 and v2 finished with different settings, and a newer v3 still queued,
+# so the group's head must be v2 and the settings diff has something to show.
+p6 = Project.objects.create(owner=researcher, name='Version comparison', description='One lineage: v1, v2, v3 queued', tags='')
+V1_OPTIONS = [{'name': 'pc-quality', 'value': 'low'}, {'name': 'tapis-queue', 'value': 'vm-small'},
+              {'name': 'tapis-allocation', 'value': 'BCS26030'}, {'name': 'tapis-max-run-time', 'value': 240},
+              {'name': 'tapis-node', 'value': 1}]
+V2_OPTIONS = [{'name': 'pc-quality', 'value': 'high'}, {'name': 'tapis-queue', 'value': 'normal'},
+              {'name': 'tapis-allocation', 'value': 'BCS26030'}, {'name': 'tapis-max-run-time', 'value': 240},
+              {'name': 'tapis-node', 'value': 1}]
+tv1 = complete(task(p6, 'Meadow survey', options=V1_OPTIONS, images=120))
+tv2 = complete(task(p6, 'Meadow survey', options=V2_OPTIONS, images=120, version=2, parent_task=tv1,
+                    parent_task_ref=tv1.id, parent_task_name=tv1.name, parent_options=V1_OPTIONS))
+tv3 = task(p6, 'Meadow survey', options=V2_OPTIONS, images=120, version=3, parent_task=tv2, parent_task_ref=tv2.id,
+           parent_task_name=tv1.name, parent_options=V2_OPTIONS, status=status_codes.QUEUED, uuid='7a1e-v3-queued')
+
 # A Guided GCP demo (WS1.6): a completed task whose reconstruction positioned only three of
 # its six photos, a saved draft with one point marked on both kinds of photo, and a failed
 # copy that the draft was applied to. Real shot and camera data comes from the plugin's tests.
@@ -290,7 +305,7 @@ seed = {
     'base': os.environ.get('UX_AUDIT_BASE', ''),
     'sessions': {u.username: session(u) for u in (researcher, colleague, editor, viewer, other, staff)},
     'tasks': {'ridge_v1': ref(t1), 'ridge_v2': ref(t2), 'running': ref(t3), 'oom': ref(t5),
-              'church_no_mesh': ref(t6), 'shared': ref(t7), 'public': ref(t8),
+              'church_no_mesh': ref(t6), 'meadow_v1': ref(tv1), 'meadow_v2': ref(tv2), 'meadow_v3': ref(tv3), 'shared': ref(t7), 'public': ref(t8),
               'gcp': ref(gcp_task), 'gcp_copy': ref(gcp_copy),
               'life_bound': ref(life_bound), 'life_unconfirmed': ref(life_unconfirmed)},
 }

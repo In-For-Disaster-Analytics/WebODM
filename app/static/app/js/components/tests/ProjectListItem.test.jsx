@@ -205,4 +205,69 @@ describe('<ProjectListItem />', () => {
     expect(wrapper.state('data').task_counts).toEqual(counts);
     getJSON.mockRestore();
   });
+
+  // Fork (UX-38, setup-8)
+  describe('creating a task', () => {
+    const taskInfo = { name: 'Flight 1', options: [], selectedNode: { id: 1, key: 1 }, alignTo: 'auto' };
+    const itemWithDropzone = () => {
+      const wrapper = shallow(<ProjectListItem history={createHistory()} data={Object.assign({}, projectMock, {permissions: ['add']})} />,
+                              {disableLifecycleMethods: true});
+      const item = wrapper.instance();
+      item.dz = { options: {}, processQueue: jest.fn(), removeAllFiles: jest.fn() };
+      wrapper.setState({upload: Object.assign({}, wrapper.state('upload'), {editing: true, files: [{name: 'a.jpg'}], totalCount: 1})});
+      return { wrapper, item };
+    };
+
+    it('keeps the files and the panel open when the server refuses, and says so', () => {
+      const request = $.Deferred();
+      jest.spyOn($, 'ajax').mockReturnValue(request);
+      const { wrapper, item } = itemWithDropzone();
+      const created = item.handleTaskSaved(taskInfo);
+      expect(wrapper.state('upload').uploading).toBe(true);
+      const failed = jest.fn();
+      created.fail(failed);
+
+      request.reject();
+      expect(failed).toHaveBeenCalled();
+      const upload = wrapper.state('upload');
+      expect(upload.uploading).toBe(false);
+      expect(upload.editing).toBe(true);
+      expect(upload.files).toEqual([{name: 'a.jpg'}]);
+      expect(upload.totalCount).toBe(1);
+      expect(upload.error).toMatch(/files and choices are kept/);
+      expect(item.dz.removeAllFiles).not.toHaveBeenCalled();
+      expect(item.dz.processQueue).not.toHaveBeenCalled();
+    });
+
+    it('keeps them when the answer is not a task, and clears the old error on a new try', () => {
+      const request = $.Deferred();
+      jest.spyOn($, 'ajax').mockReturnValue(request);
+      const { wrapper, item } = itemWithDropzone();
+      item.handleTaskSaved(taskInfo);
+      request.resolve({detail: 'nope'});
+      expect(wrapper.state('upload').editing).toBe(true);
+      expect(wrapper.state('upload').error).toMatch(/Invalid response from server/);
+
+      const again = $.Deferred();
+      $.ajax.mockReturnValue(again);
+      item.handleTaskSaved(taskInfo);
+      expect(wrapper.state('upload').error).toBe("");
+      expect(wrapper.state('upload').uploading).toBe(true);
+    });
+
+    it('closes the panel and starts the upload once the task exists', () => {
+      const request = $.Deferred();
+      jest.spyOn($, 'ajax').mockReturnValue(request);
+      const { wrapper, item } = itemWithDropzone();
+      const created = item.handleTaskSaved(taskInfo);
+      const done = jest.fn();
+      created.done(done);
+      request.resolve({id: 'abc'});
+      expect(done).toHaveBeenCalled();
+      expect(wrapper.state('upload').editing).toBe(false);
+      expect(wrapper.state('upload').uploading).toBe(true);
+      expect(item.dz.options.url).toMatch(/tasks\/abc\/upload\//);
+      expect(item.dz.processQueue).toHaveBeenCalled();
+    });
+  });
 });

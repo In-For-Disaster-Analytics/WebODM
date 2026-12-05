@@ -62,6 +62,34 @@ describe('groupTaskVersions', () => {
   });
 });
 
+describe('groupTaskVersions: the head is the newest finished version (iterate-5)', () => {
+  const chain = (v2Status, v3Status) => [
+    t("v1", { status: 40 }),
+    t("v2", { version: 2, parent_task_ref: "v1", status: v2Status }),
+    t("v3", { version: 3, parent_task_ref: "v2", status: v3Status })];
+
+  it('keeps a queued or failed newer version from hiding the finished one', () => {
+    const g = groupTaskVersions(chain(40, 20))[0];
+    expect(g.head.id).toBe("v2");
+    expect(ids(g.tasks)).toEqual(["v2", "v3", "v1"]);
+    expect(groupTaskVersions(chain(40, 30))[0].head.id).toBe("v2");
+    expect(groupTaskVersions(chain(30, 10))[0].head.id).toBe("v1");
+  });
+
+  it('uses the newest version when it is finished, or when none is', () => {
+    expect(groupTaskVersions(chain(40, 40))[0].head.id).toBe("v3");
+    const none = [t("a", { status: 30 }), t("b", { version: 2, parent_task_ref: "a", status: 20 })];
+    expect(groupTaskVersions(none)[0].head.id).toBe("b");
+  });
+
+  it('places the group where its newest version is in the list', () => {
+    const list = [t("x"), t("v3", { version: 3, parent_task_ref: "v2", status: 20 }), t("y"),
+                  t("v2", { version: 2, parent_task_ref: "v1", status: 40 }), t("v1", { status: 40 })];
+    const groups = groupTaskVersions(list);
+    expect(groups.map(g => g.head.id)).toEqual(["x", "v2", "y"]);
+  });
+});
+
 describe('urgentVersionState', () => {
   it('prefers active over failed, null otherwise', () => {
     expect(urgentVersionState([t("a", { status: 40 }), t("b", { status: 30 }), t("c", { status: 20 })])).toBe("active");

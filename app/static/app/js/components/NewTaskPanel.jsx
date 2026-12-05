@@ -113,7 +113,14 @@ class NewTaskPanel extends React.Component {
     this.setState({inReview: false, loading: true});
     if (e && e.preventDefault) e.preventDefault();
     this.taskForm.saveLastPresetToStorage();
-    this.persistAndSave(this.getTaskInfo());
+    this.leaveBusyOnFailure(this.persistAndSave(this.getTaskInfo()));
+  }
+
+  // Fork (UX-38, setup-8): the host answers with a promise that fails when the task could not
+  // be created; the panel is still open then, so it must not keep showing "Loading…".
+  leaveBusyOnFailure(created){
+    if (created && typeof created.fail === 'function') created.fail(() => this.setState({loading: false}));
+    return created;
   }
 
   // Remember the panel's own choices, then hand the task info to the host.
@@ -127,7 +134,7 @@ class NewTaskPanel extends React.Component {
       Storage.setItem('last_processing_node', '');
     }
 
-    if (this.props.onSave) this.props.onSave(taskInfo);
+    if (this.props.onSave) return this.props.onSave(taskInfo);
   }
 
   // ---- Output wizard ---------------------------------------------------------
@@ -146,7 +153,7 @@ class NewTaskPanel extends React.Component {
   }
 
   handleWizardSubmit = taskInfo => {
-    this.persistAndSave(Object.assign(taskInfo, {
+    return this.persistAndSave(Object.assign(taskInfo, {
       resizeSize: this.state.resizeSize,
       resizeMode: this.state.resizeMode,
       alignTo: this.state.alignTo

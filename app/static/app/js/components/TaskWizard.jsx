@@ -10,6 +10,8 @@ import { OutputSelectStep, OutputOptionsStep, outputTitle } from './OutputSteps'
 import ComputePlanText from '../classes/ComputePlanText';
 import ComputeRecommender from '../classes/ComputeRecommender';
 import ComputeChanges from '../classes/ComputeChanges';
+import WizardSummary from './WizardSummary'; // Fork (UX-39)
+import { allocationLabel, nextBlockedReason } from '../classes/WizardGates'; // Fork (UX-39)
 import OptionSummary from '../classes/OptionSummary';
 import RestartAdvice from '../classes/RestartAdvice';
 import { isRestartable } from '../classes/TaskRestart';
@@ -130,6 +132,11 @@ class TaskWizard extends React.Component {
     if (prevState !== this.state && this.props.onChange) this.props.onChange();
     // Move focus to the new step's heading, off the button that was just replaced.
     if (prevState.step !== this.state.step && this.activeStepHeading) this.activeStepHeading.focus();
+    // Fork (UX-39, setup-6): the map is only hidden on later steps; when it comes back, let it
+    // measure itself again.
+    if (prevState.step !== this.state.step && this.state.step === STEP_OUTPUTS && typeof window !== 'undefined'){
+      window.dispatchEvent(new Event('resize'));
+    }
   }
 
   componentWillUnmount(){
@@ -605,7 +612,10 @@ class TaskWizard extends React.Component {
     if (!taskInfo) return;
     this.saveLastOutputs();
     this.setState({loading: true});
-    this.props.onSubmit(taskInfo);
+    const created = this.props.onSubmit(taskInfo);
+    // Fork (UX-38, setup-8): a host that answers with a promise that fails keeps the wizard
+    // open with its choices; the button must come back
+    if (created && typeof created.fail === 'function') created.fail(() => this.setState({loading: false}));
   };
 
   // Edit mode: `action` is 'save' or the advice's action ({type, restartFrom, resumeClass}).
@@ -634,7 +644,43 @@ class TaskWizard extends React.Component {
   // step 1 it is shown read-only unless the option editor is open.
   formWrapperClass(){
     const editing = this.state.formState && this.state.formState.editingPreset;
-    return this.state.step !== STEP_OUTPUTS && !editing ? "disabled" : "";
+    // Fork (UX-39, setup-6): after step 1 the map, Name and Node are hidden (they stay mounted
+    // so their state and the crop polygon survive); renderSummary shows them in one line
+    return this.state.step !== STEP_OUTPUTS && !editing ? "disabled wizard-collapsed" : "";
+  }
+
+  // Fork (UX-39, setup-6): Options and Compute steps; Review lists the same facts itself
+  renderSummary(){
+    const { step, formState } = this.state;
+    if (step !== STEP_OPTIONS && step !== STEP_COMPUTE) return "";
+    const taskInfo = this.getTaskInfo();
+    const node = formState && formState.selectedNode;
+    return <WizardSummary
+      name={taskInfo ? taskInfo.name : ""}
+      imagesCount={this.props.imagesCount}
+      nodeLabel={node ? OptionSummary.nodeLabel(node.label) : ""}
+      onChange={() => this.goToStep(STEP_OUTPUTS)} />;
+  }
+
+  // Fork (UX-39, setup-10): the reason Next is off, in words
+  blockedReason(){
+    if (!this.state.ready || !this.state.formState || !this.state.formState.formReady) return null;
+    const reason = nextBlockedReason({
+      step: this.state.step,
+      selectedCount: this.state.selected.length,
+      compute: {
+        loading: this.state.allocationsLoading || this.state.allocations === null,
+        error: this.state.allocationsError,
+        allocations: this.state.allocations,
+        allocation: this.state.allocation
+      }
+    });
+    if (reason) return reason;
+    // Edit mode: Review & save is off until the Compute step has an allocation
+    if (this.isEdit() && this.state.step !== STEP_COMPUTE && this.canAdvance() && !this.canReview()){
+      return _("Review & save needs a TACC allocation: choose one on the Compute step.");
+    }
+    return null;
   }
 
   renderHeader(){
@@ -750,6 +796,9 @@ class TaskWizard extends React.Component {
     const pipeline = OptionSummary.summarise(this.state.base.filter(o => !hidden[o.name] && !extraNames[o.name] && removed.indexOf(o.name) === -1));
     const extras = OptionSummary.summarise(this.state.extras.filter(o => !hidden[o.name]));
     const unsupportedSummary = OptionSummary.summarise(unsupported);
+    // Fork (UX-39): the cluster setting that OptionSummary leaves out of the sentences
+    const concurrencyOption = this.composed().options.find(o => o.name === 'max-concurrency');
+    const concurrency = concurrencyOption && !hidden['max-concurrency'] ? concurrencyOption.value : null;
 
     return (
       <div className="wizard-review form-group">
@@ -784,14 +833,22 @@ class TaskWizard extends React.Component {
             ] : ""}
             {plan ? [
               <dt key="plan-t">{_("Compute plan")}</dt>,
-              <dd key="plan-d">{interpolate(_("%(queue)s queue, %(nodes)s node(s), %(time)s (%(su)s) on %(allocation)s"), {
-                queue: plan.queue, nodes: plan.nodes, time: ComputePlanText.hours(plan.maxMinutes), su: ComputePlanText.su(plan), allocation: this.state.allocation || "—"
-              })}</dd>
+              <dd key="plan-d">{interpolate(_("%(queue)s queue, %(nodes)s node(s), %(time)s (%(su)s)"), {
+                queue: plan.queue, nodes: plan.nodes, time: ComputePlanText.hours(plan.maxMinutes), su: ComputePlanText.su(plan)
+              })}</dd>,
+              // Fork (UX-39, setup-10): the same label as the Compute step
+              <dt key="alloc-t">{_("Allocation")}</dt>,
+              <dd key="alloc-d" className="review-allocation">{this.state.allocation ? allocationLabel(this.state.allocations, this.state.allocation) : _("Not chosen yet")}</dd>
+            ] : ""}
+            {concurrency !== null ? [
+              <dt key="conc-t">{_("Max concurrency")}</dt>,
+              <dd key="conc-d" className="review-concurrency">{concurrency}</dd>
             ] : ""}
             <dt>{_("Processing node")}</dt>
             <dd>{fs.selectedNode ? OptionSummary.nodeLabel(fs.selectedNode.label) : ""}</dd>
           </dl>
           {this.isEdit() ? this.renderRestartAdvice() : ""}
+          {!this.isEdit() ? <p className="help-block wizard-upload-note"><i className="fa fa-info-circle"></i> {_("Keep this tab open until the upload finishes.")}</p> : ""}
           <button type="button" className="btn btn-sm btn-default adjust-options" onClick={this.handleAdjustOptions}>
             <i className="fa fa-sliders-h"></i> {_("Adjust advanced options")}
           </button>
@@ -848,6 +905,7 @@ class TaskWizard extends React.Component {
           :
             <button key="next" type="button" className="btn btn-primary wizard-next" onClick={this.handleNext} disabled={!this.canAdvance() || !filesCountOk}>{_("Next")} <i className="fa fa-arrow-right"></i></button>
           }
+          {!last && this.blockedReason() ? <p className="help-block wizard-blocked">{this.blockedReason()}</p> : ""}
           {last && !this.isEdit() && this.hpcAccessMissing() ?
             <p className="help-block wizard-hpc-missing">{_("Set up HPC access above first: Lonestar6 cannot run this job without it.")}</p> : ""}
         </div>
@@ -899,6 +957,8 @@ class TaskWizard extends React.Component {
 
           {showSteps && step === STEP_OUTPUTS && extras ? extras('bottom') : ""}
         </div>
+
+        {showSteps ? this.renderSummary() : ""}
 
         {showSteps && step === STEP_OPTIONS ? this.renderOptionsStep() : ""}
         {showSteps && step === STEP_COMPUTE ? this.renderComputeStep() : ""}

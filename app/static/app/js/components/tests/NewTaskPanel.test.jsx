@@ -101,6 +101,25 @@ describe('<NewTaskPanel />', () => {
       }));
     });
 
+    it('passes the host answer back to the wizard so it can leave its busy state (setup-8)', () => {
+      const created = $.Deferred().promise();
+      const onSave = jest.fn(() => created);
+      const { wrapper } = mountWizard({ onSave });
+      const taskInfo = { name: 'Flight 1', selectedNode: { key: 'auto', id: 1 }, options: [], tags: [] };
+      expect(wrapper.find(TaskWizard).prop('onSubmit')(taskInfo)).toBe(created);
+    });
+
+    it('classic form: stops showing Loading when creating the task fails', () => {
+      const created = $.Deferred();
+      const { wrapper } = mountWizard({ onSave: () => created.promise() });
+      wrapper.instance().taskForm = { saveLastPresetToStorage: jest.fn(), checkFilesCount: () => true, getTaskInfo: () => ({ name: 'x', selectedNode: { key: 'auto', id: 1 }, options: [] }) };
+      wrapper.instance().wizardEnabled = () => false;
+      wrapper.instance().submit();
+      expect(wrapper.state('loading')).toBe(true);
+      created.reject();
+      expect(wrapper.state('loading')).toBe(false);
+    });
+
     it('falls back to the legacy form when the wizard cannot run (no Default preset)', () => {
       const { wrapper } = mountWizard();
       wrapper.find(TaskWizard).prop('onUnavailable')();

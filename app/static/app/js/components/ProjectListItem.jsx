@@ -531,7 +531,10 @@ class ProjectListItem extends React.Component {
   handleTaskSaved(taskInfo){
     this.dz._taskInfo = taskInfo; // Allow us to access the task info from dz
 
-    this.setUploadState({uploading: true, editing: false});
+    // Fork (UX-38, setup-8): the panel stays open until the task exists, so a failed create
+    // leaves the files and the wizard's choices in place for another try
+    this.setUploadState({uploading: true, error: ""});
+    const created = $.Deferred();
 
     // Create task
     const formData = {
@@ -555,17 +558,26 @@ class ProjectListItem extends React.Component {
         type: 'POST'
       }).done((task) => {
         if (task && task.id){
+            this.setUploadState({editing: false});
             this.dz._taskInfo.id = task.id;
             this.dz.options.url = `/api/projects/${this.state.data.id}/tasks/${task.id}/upload/`;
             this.dz.processQueue();
+            created.resolve(task);
         }else{
-            this.setState({error: interpolate(_('Cannot create new task. Invalid response from server: %(error)s'), { error: JSON.stringify(task) }) });
-            this.handleTaskCanceled();
+            this.handleTaskCreateFailed(created, interpolate(_('Cannot create new task. Invalid response from server: %(error)s'), { error: JSON.stringify(task) }));
         }
       }).fail(() => {
-        this.setState({error: _("Cannot create new task. Please try again later.")});
-        this.handleTaskCanceled();
+        this.handleTaskCreateFailed(created, _("Cannot create new task. Your files and choices are kept: try again in a moment."));
       });
+
+    return created.promise();
+  }
+
+  // Fork (UX-38, setup-8): keep the selected files and the panel; stop the progress bar and
+  // say what happened above the panel
+  handleTaskCreateFailed = (created, error) => {
+    this.setUploadState({uploading: false, error});
+    created.reject();
   }
 
   handleTaskCanceled = () => {

@@ -13,10 +13,13 @@ const newestFirst = (a, b) => {
  * Tasks are grouped by the top surviving ancestor found by walking parent_task_ref
  * through the given list. A task whose parent is not in the list is the root of its own
  * group. Cycles (should not happen) are broken deterministically at the lowest id.
- * Groups are ordered by the position of their head in the input (so a server-side
+ * The head of a group (shown in full) is its newest FINISHED version, so a queued or failed
+ * newer version does not hide the map the user can open (Fork UX-37). A group with no
+ * finished version has its newest version as head.
+ * Groups are ordered by the position of their first member in the input (so a server-side
  * ordering is preserved).
  *
- * @returns {Array<{rootId: String, head: Object, tasks: Object[]}>} tasks is sorted newest version first (tasks[0] === head)
+ * @returns {Array<{rootId: String, head: Object, tasks: Object[]}>} tasks[0] === head, the rest follow newest version first
  */
 export const groupTaskVersions = (tasks) => {
   const byId = {};
@@ -63,9 +66,11 @@ export const groupTaskVersions = (tasks) => {
   return order.map(rootId => {
     const g = groups[rootId];
     g.tasks.sort(newestFirst);
-    g.head = g.tasks[0];
+    g.head = g.tasks.find(t => t.status === statusCodes.COMPLETED) || g.tasks[0];
+    g.tasks = [g.head].concat(g.tasks.filter(t => t !== g.head));
+    g.first = Math.min(...g.tasks.map(t => position[idOf(t)]));
     return g;
-  }).sort((a, b) => position[idOf(a.head)] - position[idOf(b.head)]);
+  }).sort((a, b) => a.first - b.first).map(g => { delete g.first; return g; });
 };
 
 /**
