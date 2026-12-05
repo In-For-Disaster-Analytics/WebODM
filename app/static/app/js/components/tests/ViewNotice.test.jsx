@@ -22,4 +22,17 @@ describe('<ViewNotice />', () => {
         expect(wrapper.find('b').exists()).toBe(false);
         expect(wrapper.text()).toMatch(/<b>x<\/b>/);
     });
+
+    it('shows again when its text changes after it was closed (WS2.2)', () => {
+        const wrapper = mount(<ViewNotice text="First" />);
+        wrapper.find('button.close').simulate('click');
+        expect(wrapper.find('.view-notice').exists()).toBe(false);
+        wrapper.setProps({text: 'Second'});
+        wrapper.update();
+        expect(wrapper.find('.view-notice').text()).toMatch(/Second/);
+        wrapper.find('button.close').simulate('click');
+        wrapper.setProps({text: 'Second'});
+        wrapper.update();
+        expect(wrapper.find('.view-notice').exists()).toBe(false);
+    });
 });

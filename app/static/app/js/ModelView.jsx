@@ -17,6 +17,8 @@ import UnitSelector from './components/UnitSelector';
 import TerrainPanel from './components/TerrainPanel';
 import { terrainArrays } from './classes/TerrainMesh';
 import ViewNotice from './components/ViewNotice';
+import DownloadsPanel from './components/DownloadsPanel';
+import { watchSidebar } from './classes/PotreeSidebar';
 import { pointCloudFailureMessage, texturedModelFailureMessage, texturedModelMissingLabel,
          texturedModelMissingTitle, missingModelNotice } from './classes/ModelLoadMessages';
 import { getUnitSystem, setUnitSystem, onUnitSystemChanged, offUnitSystemChanged } from './classes/Units';
@@ -367,6 +369,8 @@ class ModelView extends React.Component {
     };
 
     viewer.loadGUI(() => {
+      // Fork (UX-43, view-6): button roles and names for Potree's sidebar
+      this.stopSidebarA11y = watchSidebar(document.getElementById('potree_sidebar_container'), container);
       viewer.setLanguage('en');
       $("#menu_tools").next().show();
 
@@ -596,6 +600,7 @@ this.pointCloudSource(pointCloud =>{
   componentWillUnmount(){
     offUnitSystemChanged(this.handleUnitSystemChanged);
     if (this.sidebarObserver) this.sidebarObserver.disconnect();
+    if (this.stopSidebarA11y) this.stopSidebarA11y(); // Fork (UX-43)
     viewer.renderer.domElement.removeEventListener( 'mousedown', this.handleRenderMouseClick );
     viewer.renderer.domElement.removeEventListener( 'mousemove', this.handleRenderMouseMove );
     viewer.renderer.domElement.removeEventListener( 'touchstart', this.handleRenderTouchStart );
@@ -1186,6 +1191,7 @@ this.pointCloudSource(pointCloud =>{
 
           <div className={"model-action-buttons " + (this.state.modalOpen ? "modal-open" : "")}>
             <UnitSelector />
+            <DownloadsPanel task={this.props.task} canChange={!this.props.public} /> {/* Fork (UX-44, view-9) */}
             <AssetDownloadButtons
                             task={this.props.task}
                             direction="up"

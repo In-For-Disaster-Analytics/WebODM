@@ -102,6 +102,11 @@ Navigation (stable IDs):
 - [UX-37 — Task versions: head, badge and settings diff](#ux-37)
 - [UX-38 — Task creation: keep the wizard on failure; staged imports use the wizard](#ux-38)
 - [UX-39 — Task wizard: collapsed header, allocation wording and reasons, Review](#ux-39)
+- [UX-41 — Buttons for javascript:void links (all pages)](#ux-41)
+- [UX-42 — Map: one "Add data" menu and a top-left analysis toolbar](#ux-42)
+- [UX-43 — 3D view: sidebar buttons, names and keyboard](#ux-43)
+- [UX-44 — Downloads panel on the map and in the 3D view](#ux-44)
+- [UX-45 — Map: scale bar, legend and snapshot contents](#ux-45)
 - [UX-46 — Share links: the map view and the CKAN record](#ux-46)
 - [UX-47 — Publishing and plugin dialogs: CKAN, Upstream, Embeddings](#ux-47)
 - [UX-48 — One support address constant](#ux-48)
@@ -889,15 +894,20 @@ the workstream's issue on the fork.
 
 ### UX-06 — Layers control (umbrella)
 
-- **State:** Present. Region 1 (Release 2, WS1.1) and region 2 (Release 2, WS1.4).
+- **State:** Present. Region 1 (Release 2, WS1.1), region 2 (Release 2, WS1.4) and region 3 (Release 3, WS2.2).
 - **What it does:** (1) The map's layer list names its controls for assistive technology:
   each layer's show/hide toggle ("Show Orthophoto on the map"), its expand toggle ("Show
   options for Orthophoto"), and the Side By Side, stack-position and Zoom To links. Toggles
   report their state with `aria-pressed`. (2) The DSM, DTM and plant-index layers export the
   raw GeoTIFF first, named "GeoTIFF (data values)"; the coloured one is "GeoTIFF (styled
-  image)". The orthophoto keeps upstream's order.
+  image)". The orthophoto keeps upstream's order. (3) The layer panel works from the keyboard
+  (view-3): the open control is a real button with `aria-expanded`, focus moves into the panel
+  when it opens, Esc closes it and focus returns to the button; the close control is a
+  button; the toggles are real buttons (Space and Enter work) that report checked or
+  expanded state, and the overlay and annotation toggles are named too.
 - **Why:** (1) Audit finding A11Y-3: these icon-only links had no accessible name. (2) Audit
   finding view-1: the main Export button gave a coloured image, which people took for elevations.
+  (3) Audit finding view-3 and the Release 2 QA item "`Toggle` as a real button".
 - **How:** Upstream files. Fork regions: (1) `Toggle.jsx` takes an optional `label` prop;
   with it, the link gets `role="button"`, `aria-label`, `aria-pressed` and `title`, without it
   nothing changes. `LayersControlLayer.jsx` passes `label` to its `Checkbox` and
@@ -906,19 +916,26 @@ the workstream's issue on the fork.
   `formatLabels` prop (renames formats in its constructor; default `{}`), and
   `LayersControlLayer.jsx` spreads `exportPanelProps(this.asset, formula)` from the fork module
   `classes/ElevationExport.js` onto it, marked `Fork (UX-06, view-1)`. For plain pictures the
-  spread is empty.
-- **Source:** [app/static/app/js/classes/ElevationExport.js](../../app/static/app/js/classes/ElevationExport.js), [app/static/app/js/components/ExportAssetPanel.jsx](../../app/static/app/js/components/ExportAssetPanel.jsx), [app/static/app/js/components/Toggle.jsx](../../app/static/app/js/components/Toggle.jsx), [app/static/app/js/components/LayersControlLayer.jsx](../../app/static/app/js/components/LayersControlLayer.jsx), [app/static/app/js/components/tests/Toggle.test.jsx](../../app/static/app/js/components/tests/Toggle.test.jsx), [app/static/app/js/components/tests/LayersControlLayer.test.jsx](../../app/static/app/js/components/tests/LayersControlLayer.test.jsx).
-- **Upgrade checks:** Run the Toggle, LayersControlLayer, ExportAssetPanel and
+  spread is empty. (3) `Toggle.jsx`: with a `label` it renders a `<button>` instead of the
+  link, with `role="checkbox"` and `aria-checked` (Checkbox), `aria-expanded` (ExpandButton) or
+  `aria-pressed`; new `kind` prop. `LayersControl.jsx`: the open control is a `<button>` with
+  `aria-expanded` and `aria-controls`, and `componentDidUpdate` moves focus. `LayersControlPanel.jsx`:
+  `role="region"`, a `<button>` close control, an Esc handler and `focusFirst()`.
+  `LayersControlOverlays.jsx` and `LayersControlAnnotations.jsx` pass `label` to their toggles.
+  Marked `Fork (UX-06, view-3)` or `Fork (UX-06, A11Y-3)`. Focus helpers are in the fork module
+  `classes/PanelFocus.js`; the button styles are in the WS2.2 block of `fork.css`.
+- **Source:** [app/static/app/js/classes/PanelFocus.js](../../app/static/app/js/classes/PanelFocus.js), [app/static/app/js/components/LayersControl.jsx](../../app/static/app/js/components/LayersControl.jsx), [app/static/app/js/components/LayersControlPanel.jsx](../../app/static/app/js/components/LayersControlPanel.jsx), [app/static/app/js/classes/ElevationExport.js](../../app/static/app/js/classes/ElevationExport.js), [app/static/app/js/components/ExportAssetPanel.jsx](../../app/static/app/js/components/ExportAssetPanel.jsx), [app/static/app/js/components/Toggle.jsx](../../app/static/app/js/components/Toggle.jsx), [app/static/app/js/components/LayersControlLayer.jsx](../../app/static/app/js/components/LayersControlLayer.jsx), [app/static/app/js/components/tests/Toggle.test.jsx](../../app/static/app/js/components/tests/Toggle.test.jsx), [app/static/app/js/components/tests/LayersControlLayer.test.jsx](../../app/static/app/js/components/tests/LayersControlLayer.test.jsx).
+- **Upgrade checks:** Run the Toggle, LayersControl, LayersControlPanel, LayersControlLayer, ExportAssetPanel and
   ElevationExport Jest tests. Open the layer panel on a map and confirm every toggle and action
   link has a name, and that Surface Model and Terrain Model export "GeoTIFF (data values)" first
-  (`checks.py ws14`).
+  (`checks.py ws14`). Open the layer panel from the keyboard and close it with Esc (`checks.py ws22`).
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-07"></a>
 
 ### UX-07 — Map component (umbrella)
 
-- **State:** Present. Region 1 (Release 1); regions 2 and 3 (Release 2, WS1.4).
+- **State:** Present. Region 1 (Release 1); regions 2 and 3 (Release 2, WS1.4); regions 4 to 6 (Release 3, WS2.2).
 - **What it does:** (1) Sets the layer popup's title as text. (2) The map's own distance
   tool (MAP-01) is removed: the measure plugin's tool is the only one. (3) The fullscreen
   button puts the whole `.map` wrapper into fullscreen, so Share, 3D, Snapshot, the opacity
@@ -927,6 +944,7 @@ the workstream's issue on the fork.
   task name, and was inserted as HTML. (2) Finding view-2: two measure tools with one icon and
   shared class names. (3) Finding view-10: only the Leaflet container went fullscreen
   (reproduced on the local stack: Share and the opacity slider were outside the fullscreen element).
+  (4) to (6) Findings view-7, view-11 and view-9: see UX-42, UX-45 and UX-44.
 - **How:** Upstream file. Fork regions: (1) the popup template has an empty `.title`
   element, filled with `textContent` after the popup is created. (2) Deleted from `Map.jsx`: the
   measurement state, fields, methods (`addMeasureControl` to `renderMeasurementSummary`) and
@@ -935,12 +953,18 @@ the workstream's issue on the fork.
   map is created: `installWrapperFullscreen(this.map, this.container.parentElement)` from the
   fork module `classes/MapFullscreen.js`, which replaces `toggleFullscreen` and
   `_onFullscreenChange` on that map instance only. The fullscreen plugin is untouched.
-- **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/css/Map.scss](../../app/static/app/js/css/Map.scss), [app/static/app/js/classes/MapFullscreen.js](../../app/static/app/js/classes/MapFullscreen.js), [app/static/app/js/classes/tests/MapFullscreen.test.js](../../app/static/app/js/classes/tests/MapFullscreen.test.js).
+  (4) Two calls after the upstream "add overlay" and "add map layer" controls are created:
+  `installAddDataMenu` and `installAnalysisToolbar` from `classes/MapTools.js`, marked
+  `Fork (UX-42, view-7)`. (5) One call, `installScaleAndLegend(map, () => imageryLayers)`
+  from `classes/MapLegend.js`, and its removal in `componentWillUnmount`, marked
+  `Fork (UX-45, view-11)`. (6) One line in `render`, `<DownloadsPanel>` in the action
+  buttons for a single task, marked `Fork (UX-44, view-9)`.
+- **Source:** [app/static/app/js/classes/MapTools.js](../../app/static/app/js/classes/MapTools.js), [app/static/app/js/classes/MapLegend.js](../../app/static/app/js/classes/MapLegend.js), [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/css/Map.scss](../../app/static/app/js/css/Map.scss), [app/static/app/js/classes/MapFullscreen.js](../../app/static/app/js/classes/MapFullscreen.js), [app/static/app/js/classes/tests/MapFullscreen.test.js](../../app/static/app/js/classes/tests/MapFullscreen.test.js).
 - **Upgrade checks:** A task named with markup shows that markup as text in the layer popup.
   The map has one measure control (the plugin's). In fullscreen the action buttons stay visible
   (`checks.py ws14`). If the fullscreen plugin or leaflet-fullscreen changes `_setFullscreen`
   or `isFullscreen`, re-check `MapFullscreen.js`. If upstream moves its own fullscreen into
-  Map.jsx, drop region 3.
+  Map.jsx, drop region 3. Keep the three WS2.2 calls (regions 4 to 6) and re-run `checks.py ws22`.
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-08"></a>
@@ -1166,8 +1190,9 @@ the workstream's issue on the fork.
 
 ### UX-21 — 3D view: missing textured model and load failures
 
-- **State:** Present (Release 2, WS1.4).
-- **What it does:** (1) A task without a textured model shows a disabled "Textured model: not
+- **State:** Present (Release 2, WS1.4); the sidebar and Downloads calls added in Release 3 (WS2.2).
+- **What it does:** (0) The 3D view's sidebar and render canvas have button roles, names and
+  key handling (UX-43), and a Downloads button sits in the action buttons (UX-44). (1) A task without a textured model shows a disabled "Textured model: not
   produced" option, and a `?t=mesh` or `?t=splats` link to a view the task lacks shows a notice
   over the 3D view. (2) A point cloud whose `ept.json` cannot be read, or a textured model that
   fails to load (glTF or OBJ), shows a message instead of a blank canvas or a crashed view.
@@ -1179,7 +1204,10 @@ the workstream's issue on the fork.
   type; after the point cloud loads, `missingModelNotice()` sets the notice; the glTF error and the
   OBJ/MTL loaders (new error callbacks) use `texturedModelFailureMessage()`; a disabled
   `mesh-missing` entry in `modelTypeButtons`; `<ViewNotice>` in the render area. Wording is in the
-  fork module `classes/ModelLoadMessages.js`.
+  fork module `classes/ModelLoadMessages.js`. WS2.2 adds, in the `loadGUI` callback, one call
+  `watchSidebar(...)` from `classes/PotreeSidebar.js` (and its stop call in
+  `componentWillUnmount`), marked `Fork (UX-43, view-6)`, and `<DownloadsPanel>` in the action
+  buttons, marked `Fork (UX-44, view-9)`. `ViewNotice` now shows again when its text changes.
 - **Source:** [app/static/app/js/ModelView.jsx](../../app/static/app/js/ModelView.jsx), [app/static/app/js/classes/ModelLoadMessages.js](../../app/static/app/js/classes/ModelLoadMessages.js), [app/static/app/js/components/ViewNotice.jsx](../../app/static/app/js/components/ViewNotice.jsx), [app/static/app/js/classes/tests/ModelLoadMessages.test.js](../../app/static/app/js/classes/tests/ModelLoadMessages.test.js), [app/static/app/css/fork.css](../../app/static/app/css/fork.css) (WS1.4 block).
 - **Upgrade checks:** Run `checks.py ws14` (missing mesh, broken point cloud, failed mesh). There
   is no Jest test for ModelView itself (it needs THREE and Potree). If upstream
@@ -1659,6 +1687,108 @@ the workstream's issue on the fork.
   double-click guard).
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-41"></a>
+
+### UX-41 — Buttons for javascript:void links (all pages)
+
+- **State:** Present (Release 3, WS2.2).
+- **What it does:** Every `<a href="javascript:...">` on a page gets `role="button"`, and an
+  `aria-label` taken from its title or icon when it has no text. Space and Enter activate it. It
+  also covers links added later.
+- **Why:** Audit finding A11Y-3: about 81 such links acted as unnamed buttons, and upstream
+  writes them in many files (some owned by other workstreams).
+- **How:** Upstream file `main.jsx`: one import and one call in the ready handler, marked
+  `Fork (UX-41, A11Y-3)`. The logic is in the fork module `classes/A11yControls.js`
+  (delegated keydown handler plus a `MutationObserver` for added nodes).
+- **Source:** [app/static/app/js/classes/A11yControls.js](../../app/static/app/js/classes/A11yControls.js), [app/static/app/js/main.jsx](../../app/static/app/js/main.jsx), [app/static/app/js/classes/tests/A11yControls.test.js](../../app/static/app/js/classes/tests/A11yControls.test.js).
+- **Upgrade checks:** Run the A11yControls Jest tests. Keep the two lines in `main.jsx`. If
+  upstream stops using `javascript:` links the module is harmless; drop it then.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-42"></a>
+
+### UX-42 — Map: one "Add data" menu and a top-left analysis toolbar
+
+- **State:** Present (Release 3, WS2.2).
+- **What it does:** One "+" button with a menu ("Overlay file", "Map layer from a web
+  address", and a note that files can be dropped on the map) replaces the two separate add
+  buttons in the top-right corner. The measure, contours, object detection and crop controls move
+  to a toolbar in the top-left corner.
+- **Why:** Audit finding view-7: up to ten controls were stacked top-right and three paths
+  added data.
+- **How:** Upstream file `Map.jsx` (see UX-07 region 4): two calls after the upstream controls
+  are created. The upstream "add overlay" and "add map layer" controls stay in the page, hidden
+  by `fork.css`; the menu clicks their buttons, so drop handling, DXF import and the temporary layer
+  dialog are unchanged. Plugin controls move into the toolbar by selector
+  (`TOOL_SELECTORS` in `classes/MapTools.js`) as they appear.
+- **Source:** [app/static/app/js/classes/MapTools.js](../../app/static/app/js/classes/MapTools.js), [app/static/app/js/classes/tests/MapTools.test.js](../../app/static/app/js/classes/tests/MapTools.test.js), [app/static/app/css/fork.css](../../app/static/app/css/fork.css) (WS2.2 block).
+- **Upgrade checks:** Run the MapTools tests and `checks.py ws22`. If a plugin renames its
+  control class, update `TOOL_SELECTORS`; if upstream renames the two add buttons, update
+  `ADD_OVERLAY_BUTTON` and `ADD_LAYER_BUTTON`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-43"></a>
+
+### UX-43 — 3D view: sidebar buttons, names and keyboard
+
+- **State:** Present (Release 3, WS2.2).
+- **What it does:** Potree's sidebar headings, tool pictures and quick buttons get button
+  roles, names, tab stops and Enter/Space handling; headings report `aria-expanded`; unlabelled
+  inputs get names; the render canvas's tab index above zero is reset to 0 and the canvas is labelled.
+- **Why:** Audit finding view-6: the sidebar, and the fork's Terrain panel inside it, could not
+  be reached from the keyboard. The vendored Potree build is not edited.
+- **How:** Upstream file `ModelView.jsx` (see UX-21): one call in the `loadGUI` callback and one
+  stop call on unmount, marked `Fork (UX-43, view-6)`. The logic is in the fork module
+  `classes/PotreeSidebar.js`, which watches the sidebar with a `MutationObserver` as Potree adds
+  content.
+- **Source:** [app/static/app/js/classes/PotreeSidebar.js](../../app/static/app/js/classes/PotreeSidebar.js), [app/static/app/js/classes/tests/PotreeSidebar.test.js](../../app/static/app/js/classes/tests/PotreeSidebar.test.js).
+- **Upgrade checks:** Run the PotreeSidebar tests and `checks.py ws22` (axe on the sidebar, Tab to
+  a heading and press Space). After a Potree update, re-check the selectors at the top of the module.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-44"></a>
+
+### UX-44 — Downloads panel on the map and in the 3D view
+
+- **State:** Present (Release 3, WS2.2). GitHub issue #41.
+- **What it does:** A "Downloads" button opens a list of every output grouped as maps and
+  elevation, 3D models, reports and data, and everything. Outputs the task made have a link and a
+  size; outputs it did not make say "Not produced" and, where known, what to change.
+- **Why:** Audit finding view-9 and issue #41: downloads were hard to find, had no sizes, and
+  outputs that were not made vanished from the list.
+- **How:** Upstream files `Map.jsx` (single task) and `ModelView.jsx`: one `<DownloadsPanel>` line
+  each, marked `Fork (UX-44, view-9)`. Sizes come from a one-byte `Range` read of the existing
+  download URL (the total in `Content-Range`), so no API field was added. Only single-file
+  outputs are sized: the ZIP downloads are zipped from a folder on every request, and a HEAD
+  request is no cheaper (the server reads the whole file and gunicorn sends it), so the list
+  never requests them. Backup and, for a cropped task, the all-outputs ZIP follow the same
+  rule as the existing menu.
+- **Source:** [app/static/app/js/components/DownloadsPanel.jsx](../../app/static/app/js/components/DownloadsPanel.jsx), [app/static/app/js/classes/DownloadsList.js](../../app/static/app/js/classes/DownloadsList.js), [app/static/app/js/classes/tests/DownloadsList.test.js](../../app/static/app/js/classes/tests/DownloadsList.test.js), [app/static/app/js/components/tests/DownloadsPanel.test.jsx](../../app/static/app/js/components/tests/DownloadsPanel.test.jsx).
+- **Upgrade checks:** Run the two Jest suites and `checks.py ws22`. If `AssetDownloads.js` gains or
+  renames an asset, add it to `GROUPS` in `DownloadsList.js`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-45"></a>
+
+### UX-45 — Map: scale bar, legend and snapshot contents
+
+- **State:** Present (Release 3, WS2.2).
+- **What it does:** The 2D map shows a scale bar (metric or imperial, following the unit
+  selector) and a legend with the colour ramp and end values of each visible elevation or
+  plant-health layer. The snapshot keeps the scale bar, legend and attribution, drops the map
+  buttons, and no longer leaves its button spinning when the image cannot be made.
+- **Why:** Audit finding view-11.
+- **How:** Upstream file `Map.jsx` (see UX-07 region 5): one call and its removal. Upstream file
+  `coreplugins/snapshot/public/main.js`: `takeScreenshot` and `registerApiActionButton` take an
+  optional `keep` function for map controls; the map's ignore list no longer names the whole
+  control container; a failure handler resets the button. Marked `Fork (UX-45, view-11)`. The legend
+  and scale code is in the fork module `classes/MapLegend.js`.
+- **Source:** [app/static/app/js/classes/MapLegend.js](../../app/static/app/js/classes/MapLegend.js), [coreplugins/snapshot/public/main.js](../../coreplugins/snapshot/public/main.js), [app/static/app/js/classes/tests/MapLegend.test.js](../../app/static/app/js/classes/tests/MapLegend.test.js).
+- **Upgrade checks:** Run the MapLegend tests and `checks.py ws22`. The snapshot plugin has no
+  Jest tests: take a snapshot of a map with a surface layer and check the legend and scale bar are in it.
+  Keep the three `keep` edits when merging the plugin.
+- **Upgrade disposition:** Unreviewed.
+
 <a id="ux-46"></a>
 
 ### UX-46 — Share links: the map view and the CKAN record
@@ -1787,3 +1917,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-34: a resume check the node refuses for the sign-in (401/403) reads "Sign in again to resume", uncached and not gated, with the lifecycle flag on (`nodeodm/models.py`, `app/api/tasks.py`, `TaskListItem.jsx`, `RestartAdvice.js`).
 - 2026-12-05: Added UX-37 (task versions), UX-38 (failed create keeps the wizard; staged imports use it) and UX-39 (wizard header, allocation wording, Review); UX-03 loses the unused `checkForCommonErrors` state; UX-04's allocation messages say "TACC" (WS2.1).
 - 2026-12-05: Added UX-46 (share links: map view and CKAN record), UX-47 (publishing and plugin dialogs, with the `FormDialog` role) and UX-48 (one support address constant); extended UX-01 (SharePopup) and UX-25 (500 page) (WS2.3).
+- 2026-12-05: Added UX-41 to UX-45 and extended UX-06, UX-07 and UX-21 for map and 3D usability: keyboard layer panel and toggles, sidebar buttons in the 3D view, void-link buttons, one "Add data" menu, analysis toolbar, Downloads panel, scale bar, legend and snapshot contents (WS2.2).

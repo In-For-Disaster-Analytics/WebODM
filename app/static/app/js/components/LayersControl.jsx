@@ -5,6 +5,7 @@ import PropTypes from 'prop-types';
 import '../css/LayersControl.scss';
 import LayersControlPanel from './LayersControlPanel';
 import { _ } from '../classes/gettext';
+import { containsFocus } from '../classes/PanelFocus';
 
 class LayersControlButton extends React.Component {
   static propTypes = {
@@ -32,15 +33,27 @@ class LayersControlButton extends React.Component {
     this.setState({showPanel: false});
   }
 
+  // Fork (UX-06, view-3): focus goes into the panel when it opens, and back to the button when it closes
+  componentDidUpdate(prevProps, prevState){
+    if (this.state.showPanel && !prevState.showPanel && this.panel) this.panel.focusFirst();
+    if (!this.state.showPanel && prevState.showPanel && this.restoreFocus && this.button) this.button.focus();
+    this.restoreFocus = this.state.showPanel && containsFocus(this.panel && this.panel.domNode);
+  }
+
   render(){
     const { showPanel } = this.state;
 
     return (<div className={showPanel ? "open" : ""}>
-        <a href="javascript:void(0);" 
+        {/* Fork (UX-06, view-3): a real button that says whether the panel is open */}
+        <button type="button"
             title={_("Layers")}
-            onClick={this.handleOpen} 
-            className="leaflet-control-layers-control-button leaflet-bar-part theme-secondary"></a>
-        <LayersControlPanel map={this.props.map} layers={this.props.layers} overlays={this.props.overlays} annotations={this.props.annotations} userOverlays={this.props.userOverlays} onUserOverlayRemove={this.props.onUserOverlayRemove} onClose={this.handleClose} />
+            aria-label={_("Layers")}
+            aria-expanded={showPanel}
+            aria-controls="layers-control-panel"
+            ref={r => this.button = r}
+            onClick={this.handleOpen}
+            className="leaflet-control-layers-control-button leaflet-bar-part theme-secondary"></button>
+        <LayersControlPanel ref={r => this.panel = r} map={this.props.map} layers={this.props.layers} overlays={this.props.overlays} annotations={this.props.annotations} userOverlays={this.props.userOverlays} onUserOverlayRemove={this.props.onUserOverlayRemove} onClose={this.handleClose} />
     </div>);
   }
 }

@@ -75,3 +75,31 @@ describe('terrainSummary', () => {
         expect(terrainSummary({vertical: {target: 'ellipsoidal', applied: false, reason: 'no grid'}})).toContain('geoid not applied');
     });
 });
+
+
+window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => obj[k]);
+describe('terrain panel wording (view-13)', () => {
+    const { coverageFromEpsg, outsideCoverageMessage, plainTerrainError, terrainExplanation } = require('../TerrainMesh');
+
+    it('knows from a UTM code whether a task is in the covered area', () => {
+        expect(coverageFromEpsg(32614).state).toBe('inside');
+        expect(coverageFromEpsg(26915).state).toBe('inside');
+        expect(coverageFromEpsg(32618)).toEqual({state: 'outside', zone: 18, north: true});
+        expect(coverageFromEpsg(32755)).toEqual({state: 'outside', zone: 55, north: false});
+        expect(coverageFromEpsg(2277).state).toBe('unknown');
+        expect(coverageFromEpsg(null).state).toBe('unknown');
+    });
+
+    it('explains the source, and the outside-coverage reason names the zone', () => {
+        expect(terrainExplanation()).toMatch(/elevation models/);
+        expect(outsideCoverageMessage({zone: 18, north: true})).toMatch(/zone 18N/);
+    });
+
+    it('turns server reasons into plain language and keeps unknown ones', () => {
+        expect(plainTerrainError('No terrain is registered for this area')).toMatch(/Texas only/);
+        expect(plainTerrainError('No terrain collections are registered on the catalog')).toMatch(/Try again later/);
+        expect(plainTerrainError('The point cloud is not georeferenced')).toMatch(/not georeferenced/);
+        expect(plainTerrainError('weird failure')).toMatch(/could not be built.*weird failure/);
+        expect(plainTerrainError('')).toBe('The terrain could not be built.');
+    });
+});

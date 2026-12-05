@@ -446,3 +446,252 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .ckan-publish-dialog:focus {
     outline: none;
 }
+
+/* WS2.2 — map and 3D usability */
+
+/* The layer panel's open and close controls are real buttons (LayersControl*.jsx, view-3) */
+.leaflet-control-layers-control button.leaflet-control-layers-control-button {
+    display: block;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 2px;
+    background: url(../js/icons/layers.svg) 2px 2px / 26px 26px no-repeat;
+    cursor: pointer;
+}
+.leaflet-control-layers-control .open button.leaflet-control-layers-control-button {
+    display: none;
+}
+.layers-control-panel button.close-button {
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+}
+.layers-control-layer button.toggle {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    line-height: inherit;
+    text-align: center;
+    cursor: pointer;
+}
+.layers-control-panel a[role="button"] {
+    cursor: pointer;
+}
+.leaflet-control-layers-control button:focus-visible,
+.layers-control-panel button:focus-visible,
+.layers-control-panel a[role="button"]:focus-visible,
+.leaflet-control-add-data button:focus-visible,
+.downloads-panel button:focus-visible,
+.downloads-panel a:focus-visible,
+#potree_menu [role="button"]:focus-visible,
+#potree_quick_buttons [role="button"]:focus-visible {
+    outline: 3px solid var(--fork-focus);
+    outline-offset: 2px;
+}
+#potree_menu [role="button"] {
+    cursor: pointer;
+}
+
+/* One "Add data" menu replaces the two upstream buttons, which stay in the page for it to click (MapTools.js, view-7) */
+.leaflet-control-add-overlay,
+.leaflet-control-add-map-layer {
+    display: none !important;
+}
+.leaflet-control-add-data {
+    position: relative;
+}
+.leaflet-control-add-data .add-data-button {
+    display: block;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 2px;
+    background: #fff;
+    color: #333;
+    font-size: 14px;
+    cursor: pointer;
+}
+.leaflet-control-add-data .add-data-menu {
+    position: absolute;
+    top: 0;
+    right: 36px;
+    width: 280px;
+    margin: 0;
+    padding: 4px;
+    list-style: none;
+    background: #fff;
+    color: var(--fork-secondary-text);
+    border: 1px solid var(--fork-secondary-border);
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.leaflet-control-add-data .add-data-menu[hidden] {
+    display: none;
+}
+.leaflet-control-add-data .add-data-item {
+    display: block;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    background: none;
+    text-align: left;
+    color: inherit;
+    cursor: pointer;
+}
+.leaflet-control-add-data .add-data-item:hover {
+    background-color: var(--fork-secondary-bg);
+}
+.leaflet-control-add-data .add-data-item-name,
+.leaflet-control-add-data .add-data-item-hint {
+    display: block;
+}
+.leaflet-control-add-data .add-data-item-name {
+    font-weight: bold;
+}
+.leaflet-control-add-data .add-data-item-hint,
+.leaflet-control-add-data .add-data-note {
+    font-size: 12px;
+    color: var(--fork-muted);
+}
+.leaflet-control-add-data .add-data-note {
+    padding: 4px 8px 2px;
+}
+
+/* Analysis tools sit in the top-left corner */
+.leaflet-control-analysis-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.leaflet-control-analysis-tools > .leaflet-control {
+    float: none;
+    margin: 0;
+}
+
+/* Scale bar and legend, kept in snapshots (MapLegend.js, view-11) */
+.leaflet-container .leaflet-bottom .map-legend {
+    margin-bottom: 44px; /* clears the Share and 3D buttons at the bottom right */
+    min-width: 150px;
+    max-width: 240px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.92);
+    color: var(--fork-secondary-text);
+    font-size: 12px;
+}
+.map-legend .map-legend-entry + .map-legend-entry {
+    margin-top: 6px;
+}
+.map-legend .map-legend-title {
+    font-weight: bold;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.map-legend .map-legend-ramp {
+    height: 10px;
+    margin: 2px 0;
+    border: 1px solid var(--fork-secondary-border);
+}
+.map-legend .map-legend-values {
+    display: flex;
+    justify-content: space-between;
+}
+.leaflet-control-scale-line {
+    color: var(--fork-secondary-text);
+}
+
+/* Downloads panel (DownloadsPanel.jsx, view-9) */
+.downloads-panel {
+    position: relative;
+    display: inline-block;
+}
+.downloads-panel .downloads-popover {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    z-index: 1000;
+    width: 340px;
+    max-width: 90vw;
+    max-height: 60vh;
+    margin-bottom: 6px;
+    padding: 8px 12px;
+    overflow-y: auto;
+    text-align: left;
+    background: #fff;
+    color: var(--fork-secondary-text);
+    border: 1px solid var(--fork-secondary-border);
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.downloads-panel .downloads-group h4 {
+    margin: 8px 0 4px;
+    font-size: 13px;
+    font-weight: bold;
+    color: var(--fork-muted);
+}
+.downloads-panel .downloads-group ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.downloads-panel .downloads-item-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 0;
+}
+.downloads-panel .downloads-item-missing {
+    color: var(--fork-muted);
+}
+.downloads-panel .downloads-item-hint {
+    margin: 0 0 4px 22px;
+    font-size: 12px;
+}
+.downloads-panel .downloads-item-state {
+    flex: none;
+    white-space: nowrap;
+}
+.downloads-panel .downloads-more {
+    margin: 8px 0 2px;
+    font-size: 12px;
+}
+
+/* Terrain panel in the dark 3D sidebar (TerrainPanel.jsx, view-13) */
+.terrain-panel .terrain-explain,
+.terrain-panel .terrain-reason,
+.terrain-panel .text-muted {
+    color: #C9D1D5;
+}
+.terrain-panel .terrain-explain {
+    margin: 0 0 8px;
+    font-size: 12px;
+}
+.terrain-panel .terrain-status.text-danger {
+    color: #FF9C93;
+}
+
+/* The 3D sidebar's section headings hold a real button (PotreeSidebar.js, view-6) */
+#potree_menu h3 > button.potree-heading-button {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+#potree_menu h3 > button.potree-heading-button:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 2px;
+}
+/* Radio-style labels in the sidebar: dark text on the grey button, 4.5:1 or more */
+#potree_menu label.ui-button {
+    color: #111;
+}

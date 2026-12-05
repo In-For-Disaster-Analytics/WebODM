@@ -5,7 +5,7 @@ import { Checkbox, ExpandButton } from './Toggle';
 import { ColorSwatches } from './ColorPicker';
 import { colors } from '../classes/OverlayColors';
 import { updateOverlayColor, updateOverlayOpacity } from '../classes/OverlayLayer';
-import { _ } from '../classes/gettext';
+import { _, interpolate } from '../classes/gettext';
 
 class ColorDot extends React.Component{
   static propTypes = {
@@ -115,7 +115,7 @@ class OverlayLayer extends React.Component{
 
     return (<div className="layers-control-layer layers-control-overlay-child">
       <div className="layer-control-title">
-        <Checkbox bind={[this, 'visible']}/>
+        <Checkbox bind={[this, 'visible']} label={interpolate(_("Show %(name)s on the map"), {name: child.name})} /> {/* Fork (UX-06, A11Y-3) */}
         <ColorDot child={child} />
         <a className="layer-label" title={child.name} href="javascript:void(0)" onClick={this.handleFocus}><div className="layer-title" title={child.name}>{child.displayName || child.name}</div></a>
         <a className="layer-action" href="javascript:void(0)" onClick={this.handleDelete} title={_("Delete")}><i className="fa fa-trash"></i></a>
@@ -222,7 +222,7 @@ class OverlayEntry extends React.Component{
       return (<div className="layers-control-layer layers-control-overlay">
         <div className="layer-control-title">
           <div className="paddingSpace"></div>
-          <Checkbox bind={[this, 'visible']}/>
+          <Checkbox bind={[this, 'visible']} label={interpolate(_("Show %(name)s on the map"), {name: entry.name})} /> {/* Fork (UX-06, A11Y-3) */}
           <ColorDot child={entry.children[0]} />
           <a className="layer-label" title={entry.name} href="javascript:void(0)" onClick={this.handleFocus}><div className="layer-title" title={entry.name}>{entry.name}</div></a>
           {opacitySlider}
@@ -233,8 +233,8 @@ class OverlayEntry extends React.Component{
 
     return (<div className="layers-control-layer layers-control-overlay">
       <div className="layer-control-title">
-        <ExpandButton bind={[this, 'expanded']} />
-        <Checkbox bind={[this, 'visible']}/>
+        <ExpandButton bind={[this, 'expanded']} label={interpolate(_("Show options for %(name)s"), {name: entry.name})} /> {/* Fork (UX-06, A11Y-3) */}
+        <Checkbox bind={[this, 'visible']} label={interpolate(_("Show %(name)s on the map"), {name: entry.name})} />
         <a className="layer-label" title={entry.name} href="javascript:void(0)" onClick={this.handleFocus}><div className="layer-title" title={entry.name}>{entry.name}</div></a>
         {opacitySlider}
         {deleteButton}
@@ -290,7 +290,7 @@ export default class LayersControlOverlays extends React.Component {
 
     return (<div className="layers-control-layer layers-control-overlays">
         <div className="layer-control-title">
-          <ExpandButton bind={[this, 'expanded']} /><Checkbox bind={[this, 'visible']} className="overlays-toggle" />
+          <ExpandButton bind={[this, 'expanded']} label={_("Show the overlay list")} /><Checkbox bind={[this, 'visible']} className="overlays-toggle" label={_("Show all overlays on the map")} /> {/* Fork (UX-06, A11Y-3) */}
           <a title={_("Overlays")} className="layer-label" href="javascript:void(0);" onClick={this.handleOverlaysClick}><div className="layer-title"><i className="layer-icon fa fa-vector-square fa-fw"></i> {_("Overlays")}</div></a>
           <a className="layer-action placeholder" href="javascript:void(0)"><i className="fa fa-download"></i></a>
           <a className="layer-action placeholder" href="javascript:void(0)"><i className="fa fa-trash"></i></a>

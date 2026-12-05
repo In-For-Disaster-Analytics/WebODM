@@ -114,3 +114,53 @@ export function terrainSummary(doc){
     if (caveats.length) parts.push(_("approximate:") + " " + caveats.join("; "));
     return parts.join(" · ");
 }
+
+// ---- Fork module (view-13): what the terrain panel tells the person ----
+// (kept here, free of THREE, so it can be tested)
+
+// The area the terrain catalog covers today (county elevation models for Texas, see
+// app/terrain.py). Used only for a quick check from the task's UTM zone; the server still decides.
+const COVERED_UTM_ZONES = [13, 14, 15];
+
+// "inside", "outside" or "unknown", from the task's EPSG code. Only WGS 84 and NAD83 UTM
+// codes say where the task is; any other coordinate system is "unknown" and is let through.
+export function coverageFromEpsg(epsg){
+    const code = parseInt(epsg, 10);
+    let zone = null;
+    let north = true;
+    if (code >= 32601 && code <= 32660) zone = code - 32600;
+    else if (code >= 32701 && code <= 32760){ zone = code - 32700; north = false; }
+    else if (code >= 26901 && code <= 26960) zone = code - 26900;
+    if (zone === null) return {state: "unknown"};
+    if (north && COVERED_UTM_ZONES.indexOf(zone) !== -1) return {state: "inside", zone};
+    return {state: "outside", zone, north};
+}
+
+export function terrainExplanation(){
+    return _("Shows the ground surface under the point cloud, from public elevation models, so you can check heights against it. At present the models cover Texas only.");
+}
+
+export function outsideCoverageMessage(coverage){
+    const zone = `${coverage.zone}${coverage.north ? "N" : "S"}`;
+    return interpolate(_("There is no terrain data for this task's area (UTM zone %(zone)s). The elevation models cover Texas only, so terrain was not requested."), {zone});
+}
+
+// Server reasons (app/terrain.py) in plain language. Unknown reasons are kept after a general
+// sentence so that nothing is hidden.
+export function plainTerrainError(detail){
+    const d = String(detail || "");
+    const rules = [
+        [/no terrain is registered for this area/i, _("There is no terrain data for this task's area. The elevation models cover Texas only.")],
+        [/no terrain collections are registered/i, _("The terrain catalog has no elevation models right now. Try again later.")],
+        [/stac api unreachable|could not reach/i, _("The terrain catalog could not be reached. Try again in a few minutes.")],
+        [/no point cloud/i, _("This task has no point cloud, so there is nothing to place terrain under.")],
+        [/not georeferenced/i, _("This task is not georeferenced, so terrain cannot be placed under it.")],
+        [/does not overlap|frame does not match|georeferencing/i, _("The point cloud's position could not be worked out, so terrain cannot be placed under it.")],
+        [/no data under this task/i, _("The elevation models have gaps under this task, so no terrain could be drawn.")],
+        [/time limit|timed out|taking too long/i, _("The terrain took too long to build. Try again later.")]
+    ];
+    for (const [pattern, text] of rules){
+        if (pattern.test(d)) return text;
+    }
+    return d ? `${_("The terrain could not be built.")} (${d})` : _("The terrain could not be built.");
+}

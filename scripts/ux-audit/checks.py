@@ -644,13 +644,14 @@ def ws11_icon_names():
 
         page.locator('.leaflet-control-layers-control-button').click()
         page.wait_for_timeout(800)
-        links = page.locator('.layers-control-layer .layer-control-title a:visible')
+        links = page.locator('.layers-control-layer .layer-control-title a:visible, .layers-control-layer .layer-control-title button:visible')
         unnamed = [links.nth(i).evaluate('e => e.outerHTML.slice(0, 120)') for i in range(links.count())
                    if not links.nth(i).evaluate("e => (e.getAttribute('aria-label') || e.getAttribute('title') || e.innerText || '').trim()")]
         check('A11Y-3 every layer toggle and action is named', links.count() > 0 and not unnamed, unnamed)
-        toggles = page.locator('.layers-control-layer a.toggle:visible')
+        toggles = page.locator('.layers-control-layer .toggle:visible')
         check('A11Y-3 layer toggles say whether they are on',
-              toggles.count() > 0 and all(toggles.nth(i).get_attribute('aria-pressed') in ('true', 'false')
+              toggles.count() > 0 and all(any(toggles.nth(i).get_attribute(a) in ('true', 'false')
+                                              for a in ('aria-pressed', 'aria-checked', 'aria-expanded'))
                                           for i in range(toggles.count())))
 
 
@@ -821,10 +822,10 @@ def ws13_edit_full_restart():
 
 def _layer_export_label(page, layer_name):
     """Expand a layer in the layer panel; return (label of the main Export button, labels in its menu)."""
-    layer = page.locator('.layers-control-layer:has(a[aria-label="Show options for {}"])'.format(layer_name))
+    layer = page.locator('.layers-control-layer:has([aria-label="Show options for {}"])'.format(layer_name))
     panel = layer.locator('.export-asset-panel')
     if not panel.count():  # some layers start expanded
-        layer.locator('a[aria-label="Show options for {}"]'.format(layer_name)).click()
+        layer.locator('[aria-label="Show options for {}"]'.format(layer_name)).click()
     panel.wait_for(timeout=8000)
     return (panel.locator('.btn-export').inner_text().strip(),
             [panel.locator('.dropdown-menu a').nth(i).inner_text().strip()
@@ -2011,6 +2012,267 @@ def ws23_embeddings():
         check('nav-3 Esc closes the Embeddings dialog', not dialog.is_visible())
 
 
+# --- WS2.2: map and 3D usability ---------------------------------------------
+
+def _summary(result):
+    return sorted((v['id'], v['impact'], v['count']) for v in result)
+
+
+def _open_map(page, key='ridge_v1'):
+    page.goto(base() + task_path(key))
+    page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+    page.wait_for_timeout(1500)
+
+
+def ws22_layer_panel():
+    with browser('researcher') as page:
+        _open_map(page)
+        button = page.locator('button.leaflet-control-layers-control-button')
+        check('view-3 the layers control is a button that is closed at first',
+              button.count() == 1 and button.get_attribute('aria-expanded') == 'false')
+        button.focus()
+        page.keyboard.press('Enter')
+        page.wait_for_timeout(500)
+        check('view-3 Enter opens the panel and says so', button.get_attribute('aria-expanded') == 'true')
+        inside = page.evaluate("!!document.activeElement.closest('.layers-control-panel')")
+        check('view-3 focus moves into the panel', inside, page.evaluate('document.activeElement.outerHTML.slice(0, 100)'))
+        check('view-3 the panel is a named region',
+              page.locator('.layers-control-panel[role=region][aria-label]').count() == 1)
+        # no panel-wide scroll: focusing the panel must not shift the map
+        check('view-3 opening the panel does not scroll the map',
+              page.evaluate("document.querySelector('.leaflet-container').scrollTop") == 0)
+
+        toggles = page.locator('.layers-control-layer button.toggle:visible')
+        first = toggles.filter(has=page.locator('.fa-square, .fa-check-square')).first
+        before = first.get_attribute('aria-checked')
+        first.focus()
+        page.keyboard.press('Space')
+        page.wait_for_timeout(500)
+        check('A11Y-3 Space toggles a layer checkbox', before in ('true', 'false') and first.get_attribute('aria-checked') != before,
+              (before, first.get_attribute('aria-checked')))
+        expand = page.locator('.layers-control-layer button.expand-layer').first
+        was = expand.get_attribute('aria-expanded')
+        expand.focus()
+        page.keyboard.press('Space')
+        page.wait_for_timeout(500)
+        check('A11Y-3 the expand toggle carries aria-expanded and Space flips it',
+              was in ('true', 'false') and expand.get_attribute('aria-expanded') != was, (was, expand.get_attribute('aria-expanded')))
+        page.keyboard.press('Space')
+
+        result = axe(page, 'ws22-layer-panel', '.layers-control-panel', out=OUT_CHECKS)
+        from_controls = [n['target'] for v in result for n in v['samples']
+                         if any(k in n['target'] for k in ('toggle', 'close-button', 'layer-label', 'layer-action', 'expand-layer'))]
+        check('view-3 axe finds nothing on the layer panel toggles, links or close button', not from_controls, from_controls)
+        print('     axe layer panel (expanded, after):', _summary(result))
+        shot(page, 'ws22-layer-panel', selector='.layers-control-panel', out=OUT_CHECKS)
+
+        page.locator('.layers-control-panel button.close-button').focus()
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(400)
+        check('view-3 Esc closes the panel', button.get_attribute('aria-expanded') == 'false')
+        check('view-3 focus returns to the layers button', page.evaluate("document.activeElement.className").find('leaflet-control-layers-control-button') != -1)
+
+
+def _sidebar_page(page, key='ridge_v1'):
+    page.goto(base() + task_path(key, '3d'))
+    page.wait_for_selector('#potree_sidebar_container *', timeout=60000)
+    page.wait_for_timeout(5000)
+
+
+def ws22_sidebar():
+    with browser('researcher') as page:
+        _sidebar_page(page)
+        result = axe(page, 'ws22-sidebar', '#potree_sidebar_container', out=OUT_CHECKS)
+        bad = [v['id'] for v in result if v['id'] in ('image-alt', 'aria-allowed-role', 'listitem', 'tabindex', 'button-name', 'color-contrast')]
+        check('view-6 axe: no missing alt text, bad roles, loose list items or low contrast in the sidebar', not bad, _summary(result))
+        print('     axe 3D sidebar (after):', _summary(result))
+        check('view-6 the render canvas is not above zero in the tab order',
+              page.evaluate("Array.from(document.querySelectorAll('#potree_render_area canvas')).every(c => c.tabIndex <= 0)"))
+        heading = page.locator('#menu_appearance > button')
+        check('view-6 section headings hold a button that says whether the section is open',
+              heading.count() == 1 and heading.get_attribute('aria-expanded') in ('true', 'false'))
+        was = heading.get_attribute('aria-expanded')
+        heading.focus()
+        page.keyboard.press('Space')
+        page.wait_for_timeout(900)
+        now = heading.get_attribute('aria-expanded')
+        check('view-6 Space opens or closes a section from the keyboard', now != was, (was, now))
+        page.keyboard.press('Enter')
+        page.wait_for_timeout(900)
+        check('view-6 Enter does it too', heading.get_attribute('aria-expanded') == was)
+        tools = page.locator('#tools img[role=button]')
+        names = [tools.nth(i).get_attribute('aria-label') for i in range(tools.count())]
+        check('view-6 the measurement tools are buttons with names', len(names) >= 5 and all(names), names)
+        shot(page, 'ws22-sidebar', out=OUT_CHECKS)
+
+
+def ws22_downloads():
+    with browser('researcher') as page:
+        _open_map(page, 'church_no_mesh')
+        button = page.locator('button.downloads-button')
+        check('view-9 the map has a Downloads button', button.count() == 1)
+        size_reads = []
+        page.on('request', lambda r: size_reads.append((r.method, r.url.rsplit('/', 1)[-1], r.headers.get('range')))
+                if '/download/' in r.url else None)
+        button.click()
+        page.wait_for_selector('.downloads-popover', timeout=5000)
+        page.wait_for_timeout(1500)
+        check('view-9 sizes are one-byte range reads, never a HEAD and never a ZIP',
+              size_reads and all(m == 'GET' and rng == 'bytes=0-0' and not name.endswith('.zip')
+                                 for m, name, rng in size_reads), size_reads)
+        check('view-9 the list opens with focus inside it',
+              page.evaluate("!!document.activeElement.closest('.downloads-popover')"))
+        links = page.locator('.downloads-popover a.downloads-item-row')
+        check('view-9 produced outputs are links', links.count() >= 3, links.count())
+        sizes = [page.locator('.downloads-popover a.downloads-item-row .downloads-item-state').nth(i).inner_text()
+                 for i in range(page.locator('.downloads-popover a.downloads-item-row').count())]
+        check('view-9 produced outputs show a size', sizes and sum(1 for z in sizes if re.search(r'\d', z)) >= 2, sizes)
+        missing = page.locator('.downloads-popover li.downloads-item-missing')
+        text = page.locator('.downloads-popover').inner_text()
+        check('view-9 outputs the task did not make say "Not produced"', missing.count() >= 1 and 'Not produced' in text, missing.count())
+        check('view-9 the textured model is listed as not produced for a task that dropped it',
+              page.locator('.downloads-popover li.downloads-item-missing:has-text("Textured Model")').count() >= 1)
+        shot(page, 'ws22-downloads', out=OUT_CHECKS)
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(300)
+        check('view-9 Esc closes the list', page.locator('.downloads-popover').count() == 0)
+    with browser('viewer') as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.locator('button.downloads-button').click()
+        page.wait_for_selector('.downloads-popover')
+        check('view-9 a viewer is not offered the backup', page.locator('.downloads-more').count() == 0)
+    with browser('researcher') as page:
+        page.goto(base() + task_path('ridge_v1', '3d'))
+        page.wait_for_selector('button.downloads-button', timeout=60000)
+        page.locator('button.downloads-button').click()
+        page.wait_for_selector('.downloads-popover')
+        check('view-9 the 3D view has the same list', page.locator('.downloads-popover a.downloads-item-row').count() >= 3)
+        shot(page, 'ws22-downloads-3d', out=OUT_CHECKS)
+
+
+def ws22_terrain():
+    def terrain_page(page, epsg=None):
+        def rewrite(route):
+            resp = route.fetch()
+            body = resp.text().replace('&quot;terrain_enabled&quot;: false', '&quot;terrain_enabled&quot;: true')
+            if epsg:
+                body = re.sub(r'&quot;epsg&quot;: \d+', '&quot;epsg&quot;: %d' % epsg, body)
+            route.fulfill(response=resp, body=body)
+        page.route('**/3d/project/**', rewrite)
+        page.goto(base() + task_path('ridge_v1', '3d'))
+        page.wait_for_selector('.terrain-panel', state='attached', timeout=60000)
+        page.wait_for_timeout(1500)
+        page.locator('#terrain_menu > button').click()   # the Terrain section starts closed
+        page.locator('.terrain-panel').wait_for(state='visible', timeout=5000)
+
+    with browser('researcher') as page:
+        terrain_page(page)
+        check('view-13 the panel says what terrain is', 'elevation models' in page.locator('.terrain-explain').inner_text(),
+              page.locator('.terrain-explain').inner_text())
+        check('view-13 the toggle is on offer inside the covered area', not page.locator('input.terrain-toggle').is_disabled())
+        page.route('**/terrain', lambda r: r.fulfill(status=200, content_type='application/json',
+                   body=json.dumps({'status': 'error', 'detail': 'No terrain is registered for this area'})))
+        page.locator('input.terrain-toggle').check()
+        page.locator('.terrain-status.text-danger').wait_for(timeout=10000)
+        msg = page.locator('.terrain-status.text-danger').inner_text()
+        check('view-13 a server reason is shown in plain language', 'Texas only' in msg and 'registered' not in msg, msg)
+        rgb = page.evaluate("getComputedStyle(document.querySelector('.terrain-explain')).color")
+        check('view-13 the explanation is readable on the dark sidebar', _contrast_on_dark(rgb) >= 4.5, rgb)
+        shot(page, 'ws22-terrain', out=OUT_CHECKS)
+    with browser('researcher') as page:
+        terrain_page(page, epsg=32618)
+        check('view-13 outside the covered area the toggle is off and says why',
+              page.locator('input.terrain-toggle').is_disabled() and 'zone 18N' in page.locator('.terrain-status').inner_text(),
+              page.locator('.terrain-status').inner_text())
+
+
+def _contrast_on_dark(css, bg=(25, 40, 44)):
+    nums = [int(float(x)) for x in re.findall(r'[\d.]+', css)[:3]]
+    def lum(c):
+        c = [v / 255 for v in c]
+        c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    a, b = lum(nums), lum(bg)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+
+def ws22_map_tools():
+    with browser('researcher') as page:
+        _open_map(page)
+        top_right = page.evaluate("document.querySelectorAll('.leaflet-top.leaflet-right > .leaflet-control').length")
+        visible_right = page.evaluate("Array.from(document.querySelectorAll('.leaflet-top.leaflet-right > .leaflet-control')).filter(e => e.offsetParent !== null).length")
+        check('view-7 the top-right corner holds at most 4 controls', visible_right <= 4, visible_right)
+        print('     top-right controls (all, visible):', top_right, visible_right)
+        tools = page.evaluate("Array.from(document.querySelectorAll('.leaflet-top.leaflet-left .leaflet-control-analysis-tools > *')).map(e => e.className)")
+        check('view-7 measure and the other analysis tools are in the top-left toolbar',
+              any('measure' in c for c in tools) and any('crop' in c for c in tools), tools)
+        check('view-7 the toolbar is named', page.locator('.leaflet-control-analysis-tools[role=toolbar][aria-label]').count() == 1)
+        check('view-7 the old add buttons are hidden',
+              page.evaluate("Array.from(document.querySelectorAll('.leaflet-control-add-overlay, .leaflet-control-add-map-layer')).every(e => e.offsetParent === null)"))
+        add = page.locator('.leaflet-control-add-data .add-data-button')
+        check('view-7 one Add data button', add.count() == 1 and add.get_attribute('aria-expanded') == 'false')
+        add.click()
+        items = page.locator('.add-data-menu button.add-data-item')
+        check('view-7 the menu offers the overlay file and the web layer', items.count() == 2, items.count())
+        shot(page, 'ws22-add-data', out=OUT_CHECKS)
+        items.nth(1).click()
+        page.wait_for_timeout(600)
+        check('view-7 "Map layer from a web address" opens the temporary layer dialog',
+              page.locator('.modal-dialog:visible').count() >= 1 or page.get_by_text('temporary', exact=False).first.is_visible())
+        page.keyboard.press('Escape')
+        shot(page, 'ws22-map-tools', out=OUT_CHECKS)
+        # the measure tool still works from the new place
+        page.locator('.leaflet-control-analysis-tools .leaflet-control-measure a').first.click()
+        page.wait_for_timeout(500)
+        check('view-7 the measure tool opens from the toolbar', page.get_by_text('Create a new measurement').first.is_visible())
+
+
+def ws22_legend_snapshot():
+    with browser('researcher') as page:
+        _open_map(page)
+        check('view-11 the map has a scale bar', page.locator('.leaflet-control-scale-line').count() >= 1)
+        check('view-11 the legend is hidden while no ramp layer is shown',
+              page.evaluate("getComputedStyle(document.querySelector('.map-legend')).display") == 'none')
+        page.locator('.leaflet-control-layers-control-button').click()
+        page.locator('button[aria-label="Show Surface Model on the map"]').click()
+        page.wait_for_timeout(2500)
+        legend = page.locator('.map-legend')
+        text = legend.inner_text()
+        check('view-11 the legend shows the surface layer with its range in metres',
+              legend.is_visible() and 'Surface Model' in text and re.search(r'\d.* m', text), text)
+        check('view-11 the legend shows a colour ramp', 'linear-gradient' in page.evaluate("document.querySelector('.map-legend-ramp').style.background"))
+        check('view-11 the legend does not sit under the Share button',
+              page.evaluate("""() => { const l = document.querySelector('.map-legend').getBoundingClientRect(); const b = document.querySelector('.shareButton').getBoundingClientRect(); return l.bottom <= b.top + 1 || l.right <= b.left || l.left >= b.right; }"""))
+        page.locator('.layers-control-panel button.close-button').click()
+        page.locator('.leaflet-control-measure').first.scroll_into_view_if_needed()
+        shot(page, 'ws22-legend', out=OUT_CHECKS)
+        # the snapshot keeps the scale bar, legend and attribution, and drops the buttons
+        page.evaluate("""() => { window.__snap = null;
+            const orig = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function(){ if (this.download) { window.__snap = {name: this.download, href: this.href}; return; } return orig.call(this); }; }""")
+        page.locator('button[title="Take snapshot"]').click()
+        page.wait_for_function('window.__snap !== null', timeout=60000)
+        snap = page.evaluate('window.__snap')
+        check('view-11 the snapshot is made and the button stops spinning',
+              snap and snap['href'].startswith('data:image/png') and page.locator('button[title="Take snapshot"] i.fa-camera').count() == 1)
+        import base64
+        os.makedirs(OUT_CHECKS, exist_ok=True)
+        with open(os.path.join(OUT_CHECKS, 'ws22-snapshot.png'), 'wb') as f:
+            f.write(base64.b64decode(snap['href'].split(',', 1)[1]))
+        print('     snapshot saved to out/checks/ws22-snapshot.png')
+
+
+def ws22_notice_reset():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('church_no_mesh', '3d') + '?t=mesh')
+        notice = page.locator('.view-notice')
+        notice.wait_for(timeout=30000)
+        notice.locator('button.close').click()
+        check('QA-R2 a closed notice stays closed', page.locator('.view-notice').count() == 0)
+        # ViewNotice itself is covered by Jest; here we only check the close works in the real page
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
@@ -2025,6 +2287,7 @@ GROUPS = {
     'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about, ws15_hpc_page],
     'lifecycle': [lifecycle_rows, lifecycle_viewer, lifecycle_staff_clear],
     'ws21': [ws21_versions, ws21_wizard_layout, ws21_allocation, ws21_failed_create, ws21_run_time_line],
+    'ws22': [ws22_layer_panel, ws22_sidebar, ws22_downloads, ws22_terrain, ws22_map_tools, ws22_legend_snapshot, ws22_notice_reset],
     'ws23': [ws23_ckan_gate, ws23_ckan_plain_errors, ws23_ckan_reload, ws23_upstream, ws23_share_links,
              ws23_embeddings],
     'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,

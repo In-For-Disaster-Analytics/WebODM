@@ -37,6 +37,9 @@ import { _, interpolate } from '../classes/gettext';
 import UnitSelector from './UnitSelector';
 import { unitSystem, toMetric, onUnitSystemChanged, offUnitSystemChanged } from '../classes/Units';
 import { installWrapperFullscreen } from '../classes/MapFullscreen';
+import { installAddDataMenu, installAnalysisToolbar } from '../classes/MapTools';
+import { installScaleAndLegend } from '../classes/MapLegend';
+import DownloadsPanel from './DownloadsPanel';
 
 const IOU_THRESHOLD = 0.7;
 
@@ -1086,6 +1089,11 @@ _('Example:'),
         }
     });
     this.addMapLayerControl = new AddMapLayerCtrl().addTo(this.map);
+    // Fork (UX-42, view-7): one "Add data" menu and a top-left toolbar for the analysis tools
+    this.addDataControl = installAddDataMenu(this.map, this.container);
+    this.analysisToolbar = installAnalysisToolbar(this.map, this.container);
+    // Fork (UX-45, view-11): scale bar and legend
+    this.scaleAndLegend = installScaleAndLegend(this.map, () => this.state.imageryLayers);
     onUnitSystemChanged(this.handleUnitSystemChanged);
 
     if (this.props.permissions.indexOf("change") !== -1){
@@ -1726,6 +1734,9 @@ _('Example:'),
     }
     offUnitSystemChanged(this.handleUnitSystemChanged);
 
+    // Fork (UX-42, UX-45): stop the toolbar observer and the legend timer
+    if (this.analysisToolbar) this.analysisToolbar.remove();
+    if (this.scaleAndLegend) this.scaleAndLegend.remove();
     this.map.remove();
     this.map.off('viewreset', this.layerVisibilityCheck);
     this.map.off('zoomstart', this.layerVisibilityCheck);
@@ -1978,6 +1989,7 @@ _('Example:'),
         <div className="actionButtons">
 
           {this.state.pluginActionButtons.map((button, i) => <div key={i}>{button}</div>)}
+          {this.state.singleTask ? <DownloadsPanel task={this.state.singleTask} canChange={this.props.permissions.indexOf("change") !== -1} /> : ""} {/* Fork (UX-44, view-9) */}
           {((this.state.singleTask || this.props.project) && this.props.shareButtons && !this.props.public) ?
             <ShareButton
               ref={(ref) => { this.shareButton = ref; }}
