@@ -1,6 +1,6 @@
 # Design spec: Theme tokens (WS3.1, Release 3)
 
-**Status:** In Review
+**Status:** Approved (revision 3), 2026-12-05. Will approved every recommendation (trimmed scope, `#C0392B`, tacc.utexas.edu reference pages). The assumptions still marked `[ASSUMPTION — confirm]` are accepted with the approval (users and job-to-be-done inherited from the plan; the look does not vary by role; the model-default fallback), or are checked in implementation step 1 (the Roboto licence and page weight, Q6). Build after the WS2.x commits land on `ux/release-3`.
 
 **Revision 3 (2026-12-05):** after the architect review (proceed with changes) and the skeptic review (split). Changed: the recommended scope is now the trimmed one (Q16), with the full scope kept as the alternative; a new fork template tag emits the Theme-derived tokens, with a per-field fallback, and the token block moved outside the `theme_css` cache so a fallback can never be cached; every `var(--wo-*)` of a Theme-derived token has a literal fallback; the `--fork-*` rename is one commit after the WS2.x commits; fixed tokens are stated as not admin-overridable; the contrast warning covers only pairs that render, and says plainly that it is warn-only; btn-danger is fixed in `fork.css` (Q3 recommendation changed from a production data edit); fonts are narrowed to one preloaded Roboto 400 file, with Inter kept; the look-regression pass is computed-style snapshots plus axe plus a reviewed screenshot set, with the pixel threshold dropped; rollback and the static-file caching are stated; counts are corrected (13 `--fork-*` declarations; zero real `rem` units in core). Every adopted review point is listed under Decisions.
 
@@ -424,23 +424,23 @@ Each question has a recommendation. Will decides.
 
 ## User feedback / decisions
 
-_Pending Will's review. Record each answer to Q1–Q18 here, with the date._
+Will answered on 2026-12-05 ("Approve all", with the three choices below), so each question takes its recommendation:
 
-- Q1 (token prefix): _pending_
-- Q2 (Tertiary): _pending_
-- Q3 (`button_danger`): _pending_
-- Q4 (`button_default`): _pending_
-- Q5 (icons): _pending_
-- Q6 (Roboto replaces Inter): _pending_
-- Q7 (TACC button layout): _pending_
-- Q8 (3D viewer): _pending_
-- Q9 (model defaults): _pending_
-- Q10 (warning behaviour): _pending_
-- Q11 (emission location): _pending_
-- Q12 (z-index values and map): _pending_
-- Q13 (plugin conversion scope): _pending_
-- Q14 (base text size): _pending_
-- Q15 (spacing scale): _pending_
-- Q16 (scope: trimmed or full): _pending_
-- Q17 (TACC reference pages): _pending_
-- Q18 (cache-busting): _pending_
+- Q1 (token prefix): `--wo-`; `--fork-*` is renamed in one mechanical commit after the WS2.x commits.
+- Q2 (Tertiary): stays inert; links use the fixed `--wo-link` (#3D6ACC).
+- Q3 (`button_danger`): (c) a fixed `--wo-danger` in `fork.css`, **#C0392B** (5.44:1 with white); no production data edit.
+- Q4 (`button_default`): the field stays and stays inert; retire it later with a migration.
+- Q5 (icons): Font Awesome 5 only; TACC's icon set later, after a licence and glyph check.
+- Q6 (Roboto replaces Inter): yes, self-hosted, after the licence check and page-weight measurement; Inter stays in the fallback stack and its files stay.
+- Q7 (TACC button layout): not in Release 3.
+- Q8 (3D viewer): not in Release 3.
+- Q9 (model defaults): unchanged.
+- Q10 (warning behaviour): after save, for pairs that render only, and it does not block saving.
+- Q11 (emission location): per request, after `{% endcache %}`.
+- Q12 (z-index values and map): deferred to a later release.
+- Q13 (plugin conversion scope): later; `ckan`, `embeddings` and `upstream` after WS2.3.
+- Q14 (base text size): stays 15 px (`--wo-text-base`).
+- Q15 (spacing scale): the plan's 4/8/12/16/24/32 px.
+- Q16 (scope): **trimmed**.
+- Q17 (TACC reference pages): tacc.utexas.edu pages; the implementer lists two or three (for example https://tacc.utexas.edu/ and https://docs.tacc.utexas.edu/hpc/lonestar6/) in the reviewed screenshot set.
+- Q18 (cache-busting): a version query string on the `fork.css` and Roboto links (a `base.html` call site).
