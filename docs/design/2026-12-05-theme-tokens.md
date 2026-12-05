@@ -344,6 +344,62 @@ Release 3 changes the look on purpose: Roboto changes text on every screen, and 
 
 **Acceptance:** the look-regression pass (steps 1–4) matches the approved list; axe shows zero new violations; the Jest and Python checks pass; the three known inert fields show no visible change; full backend and Jest suites pass.
 
+### Expected-differences list (draft for Will's approval)
+
+Drafted 2026-12-05 from the code on `ux/r3-ws31`, before any look-changing code is written. Nothing outside this list may change. Will approves it before phase B.
+
+**Changes that apply to several screens.** Every line below refers to one of these.
+
+- **R (Roboto replaces Inter).** All page text that inherits the body face (`bootstrap.min.css` L1 sets `body{font-family:"Inter",...;font-size:15px}`; form controls inherit it). Same 15 px, but Roboto has a smaller x-height and narrower letters, so text reads smaller and lighter and line breaks and truncation shift (task rows, wizard, fixed-width buttons, the HPC access rows). Weights: 400 and 700 are shipped. Inter 600 (`fork.css` `.hpc-access-row-title`, `.hpc-access-state`; `ImportExternalPanel.scss`; `EditPresetDialog.scss`) renders as Roboto 700, so it looks bolder. Inter 500 (`Toaster.scss`) renders as Roboto 400, so toast text looks lighter. Monospace blocks (`TaskListItem.scss` L176, `TaskWizard.scss` L123) do not change. Leaflet controls and the 3D viewer set their own faces; the computed-style snapshot confirms whether they change (unverified today).
+- **D (`btn-danger` background).** `#E74C3C` (hover is `theme.css` L184's 10% darker value) becomes `#C0392B` (hover `#A93226`). White text on it goes from 3.82:1 to 5.44:1. Text colour stays white on production values, so only the red changes.
+- **A (`--wo-on-accent` text).** `btn-primary`, `btn-success` and `btn-danger` text is fixed white. On the production Theme (secondary `#FFFFFF`) it is already white, so **no visible change**; the rule only matters when an admin sets a dark Secondary.
+- **S (`btn-secondary` alias).** `btn-secondary` is styled today by `theme.css` L92 as the Theme `secondary` colour (white on production) with `primary` text and a white border. It becomes the `btn-default` look: `#E9EDF0` background, `#C5CDD3` border, `#2C3E50` text, hover `#D8DEE3`. This is a visible change from a white button to a light grey one, wherever `btn-secondary` is shown.
+- **I (status icons).** Phase B adds a status-keyed icon. Today `TaskStatus.jsx` already prints an icon passed by its caller, `TaskFailureAdvice.jsx` already has a fixed `fa-support` icon, and `HpcAccessStatus.jsx` already shows a per-state icon (`fa-check-circle`, `fa-exclamation-triangle`, `fa-question-circle`, `fa-ban`, spinner). So the expected change is small and limited to cases that show no state icon today (to be named from the snapshot in phase B); the three components keep their current layout and colours.
+
+**Screens.** `Changes` lists what is expected to change; `Must not change` lists what stays.
+
+1. **Login (Tapis) page** (`registration/login.html`, "Login with Tapis" `btn-primary btn-lg`).
+   - Changes: R (heading, help text, button label); line breaks in the intro text may shift.
+   - Must not change: the button colour (`btn-primary`, Theme `button_primary` `#2C3E50`, white text, A has no effect), layout, link colours, the header, the page background.
+2. **Dashboard and project list** (`dashboard.html`, `ProjectListItem.jsx`, `Dashboard.jsx`).
+   - Changes: R (project names, descriptions, counts, buttons, tags, pagination); S only if a `btn-secondary` is on the page (none in `ProjectListItem.jsx`); D for the upload-cancel button (`ProjectListItem.jsx` L908 `btn btn-danger btn-sm`, shown only while uploading, so only in an upload state).
+   - Must not change: `btn-default` buttons (Add Project and similar keep `#E9EDF0`), `btn-primary` ("Add processing node" in the empty state, `dashboard.html` L22), tag badges, pagination, header, panels, link colour `#3D6ACC`.
+3. **Project page, task list: one failed task expanded, one completed** (`TaskListItem.jsx`, `TaskStatus.jsx`, `TaskFailureAdvice.jsx`).
+   - Changes: R (task names, status text, details, the failure summary and next step; line breaks in rows shift). S: the task-actions dropdown toggle (`TaskListItem.jsx` L1062 `btn task-actions btn-secondary btn-xs dropdown-toggle`) goes from a white button to the light grey one. D: the Delete action (`TaskListItem.jsx` L661 `btn-danger`, in the actions menu and shown only for users with delete permission). I: as above.
+   - Must not change: the status label colours (Theme success/failed notices), the progress bar fill (`--wo-success`), the failure panel colours (`--wo-error`, `--wo-error-bg`), the `fa-support` icon placement, row layout and expand/collapse behaviour, Restart and other `btn-default` buttons, the splat-failed chip.
+4. **New-task wizard, step 1 and the review step** (`TaskWizard.jsx`, `EditTaskForm.jsx`, `NewTaskPanel.jsx`).
+   - Changes: R (labels, helper text, review summary, step names; line breaks shift). S: "Add tags" (`EditTaskForm.jsx` L897 `btn btn-sm btn-secondary`) goes white to light grey. D: the legacy upload panel's Cancel (`NewTaskPanel.jsx` L459 `btn btn-danger`) where that panel shows.
+   - Must not change: the wizard layout and collapsed header, the Cancel/Back/Next positions , `btn-primary` Next, `btn-default` Back, the quality-warning colour (`--wo-warning`), muted text colour (`--wo-muted`), the map preview.
+5. **Edit-task form** (`EditTaskForm.jsx`).
+   - Changes: R; S for "Add tags".
+   - Must not change: field layout, input borders, `btn-primary` Save, tag badge colours.
+6. **Share popup** (`SharePopup.jsx`, `ShareButton.jsx`).
+   - Changes: R (popup text, link field label). S: the Share button when the map is private (`ShareButton.jsx` L75 `btn-secondary`) goes white to light grey; when public it stays `btn-primary`. `SharePopup.jsx` L203 and L216 `btn-primary` do not change (A has no effect).
+   - Must not change: the popup layout and size, the CKAN link block (`.share-ckan-link`), focus ring colour (`--wo-focus`).
+7. **HPC access page** (`fork_hpc_access.html`, `HpcAccessStatus.jsx`, `HpcAccessBanner.jsx`).
+   - Changes: R (row titles and state words: Inter 600 becomes Roboto 700, so they look bolder; line breaks in row text shift). I: only where a state shows no icon today.
+   - Must not change: the checklist layout, the row border and `#fff` background, state icon colours (`--wo-success`, `--wo-warning`, `--wo-error`, `--wo-muted`), `btn-primary` "Set up HPC access" (`HpcAccessBanner.jsx`), the focus ring.
+8. **About page** (`about.html`, `fork_about.html`).
+   - Changes: R (all text, the help box text).
+   - Must not change: the help box colours (`--wo-btn-default-bg`, `-border`, `-text`), link colour inside it (`--wo-link-strong`), layout.
+9. **Error pages: 403, 404, 500, signed-in error** (`403.html`, `404.html`, `500.html`, `error_signed_in.html`).
+   - Changes: R. `error_signed_in.html` L13 `btn-primary` and L14 `btn-default` keep their colours (A has no effect).
+   - Must not change: centred layout, the support address text, link colours.
+10. **Django admin Theme page, before and after a warning** (`/admin/app/theme/.../change/`).
+    - Changes: none from R, D, A or S, because Django admin templates do not extend `app/base.html` (`app/templates/admin` has only widgets), so they load neither `fork.css` nor the Roboto files. The one new element is the yellow Django warning message line (UX-50) after a save that has a failing pair; before a warning the page is unchanged.
+    - Must not change: the form layout and the CodeMirror fields.
+
+**Must not change anywhere:** layout and spacing, link colour `#3D6ACC` and its tinted-box variant, the header (`#222222`, white text), panels and borders (Theme-driven `#F7F7F7`, `#E7E7E7`), the Theme-driven notice colours, the focus ring, `btn-default`, `btn-success` (`#0E7C66`), `btn-primary` (`#2C3E50`), body size 15 px, and the plugin pages not in the pass (`ckan`, `embeddings`, `upstream`; their `btn-secondary` buttons will change through S, since the alias is global, and need a look; see Q13).
+
+**Also changes, not on the screen list.** (a) `EditPermissionsPanel.jsx` L35 reads the computed `btn-danger` background (`Css.getValue('btn-danger', 'backgroundColor')`) as its "failed" colour, so it follows D. (b) The `.theme-color-button-danger` class (`PluginBrowser.jsx` "Deprecated" tag, `logged_in_base.html` offline-node icon) is **not** covered by D: it still reads Theme `button_danger` (`#E74C3C` as text colour, about 3.8:1 on white), so Release 3 leaves it as it is. Will decides whether to fix it in Release 3.
+
+**TACC reference pages (Q17)** for the reviewed screenshot set:
+- https://tacc.utexas.edu/ (Roboto, TACC blue links, button style)
+- https://docs.tacc.utexas.edu/hpc/lonestar6/ (documentation body text and links in Roboto)
+- https://portal.tacc.utexas.edu/ (the TACC User Portal, a logged-in application screen; not opened in this pass, Will confirms)
+
+Phase A checks that are already done: the Roboto weight check (400 and 700 are enough; only `Toaster.scss` uses 500) and the page-weight figures (Decisions).
+
 ## Documentation plan
 
 - **Customization inventory:** new UX entries for each upstream call site (`base.html`, `app/admin.py`, `TaskListItem.scss`), with IDs assigned in the PR per the plan's principles. An umbrella entry for the `fork.css` token block.
@@ -417,6 +473,13 @@ Each question has a recommendation. Will decides.
 - **[DECISION — Will, 2026-12-04]** Release 3 aims to match TACC's portals: Roboto, TACC buttons, possibly Cortal icons. Roboto is in scope; TACC buttons are deferred (Q7); the icon choice is open (Q5); the reference pages are open (Q17).
 - **[DECISION — plan, WS1.1]** TACC's success green and warning text are not adopted; the fork keeps its own colours. TACC's link blue `#3D6ACC` is adopted.
 - **[DECISION — deploy record, 2026-12-05]** Production Theme `tertiary` changed from `#3498DB` to `#3D6ACC` during the Release 2 deploy window, with Will's approval; 13 values exported first. No visible effect (see Current code).
+- **[DECISION — implementation, phase A, 2026-12-05]** The expected-differences list is drafted (Test plan, "Expected-differences list (draft for Will's approval)") and awaits Will. Phase B (anything that changes rendering) does not start until he approves it.
+- **[DEVIATION — implementation, phase A, 2026-12-05]** The `--fork-*` rename also covers `coreplugins/guidedgcp/public/workspace.css` (4 lines, added by WS2.4 after this spec was written) and the inventory text. Name map: `--fork-secondary-*` became `--wo-btn-default-*` (table B); `--fork-link`, `-link-strong`, `-muted`, `-warning`, `-success`, `-success-hover`, `-focus`, `-error`, `-error-bg` kept their stems.
+- **[DECISION — implementation, phase A, 2026-12-05]** Inventory ids used: UX-49 (token block, tag, template, `theme_contrast.py`, `base.html` include) and UX-50 (`ThemeAdmin.save_model` warning).
+- **[FINDING — implementation, phase A, 2026-12-05]** Roboto's licence is **SIL Open Font License 1.1**, not Apache 2.0 (google/fonts `ofl/roboto/METADATA.pb` says `license: "OFL"`; `OFL.txt` reads "Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)"). OFL allows bundling, use and redistribution, including in web apps, and requires the licence text and copyright to travel with the font files; no Reserved Font Name is declared. The text is saved next to the files as `app/static/app/fonts/Roboto-OFL.txt`. The repo ships no licence file for Inter (also OFL); adding one is a separate small follow-up.
+- **[FINDING — implementation, phase A, 2026-12-05]** Page weight (bytes): Inter normal latin 72,920 and latin-ext 133,336 (italic 79,716 and 146,460). Roboto 400 latin 16,448 and latin-ext 10,052; 700 latin 16,748 and latin-ext 10,264. The preloaded file (Roboto 400 latin) is 16,448 B against Inter's 72,920 B; both weights in latin total 33,196 B. Files are Google Fonts static woff2 instances (v51), one per weight and subset, not the variable font (variable latin would be 37,520 B). Weight 500 is not shipped (only `Toaster.scss` uses it; it renders as 400).
+- **[FINDING — implementation, phase A, 2026-12-05]** `btn-secondary` today follows the Theme `secondary` colour (`theme.css` L92), so the alias to the `btn-default` look is a visible change (white to light grey). The five `#fff` literals named in the spec are now nine in `fork.css` (WS2.x added four more, on map and panel backgrounds); phase B converts only those that are text on coloured buttons, and leaves white backgrounds alone.
+- **[DECISION — implementation, phase A, 2026-12-05]** Text scale names: `--wo-text-xs` 12, `-sm` 13, `-md` 14, `-base` 15, `-lg` 16, `-xl` 20, `-2xl` 24 px (the spec's "xs … xl" lists six sizes; the sixth needed a name). `--wo-danger-hover` is `#A93226`.
 - **[PROPOSED — this spec, pending approval]** Prefix `--wo-`; retire `--fork-*` (Q1).
 - **[PROPOSED — this spec, pending approval]** No new Theme fields, no migration, no change to Theme defaults in Release 3 (Q9).
 - **[PROPOSED — this spec, pending approval]** `ModelView.scss` and the 3D viewer out of Release 3 (Q8).
