@@ -50,6 +50,12 @@ services:
       - WO_TAPIS_EXEC_SYSTEM_ID
       - WO_TAPIS_CREDENTIAL_CACHE_SECONDS
       - WO_UI_TASK_WIZARD
+      # Fork (UX-35): task lifecycle flag and limits, read by the webapp and the worker
+      - WO_TASK_LIFECYCLE_V2
+      - WO_TASK_CANCEL_BOUND_MINUTES
+      - WO_TASK_CREATE_MAX_ATTEMPTS
+      - WO_TASK_CREATE_RETRY_SECONDS
+      - WO_TASK_STATUS_TTL_SECONDS
       - WO_TAPIS_CLIENT_ID
       - WO_TAPIS_CLIENT_KEY
       - WO_TAPIS_CLIENT_SECRET
@@ -143,6 +149,12 @@ services:
       - WO_TAPIS_EXEC_SYSTEM_ID
       - WO_TAPIS_CREDENTIAL_CACHE_SECONDS
       - WO_UI_TASK_WIZARD
+      # Fork (UX-35): task lifecycle flag and limits, read by the webapp and the worker
+      - WO_TASK_LIFECYCLE_V2
+      - WO_TASK_CANCEL_BOUND_MINUTES
+      - WO_TASK_CREATE_MAX_ATTEMPTS
+      - WO_TASK_CREATE_RETRY_SECONDS
+      - WO_TASK_STATUS_TTL_SECONDS
       - WO_TAPIS_CLIENT_ID
       - WO_TAPIS_CLIENT_KEY
       - WO_TAPIS_CLIENT_SECRET

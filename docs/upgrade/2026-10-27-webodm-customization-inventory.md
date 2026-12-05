@@ -1524,8 +1524,11 @@ the workstream's issue on the fork.
 - **Why:** Release 2 plan, WS0.5 and WS0.6: the new behaviour ships off and is turned on
   after the processing node supports it.
 - **How:** Upstream file `webodm/settings.py`: one block marked `Fork (UX-35)`.
-- **Source:** [webodm/settings.py](../../webodm/settings.py), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py)
-- **Upgrade checks:** Keep the block when merging upstream's `settings.py`; run
+  `docker-compose.yml` passes the five variables to the webapp and the worker (both read
+  them), marked `Fork (UX-35)`; `.env.sample` lists them.
+- **Source:** [webodm/settings.py](../../webodm/settings.py), [docker-compose.yml](../../docker-compose.yml), [.env.sample](../../.env.sample), [app/tests/test_task_lifecycle_schema.py](../../app/tests/test_task_lifecycle_schema.py)
+- **Upgrade checks:** Keep the block when merging upstream's `settings.py`, and the five
+  variables in both `environment` lists of `docker-compose.yml`; run
   `app.tests.test_task_lifecycle_schema`.
 - **Upgrade disposition:** Unreviewed.
 
@@ -1613,3 +1616,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-34 adds the REMOVE guard and the resume gate (WP13, WP11 API and UI); UX-36 adds the cancel state to the task API and the row.
 - 2026-12-04: UX-34 adds the create retry and unconfirmed hold, the outage hold and the refused-restart hold behind the lifecycle flag (WP9 to WP11), with the column `Task.create_unconfirmed_at`; UX-32 adds the retryable create class and `request_never_sent`.
 - 2026-12-04: UX-34 adds the staff clear (WP14) and keeps the UNCONFIRMED hold with the flag off; UX-36 adds the staff-only `staff_clear` field and the row's "Mark canceled (staff)"; UX-03's `TaskCancel` gains the staff confirmation text.
+- 2026-12-04: UX-35: `docker-compose.yml` passes the lifecycle variables to the webapp and the worker; without it the flag could not be turned on.
