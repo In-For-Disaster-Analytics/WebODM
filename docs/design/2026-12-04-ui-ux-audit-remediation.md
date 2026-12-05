@@ -1410,6 +1410,20 @@ Deviations and choices made while building Release 1:
   replacing the shown one; the notice before Train then names what that run removes
   (the shown version stays exempt, so the new run takes one of the 5 slots). Uses
   `SplatRun.make_active` from migration 0066; lifecycle spec D-y.
+- **Pre-PR QA of the whole Release 2 diff (2026-12-04).** Three independent reviews: the
+  lifecycle commits (spec D-x), WS1.1 to WS1.4 and WS1.5 to WS1.8, plus WS1.7 make_active and
+  the §F sign-in. No security finding. Fixed: failure advice fitted to the queue the task ran
+  on, and a time-limit message beats "Killed" (0853779c); "Copied" only after a real copy;
+  the support email body capped; text attributes on the HPC access page; Guided GCPs
+  `reapply=false`; the "Not updating" flash after a restart; retention wording (7734f097);
+  `make_active` null and the 401-only sign-in answer (7383a499). Accepted as they are: the
+  3D view reads `ept.json` once before Potree (same URL and cookies, after a HEAD request
+  that succeeded); the failed-splat dismissal is per browser, not per user (documented in
+  `SplatFailure.js`); "Hide" reuses upstream's delete error text. Left for Release 3:
+  `Toggle` as a real button (Space key, `aria-expanded` on the expand toggle); the unused
+  `memoryError`/`friendlyTaskError` state in `TaskListItem.jsx`; one `SUPPORT_EMAIL`
+  constant; the "safer first try" run-time line when the user's run time is already longer;
+  `ViewNotice` resetting when its text changes; `max-concurrency` in the Review summary.
 - **User guide (WS1.9).** Approved: a new public repo `In-For-Disaster-Analytics/WEBODM_USERGUIDE`
   (MkDocs, built-in theme, `gh-pages` branch, like `DYNAMO_USERGUIDE`), published with the
   Release 2 deploy.
