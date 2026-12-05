@@ -1604,6 +1604,36 @@ Deviations and choices made while building Release 1:
 - **This record waits.** It is on the local branch `ux/post-release-3` and is pushed with the
   next change, not as a documentation-only PR.
 
+### 2026-12-05 · Lifecycle watch: a timed-out job left its task running
+
+- **What happened.** Will's 6-hour run (task 45701b5d, Tapis job ae1b9a43, 2 nodes, normal
+  queue) reached its Slurm wall limit at 18:45Z (Tapis `SCHEDULER_TIMEOUT`). The owner's
+  token held by ClusterODX had expired, so ClusterODX never read the job's end. At 19:43Z its
+  offline sweep removed the silent worker and its routes without failing the task. From then
+  on `/info` answered "no task table entry", and WebODM, with `WO_TASK_LIFECYCLE_V2` on, held
+  the task as running (with the flag off, the same answer fails the task). This is the
+  failure the watch was for; #65 stays open.
+- **Fixed in ClusterODX (Will: "yes do 1 now").** be19c23 on the fork's `master` (fast-forward,
+  no PR): the offline sweep fails the tasks routed to a worker it removes, with "Tapis job
+  <uuid> stopped answering for N minutes, so its worker was removed. The job most likely
+  reached its time limit. Check the job in Tapis." 44 suites pass; one QA review (no
+  blocker). Deployed 2026-12-05 23:22Z after a look-only check (no open job record, no active
+  task but the stuck one, no splat run), with backups `~/backups/*.pre-offline-fail-20261205-232156.json`.
+  It does not reach the stuck task, whose route was already gone: it needs "Mark canceled
+  (staff)".
+- **Next WebODM release (Will: "2 with next release"):**
+  - tell the task's owner when the node has stopped reporting a task (today only staff see
+    it, through the staff clear), and log it once, not every 5 seconds (~25,000 lines in 3.5 h);
+  - a FAILED answer for a task whose cancel is pending ends it as canceled: a cancel of a
+    routed task goes to the worker and leaves no cancel state in ClusterODX, so the new
+    failure reaches a task the user was cancelling (QA review).
+- **Later, each needs a design:**
+  - end a job once its last task has failed. The same task's first run (job 13dab7f5, 4 h on
+    `vm-small`) failed after 7 minutes but its worker ran to the wall limit; the worker
+    ending itself needs no token;
+  - the token problem behind both: the owner's token expires before long jobs end, so nobody
+    can read or cancel the job (service identity or refreshed tokens).
+
 ## User feedback / decisions
 
 - 2026-12-04, Will: "I think we should build a plan to fix your audit."
