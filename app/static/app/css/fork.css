@@ -5,6 +5,15 @@
  * Colours are CSS custom properties with hex fallbacks: the first design tokens
  * (WS3.1 builds on them). Overrides live here, never in theme.css or main.scss.
  * Every pair below meets 4.5:1 (WCAG AA for normal text).
+ *
+ * Tokens (WS3.1, UX-49): every custom property is `--wo-*` and has exactly one definition.
+ * Fixed tokens (links, muted, warning, success, danger, on-accent, focus, error, the
+ * secondary-button family, spacing, text sizes, font) are defined in the :root block below
+ * and are not admin-overridable: this file loads after the Theme's custom CSS. Theme-derived
+ * tokens (text, bg, btn-primary, header-bg, header-text, border, panel, notice-success,
+ * notice-failed, dialog-warning) are defined in app/templates/app/wo_theme_tokens.css, per
+ * request. A rule here that reads one of those must carry the literal production value as a
+ * fallback, e.g. var(--wo-text, #222222).
  */
 
 :root {
@@ -21,6 +30,29 @@
     --wo-focus: #3D6ACC;
     --wo-error: #A12B20;                /* failure text and border on --wo-error-bg: 6.26 */
     --wo-error-bg: #FBEAE8;
+    --wo-on-accent: #FFFFFF;              /* text on coloured buttons (applied in WS3.1 phase B); on #2C3E50: 10.98 */
+    --wo-danger: #C0392B;                 /* danger button; white on this: 5.44 (Theme button_danger #E74C3C is 3.82) */
+    --wo-danger-hover: #A93226;
+
+    /* Spacing scale (px) */
+    --wo-space-1: 4px;
+    --wo-space-2: 8px;
+    --wo-space-3: 12px;
+    --wo-space-4: 16px;
+    --wo-space-5: 24px;
+    --wo-space-6: 32px;
+
+    /* Text sizes (px only: Bootstrap 3 sets html{font-size:10px}, so rem would be a tenth) */
+    --wo-text-xs: 12px;
+    --wo-text-sm: 13px;
+    --wo-text-md: 14px;
+    --wo-text-base: 15px;                 /* today's body size */
+    --wo-text-lg: 16px;
+    --wo-text-xl: 20px;
+    --wo-text-2xl: 24px;
+
+    /* Body face; defined here, applied to body in WS3.1 phase B */
+    --wo-font: "Roboto", "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
 
 /* Links */

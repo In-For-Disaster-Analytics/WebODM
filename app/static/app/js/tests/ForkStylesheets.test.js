@@ -37,3 +37,76 @@ describe('fork stylesheets', () => {
     });
   });
 });
+
+// WS3.1 token checks. `--wo-*` custom properties have two sources: the fixed tokens in
+// fork.css and the Theme-derived block in the wo_theme_tokens.css template.
+const TOKEN_TEMPLATE = 'app/templates/app/wo_theme_tokens.css';
+const TOKEN_USERS = [
+  'app/static/app/css/fork.css',
+  TOKEN_TEMPLATE,
+  'app/static/app/js/css/TaskListItem.scss',
+  'coreplugins/guidedgcp/public/workspace.css'
+];
+
+const read = file => fs.readFileSync(path.join(REPO, file), 'utf8');
+const stripComments = css => css.replace(/\/\*[\s\S]*?\*\//g, '');
+// Names declared as `--wo-x:` (a var() read has no colon after the name).
+const definitions = css => (stripComments(css).match(/--wo-[a-z0-9-]+(?=\s*:)/g) || []);
+// Every `var(--wo-x ...)` read: [name, hasFallback].
+const reads = css => {
+  const out = [];
+  const re = /var\(\s*(--wo-[a-z0-9-]+)\s*(,)?/g;
+  let m;
+  const text = stripComments(css);
+  while ((m = re.exec(text)) !== null) out.push([m[1], !!m[2]]);
+  return out;
+};
+
+describe('--wo-* tokens', () => {
+  const forkDefs = definitions(read('app/static/app/css/fork.css'));
+  const themeDefs = definitions(read(TOKEN_TEMPLATE));
+
+  it('finds definitions and reads', () => {
+    expect(definitions('a{--wo-x: 1; color: var(--wo-y, red);} /* --wo-z: 2 */')).toEqual(['--wo-x']);
+    expect(reads('a{color: var(--wo-y, red); b: var( --wo-z )}')).toEqual([['--wo-y', true], ['--wo-z', false]]);
+  });
+
+  it('defines the ten Theme-derived tokens in the template', () => {
+    expect(themeDefs.length).toBe(10);
+  });
+
+  it('defines no token in two sources, or twice in one', () => {
+    const all = forkDefs.concat(themeDefs);
+    const dupes = all.filter((name, i) => all.indexOf(name) !== i);
+    expect(dupes).toEqual([]);
+  });
+
+  it('defines every token that is read', () => {
+    const defined = new Set(forkDefs.concat(themeDefs));
+    const missing = [];
+    TOKEN_USERS.forEach(file => {
+      reads(read(file)).forEach(([name]) => {
+        if (!defined.has(name)) missing.push(`${file}: ${name}`);
+      });
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it('gives every Theme-derived read a literal fallback', () => {
+    const themeDerived = new Set(themeDefs);
+    const bare = [];
+    TOKEN_USERS.forEach(file => {
+      reads(read(file)).forEach(([name, hasFallback]) => {
+        if (themeDerived.has(name) && !hasFallback) bare.push(`${file}: ${name}`);
+      });
+    });
+    expect(bare).toEqual([]);
+  });
+
+  it('uses no rem in fork.css or the token template', () => {
+    // Bootstrap 3 sets html{font-size:10px}, so rem renders at a tenth of its size.
+    ['app/static/app/css/fork.css', TOKEN_TEMPLATE].forEach(file => {
+      expect(stripComments(read(file)).match(/[0-9.]rem\b/g)).toBeNull();
+    });
+  });
+});
