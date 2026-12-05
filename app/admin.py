@@ -27,6 +27,7 @@ from app.models import TaskRun
 from app.plugins import get_plugin_by_name, enable_plugin, disable_plugin, delete_plugin, valid_plugin, \
     get_plugins_persistent_path, clear_plugins_cache, init_plugins, get_plugins
 from .models import Project, Task, Setting, Theme
+from .theme_contrast import failing_pairs, warning_message  # Fork (UX-50)
 from django import forms
 
 # Tapis OAuth2 Admin Classes
@@ -209,6 +210,12 @@ class ThemeModelForm(forms.ModelForm):
 
 class ThemeAdmin(admin.ModelAdmin):
     form = ThemeModelForm
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        # Fork (UX-50, STYLE-1): warn, never block, when a text pair that renders is below 4.5:1
+        for pair in failing_pairs({f.name: getattr(obj, f.name) for f in obj._meta.fields}):
+            messages.warning(request, warning_message(pair))
 
     def has_delete_permission(self, request, obj=None):
         if Theme.objects.count() <= 1:
