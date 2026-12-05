@@ -30,7 +30,7 @@
     --wo-focus: #3D6ACC;
     --wo-error: #A12B20;                /* failure text and border on --wo-error-bg: 6.26 */
     --wo-error-bg: #FBEAE8;
-    --wo-on-accent: #FFFFFF;              /* text on coloured buttons (applied in WS3.1 phase B); on #2C3E50: 10.98 */
+    --wo-on-accent: #FFFFFF;              /* text on coloured buttons (btn-primary, btn-success, btn-danger); on #2C3E50: 10.98 */
     --wo-danger: #C0392B;                 /* danger button; white on this: 5.44 (Theme button_danger #E74C3C is 3.82) */
     --wo-danger-hover: #A93226;
 
@@ -51,8 +51,13 @@
     --wo-text-xl: 20px;
     --wo-text-2xl: 24px;
 
-    /* Body face; defined here, applied to body in WS3.1 phase B */
+    /* Body face (applied to body below); Inter stays in the stack as the fallback */
     --wo-font: "Roboto", "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+/* Body face: Roboto (self-hosted, fonts/Roboto.css). Bootstrap sets the body size, 15px = --wo-text-base. */
+body {
+    font-family: var(--wo-font);
 }
 
 /* Links */
@@ -93,11 +98,14 @@ p a:not(.btn), .alert a:not(.btn), .help-block a, .project-list-item .project-li
     color: var(--wo-warning);
 }
 
-/* Secondary buttons, tags and version badges */
+/* Secondary buttons, tags and version badges. btn-secondary (used by upstream and plugin call sites) is an alias of btn-default. */
 .btn-default, .btn-default:active, .open > .dropdown-toggle.btn-default,
 .btn-default:hover, .open > .dropdown-toggle.btn-default:hover,
 .btn-default:focus, .open > .dropdown-toggle.btn-default:focus,
 .btn-default[disabled]:hover, .btn-default[disabled]:focus, .btn-default[disabled]:active,
+.btn-secondary, .btn-secondary:active, .open > .dropdown-toggle.btn-secondary,
+.btn-secondary:hover, .open > .dropdown-toggle.btn-secondary:hover,
+.btn-secondary:focus, .open > .dropdown-toggle.btn-secondary:focus,
 .label-default,
 .tag-badge,
 .pagination > .active > a, .pagination > .active > span,
@@ -110,7 +118,10 @@ p a:not(.btn), .alert a:not(.btn), .help-block a, .project-list-item .project-li
 }
 .btn-default:hover, .open > .dropdown-toggle.btn-default:hover,
 .btn-default:active, .open > .dropdown-toggle.btn-default:active,
-.btn-default:focus, .open > .dropdown-toggle.btn-default:focus {
+.btn-default:focus, .open > .dropdown-toggle.btn-default:focus,
+.btn-secondary:hover, .open > .dropdown-toggle.btn-secondary:hover,
+.btn-secondary:active, .open > .dropdown-toggle.btn-secondary:active,
+.btn-secondary:focus, .open > .dropdown-toggle.btn-secondary:focus {
     background-color: var(--wo-btn-default-bg-hover);
     border-color: var(--wo-btn-default-border);
 }
@@ -127,13 +138,45 @@ p a:not(.btn), .alert a:not(.btn), .help-block a, .project-list-item .project-li
 .label-success {
     background-color: var(--wo-success);
     border-color: var(--wo-success);
-    color: #fff;
+    color: var(--wo-on-accent);
 }
 .btn-success:hover, .btn-success:focus, .btn-success:active:hover,
 .open > .dropdown-toggle.btn-success:hover, .open > .dropdown-toggle.btn-success:focus {
     background-color: var(--wo-success-hover);
     border-color: var(--wo-success-hover);
-    color: #fff;
+    color: var(--wo-on-accent);
+}
+
+/* Primary buttons: the text is fixed white, so a dark Theme Secondary cannot make it dark on a dark button */
+.btn-primary, .btn-primary:active, .btn-primary.active, .open > .dropdown-toggle.btn-primary,
+.btn-primary:hover, .btn-primary.active:hover, .open > .dropdown-toggle.btn-primary:hover,
+.btn-primary:active, .btn-primary.active:active, .open > .dropdown-toggle.btn-primary:active,
+.btn-primary:focus, .btn-primary.active:focus, .open > .dropdown-toggle.btn-primary:focus,
+.btn-primary[disabled]:hover, .btn-primary.active[disabled]:hover, .open > .dropdown-toggle.btn-primary[disabled]:hover,
+.btn-primary[disabled]:focus, .btn-primary.active[disabled]:focus, .open > .dropdown-toggle.btn-primary[disabled]:focus,
+.btn-primary[disabled]:active, .btn-primary.active[disabled]:active, .open > .dropdown-toggle.btn-primary[disabled]:active {
+    color: var(--wo-on-accent);
+}
+
+/* Danger buttons: fixed red (the Theme's Button Danger, #E74C3C, is 3.82:1 with white text) */
+.btn-danger, .btn-danger:active, .open > .dropdown-toggle.btn-danger {
+    background-color: var(--wo-danger);
+    border-color: var(--wo-danger);
+    color: var(--wo-on-accent);
+}
+.btn-danger:hover, .open > .dropdown-toggle.btn-danger:hover,
+.btn-danger:active, .open > .dropdown-toggle.btn-danger:active,
+.btn-danger:focus, .open > .dropdown-toggle.btn-danger:focus,
+.btn-danger[disabled]:hover, .open > .dropdown-toggle.btn-danger[disabled]:hover,
+.btn-danger[disabled]:active, .open > .dropdown-toggle.btn-danger[disabled]:active,
+.btn-danger[disabled]:focus, .open > .dropdown-toggle.btn-danger[disabled]:focus {
+    background-color: var(--wo-danger-hover);
+    border-color: var(--wo-danger-hover);
+    color: var(--wo-on-accent);
+}
+/* Danger text (the "Deprecated" plugin tag, the offline node icon) reads the same red */
+.theme-color-button-danger {
+    color: var(--wo-danger);
 }
 
 /* Progress fill (the bar already prints its percentage) */

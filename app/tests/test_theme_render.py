@@ -29,6 +29,12 @@ class TestThemeTokenRender(BootTestCase):
         self.assertEqual(sorted(found), sorted(TOKENS))
         return found
 
+    def test_the_head_preloads_roboto_and_versions_the_fork_assets(self):
+        body = render_to_string('500.html')
+        self.assertRegex(body, r'<link rel="preload" href="[^"]*Roboto-normal-400-latin\.woff2\?v=r3" as="font"')
+        self.assertRegex(body, r'href="[^"]*fonts/Roboto\.css\?v=r3"')
+        self.assertRegex(body, r'href="[^"]*css/fork\.css\?v=r3"')
+
     def test_the_login_page_has_the_block(self):
         request = RequestFactory().get('/login/')
         request.user = User.objects.get(username='testuser')

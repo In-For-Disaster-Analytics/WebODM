@@ -110,3 +110,28 @@ describe('--wo-* tokens', () => {
     });
   });
 });
+
+describe('Roboto', () => {
+  const css = read('app/static/app/fonts/Roboto.css');
+  const urls = (css.match(/url\(([^)?]+)(\?[^)]*)?\)/g) || []).map(u => u.replace(/url\(|\?[^)]*\)|\)/g, ''));
+
+  it('declares 400 and 700 in latin and latin-ext with font-display: swap', () => {
+    expect(urls.sort()).toEqual([
+      'Roboto-normal-400-latin-ext.woff2', 'Roboto-normal-400-latin.woff2',
+      'Roboto-normal-700-latin-ext.woff2', 'Roboto-normal-700-latin.woff2'
+    ]);
+    expect((css.match(/font-display: swap/g) || []).length).toBe(4);
+  });
+
+  it('has every font file and the licence text next to it', () => {
+    urls.concat(['Roboto-OFL.txt', 'Inter-OFL.txt']).forEach(f => {
+      expect(fs.existsSync(path.join(REPO, 'app/static/app/fonts', f))).toBe(true);
+    });
+  });
+
+  it('applies --wo-font to the body, with Inter still in the stack', () => {
+    const fork = read('app/static/app/css/fork.css');
+    expect(fork).toMatch(/body\s*\{\s*font-family:\s*var\(--wo-font\)/);
+    expect(fork).toMatch(/--wo-font:\s*"Roboto",\s*"Inter"/);
+  });
+});
