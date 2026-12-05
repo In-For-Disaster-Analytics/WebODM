@@ -1342,6 +1342,109 @@ def ws15_hpc_page():
         shot(page, 'ws15-hpc-access-not-tapis', out=OUT_CHECKS)
 
 
+# --- Release 2: task lifecycle (spec docs/design/2026-12-04-task-lifecycle.md, WP18) ---------
+# Needs UX_AUDIT_TASK_LIFECYCLE=YES UX_AUDIT_DEBUG=NO ./up.sh, then ./seed.sh. The staff clear
+# check changes the seeded "Cancel not confirmed" task: run ./seed.sh again to repeat it.
+LIFECYCLE = 'Lifecycle: Lonestar6 states'
+
+
+def life_row(page, name):
+    return page.locator('.task-list-item', has=page.locator('.name-link', has_text=name)).first
+
+
+def lifecycle_rows():
+    with browser('researcher') as page:
+        open_project(page, LIFECYCLE)
+        rows = {name: life_row(page, name).inner_text() for name in
+                ('Queued on Lonestar6', 'Cancel requested', 'Cancel declined', 'Cancel not confirmed',
+                 'Status not fresh', 'Submission not confirmed')}
+        shot(page, 'r2-lifecycle-owner', full=True, out=OUT_CHECKS)
+        axe(page, 'r2-lifecycle-owner')
+        check('WP15 a queued job says so', 'Lonestar6: waiting in the queue' in rows['Queued on Lonestar6'],
+              rows['Queued on Lonestar6'])
+        check('WP15 a requested cancel reads "Cancel requested", not canceled',
+              'Cancel requested' in rows['Cancel requested'] and 'Canceled' not in rows['Cancel requested'],
+              rows['Cancel requested'])
+        check('WP8 a declined cancel asks to sign in', 'Sign in to finish cancel' in rows['Cancel declined'],
+              rows['Cancel declined'])
+        check('WP8 past the bound: could not confirm', 'Could not confirm that the job stopped.' in rows['Cancel not confirmed'],
+              rows['Cancel not confirmed'])
+        check('WP15 a failed read shows the last known status', 'Last known: RUNNING' in rows['Status not fresh'],
+              rows['Status not fresh'])
+        check('WP10 an unconfirmed submission is explained', 'did not confirm' in rows['Submission not confirmed'],
+              rows['Submission not confirmed'])
+        row = life_row(page, 'Queued on Lonestar6')
+        row.locator('.name-link').click()
+        page.wait_for_timeout(1500)
+        text = row.inner_text()
+        check('WP15 the owner sees the queue and the job ID', 'job-queued-1' in text and 'normal' in text, text)
+        shot(page, 'r2-lifecycle-owner-expanded', selector='.task-list-item:has-text("Queued on Lonestar6")', out=OUT_CHECKS)
+        row = life_row(page, 'Cancel not confirmed')
+        row.locator('button.task-actions').click()
+        labels = [t.strip() for t in row.locator('.dropdown-menu-right li').all_inner_texts() if t.strip()]
+        check('WP14 the owner is not offered the staff clear', 'Mark canceled (staff)' not in labels, labels)
+
+
+def lifecycle_viewer():
+    with browser('viewer') as page:
+        open_project(page, LIFECYCLE)
+        page.wait_for_timeout(500)
+        text = page.locator('.task-list').first.inner_text() if page.locator('.task-list').count() else page.content()
+        check('WP12 a viewer sees the cancel state', 'Cancel requested' in text, text[:400])
+        check('WP12 a viewer never sees a job ID', 'job-' not in text and 'life-' not in text, text[:400])
+        status, body = api(page, 'GET', '/api/projects/{}/tasks/'.format(seed()['tasks']['life_bound']['project']))
+        keys = set().union(*[set(t) for t in body]) if status == 200 and body else set()
+        check('WP12 a viewer gets no tapis_* or staff_clear keys',
+              status == 200 and not [k for k in keys if k.startswith('tapis_') or k == 'staff_clear'], (status, sorted(keys)))
+
+
+def lifecycle_staff_clear():
+    ref = seed()['tasks']['life_bound']
+    path = '/api/projects/{}/tasks/{}/'.format(ref['project'], ref['task'])
+    with browser('researcher') as page:
+        status, body = api(page, 'POST', path + 'staff_clear/', {'confirm': True})
+        check('WP14 a user who is not staff cannot clear', status == 403, (status, body))
+    with browser('staff') as page:
+        status, body = api(page, 'POST', path + 'staff_clear/', {})
+        check('WP14 the clear needs the confirmation', status == 400, (status, body))
+        dialogs = []
+        page.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
+        open_project(page, LIFECYCLE)
+        row = life_row(page, 'Cancel not confirmed')
+        row.locator('button.task-actions').click()
+        menu = row.locator('.dropdown-menu-right')
+        shot(page, 'r2-lifecycle-staff-menu', selector='.task-list-item:has-text("Cancel not confirmed") .dropdown-menu-right', out=OUT_CHECKS)
+        check('WP14 staff are offered the clear on a held task',
+              menu.locator('a', has_text='Mark canceled (staff)').count() == 1, menu.inner_text())
+        check('WP14 a task that is not held offers no clear', not _staff_item(page, 'Queued on Lonestar6'))
+        row = life_row(page, 'Cancel not confirmed')
+        row.locator('button.task-actions').click()
+        row.locator('.dropdown-menu-right a', has_text='Mark canceled (staff)').click()
+        page.wait_for_timeout(2500)
+        check('WP14 staff are asked to check the job in Tapis first',
+              len(dialogs) == 1 and 'Check job job-bound-1 in Tapis' in dialogs[0], dialogs)
+        text = life_row(page, 'Cancel not confirmed').inner_text()
+        check('WP14 the cleared task says who canceled it', 'Canceled by staff. Check job job-bound-1 in Tapis.' in text, text)
+        check('WP14 the cleared task no longer shows its last polled state', 'Lonestar6: running' not in text, text)
+        shot(page, 'r2-lifecycle-staff-cleared', full=True, out=OUT_CHECKS)
+        status, body = api(page, 'GET', path)
+        check('WP14 the cleared task is canceled and no longer held',
+              status == 200 and body.get('status') == 50 and body.get('staff_clear') is None, (status, body and body.get('status')))
+        page.goto(base() + '/admin/', wait_until='networkidle')
+        recent = page.locator('#recent-actions-module').inner_text() if page.locator('#recent-actions-module').count() else ''
+        check('WP14 the clear is in the admin log ("Recent actions")', 'Cancel not confirmed' in recent, recent[:300])
+        shot(page, 'r2-lifecycle-admin-recent-actions', selector='#recent-actions-module', out=OUT_CHECKS)
+
+
+def _staff_item(page, name):
+    row = life_row(page, name)
+    row.locator('button.task-actions').click()
+    found = row.locator('.dropdown-menu-right a', has_text='Mark canceled (staff)').count() > 0
+    page.keyboard.press('Escape')
+    page.mouse.click(5, 5)
+    return found
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
@@ -1353,6 +1456,7 @@ GROUPS = {
     'ws14': [ws14_export_default, ws14_measure, ws14_fullscreen, ws14_map_types, ws14_missing_mesh, ws14_load_failures],
     'ws18': [ws18_progress, ws18_stale, ws18_phone, ws18_hpc_box],
     'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about, ws15_hpc_page],
+    'lifecycle': [lifecycle_rows, lifecycle_viewer, lifecycle_staff_clear],
     'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,
              ws16_viewer_focus, ws16_map_markers, ws16_names_and_polish, ws16_contrast],
 }

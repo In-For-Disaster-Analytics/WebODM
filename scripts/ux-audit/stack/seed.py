@@ -232,6 +232,43 @@ os.makedirs(os.path.dirname(draft_file), exist_ok=True)
 with open(draft_file, 'w') as f:
     json.dump({'revision': 'seeded-revision', 'draft': draft, 'applied_task_id': str(gcp_copy.id)}, f)
 
+# --- task lifecycle (Release 2): held states and the cached Lonestar6 status ------------
+# Shown only with WO_TASK_LIFECYCLE_V2=YES (UX_AUDIT_TASK_LIFECYCLE=YES ./up.sh) and a real
+# cache (UX_AUDIT_DEBUG=NO). No worker runs, so the states stay as seeded.
+from app.services import node_requests, tapis_jobs
+from nodeodm.node_requests import CreateFailure, CREATE_UNKNOWN
+
+life = Project.objects.create(owner=researcher, name='Lifecycle: Lonestar6 states',
+                              description='Release 2 task lifecycle states')
+assign_perm('view_project', editor, life)
+assign_perm('change_project', editor, life)
+assign_perm('view_project', viewer, life)
+iso = (now - datetime.timedelta(minutes=20)).isoformat()
+
+
+def life_task(name, status, raw=None, **kw):
+    t = task(life, name, status=status, **kw)
+    if raw:
+        tapis_jobs.record_status(t.id, {'tapisStatus': raw, 'tapisStatusAt': iso})
+        tapis_jobs.record_job_details(t.id, {'queue': 'normal', 'submittedAt': iso})
+    return t
+
+
+life_queued = life_task('Queued on Lonestar6', status_codes.QUEUED, 'QUEUED', uuid='life-queued',
+                        tapis_job_id='job-queued-1')
+life_cancel = life_task('Cancel requested', status_codes.RUNNING, 'RUNNING', uuid='life-cancel',
+                        tapis_job_id='job-cancel-1', cancel_requested_at=now)
+life_declined = life_task('Cancel declined', status_codes.RUNNING, 'RUNNING', uuid='life-declined',
+                          tapis_job_id='job-declined-1', cancel_requested_at=now)
+node_requests._set_outcome(life_declined, node_requests.CANCEL_DECLINED)
+life_bound = life_task('Cancel not confirmed', status_codes.RUNNING, 'RUNNING', uuid='life-bound',
+                       tapis_job_id='job-bound-1', cancel_requested_at=now - datetime.timedelta(hours=1))
+life_stale = life_task('Status not fresh', status_codes.RUNNING, 'RUNNING', uuid='life-stale',
+                       tapis_job_id='job-stale-1')
+tapis_jobs.record_poll_failure(life_stale.id)
+life_unconfirmed = life_task('Submission not confirmed', None, uuid='')
+node_requests.handle_create_failure(life_unconfirmed, CreateFailure(CREATE_UNKNOWN, 'No UUID in response', 200))
+
 # --- browser sessions per role, and IDs for the capture scripts -------------
 engine = import_module(settings.SESSION_ENGINE)
 
@@ -254,7 +291,8 @@ seed = {
     'sessions': {u.username: session(u) for u in (researcher, colleague, editor, viewer, other, staff)},
     'tasks': {'ridge_v1': ref(t1), 'ridge_v2': ref(t2), 'running': ref(t3), 'oom': ref(t5),
               'church_no_mesh': ref(t6), 'shared': ref(t7), 'public': ref(t8),
-              'gcp': ref(gcp_task), 'gcp_copy': ref(gcp_copy)},
+              'gcp': ref(gcp_task), 'gcp_copy': ref(gcp_copy),
+              'life_bound': ref(life_bound), 'life_unconfirmed': ref(life_unconfirmed)},
 }
 with open(os.path.join(CACHE, 'seed.json'), 'w') as f:
     json.dump(seed, f, indent=1)

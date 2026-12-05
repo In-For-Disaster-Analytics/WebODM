@@ -739,7 +739,8 @@ def staff_clear(task, user):
     The task gets status CANCELED and ``last_error`` "Canceled by staff. Check job <id> in Tapis."
     (the job ID is stripped for users who may not see it). The submission hold and the attempt
     counter are reset, so the user can restart it; ``cancel_requested_at`` is kept for the record.
-    A pending cancel, restart or resume is dropped. One Django admin log entry (``LogEntry``,
+    A pending cancel, restart or resume is dropped, and the cached Tapis status is forgotten (the
+    task is no longer polled, so it would keep showing the last state). One Django admin log entry (``LogEntry``,
     "Recent actions") records who cleared what (Q10).
     """
     from django.contrib.admin.models import LogEntry, CHANGE
@@ -777,6 +778,8 @@ def staff_clear(task, user):
 
     for name in update:
         setattr(task, name, getattr(row, name))
+    from app.services import tapis_jobs
+    tapis_jobs.clear_status(task.id)  # the last polled state ("running") would contradict "Canceled by staff"
     cache.delete(_outcome_key(task))
     clear_unreachable(task)
     cache.delete(_create_retry_key(task))

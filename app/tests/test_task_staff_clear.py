@@ -15,7 +15,7 @@ from rest_framework.test import APIClient
 
 from app import pending_actions
 from app.models import Task
-from app.services import node_requests
+from app.services import node_requests, tapis_jobs
 from app.tests.test_task_lifecycle_api import ApiCase
 from nodeodm import status_codes
 from nodeodm.models import ProcessingNode
@@ -72,6 +72,7 @@ class StaffClearEndpointTests(StaffClearCase):
 
     def test_a_cancel_past_the_bound_is_canceled_and_logged(self):
         task = self.held_cancel(pending_action=pending_actions.CANCEL)
+        tapis_jobs.record_status(task.id, {'tapisStatus': 'RUNNING'})
         res = self.clear(task)
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data, {'success': True})
@@ -81,6 +82,7 @@ class StaffClearEndpointTests(StaffClearCase):
         self.assertIsNotNone(task.cancel_requested_at)  # kept for the record
         self.assertIsNone(task.pending_action)
         self.assertEqual((task.uuid, task.tapis_job_id), ('node-task-1', 'job-9'))
+        self.assertIsNone(tapis_jobs.get_status(task.id))  # no "running" next to "Canceled by staff"
 
         entry = self.log_entries(task).get()
         self.assertEqual((entry.user_id, entry.action_flag), (self.staff.pk, CHANGE))

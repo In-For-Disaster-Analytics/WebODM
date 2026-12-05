@@ -54,6 +54,13 @@ The stack runs with `WO_DEBUG=YES`, so Django shows its own technical 404 page. 
 the 403 and 404 pages (`checks.py ws15`), start it with `UX_AUDIT_DEBUG=NO ./up.sh`
 (`runserver --insecure` still serves the static files).
 
+The Release 2 task lifecycle is off by default. To check it (`checks.py lifecycle`),
+start the stack with `UX_AUDIT_TASK_LIFECYCLE=YES UX_AUDIT_DEBUG=NO ./up.sh`: the Lonestar6
+status is read from the cache, which needs `WO_DEBUG=NO`. `seed.sh` adds the project
+"Lifecycle: Lonestar6 states" with one task per held state. No worker runs, so the states
+stay as seeded; the staff clear check changes one of them, so run `./seed.sh` again before
+repeating it.
+
 `up.sh` serves on `http://127.0.0.1:8792` (`UX_AUDIT_PORT`). Containers are
 named `ux-audit-*` (`UX_AUDIT_PREFIX`). Run `up.sh` again after changing code;
 it re-snapshots the working tree, including uncommitted changes.
