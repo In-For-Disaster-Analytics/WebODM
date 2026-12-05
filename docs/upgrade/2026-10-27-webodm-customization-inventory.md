@@ -1621,3 +1621,4 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-34 adds the staff clear (WP14) and keeps the UNCONFIRMED hold with the flag off; UX-36 adds the staff-only `staff_clear` field and the row's "Mark canceled (staff)"; UX-03's `TaskCancel` gains the staff confirmation text.
 - 2026-12-04: UX-35: `docker-compose.yml` passes the lifecycle variables to the webapp and the worker; without it the flag could not be turned on.
 - 2026-12-04: UX-34: a task PATCH writes only the columns it sets; the staff clear takes the worker's task lock. UX-32/UX-36: no cancel notice on a task that finished, failed or was canceled.
+- 2026-12-04: UX-34: a resume check the node refuses for the sign-in (401/403) reads "Sign in again to resume", uncached and not gated, with the lifecycle flag on (`nodeodm/models.py`, `app/api/tasks.py`, `TaskListItem.jsx`, `RestartAdvice.js`).
