@@ -2,7 +2,7 @@
   var html2canvas;
   var title = "";
 
-  var takeScreenshot = function(el, ignore, onclone){
+  var takeScreenshot = function(el, ignore, onclone, keep){
     return html2canvas(el, {
       allowTaint: true,
       useCORS: true,
@@ -13,6 +13,8 @@
         for (var i = 0; i < ignore.length; i++){
           if (e.classList.contains(ignore[i])) return true;
         }
+        // Fork (UX-45, view-11): drop map buttons but keep the scale bar, the legend and the attribution
+        if (keep && e.classList.contains("leaflet-control")) return !keep(e);
         return false;
       }
     }).then(function(canvas) {
@@ -27,7 +29,7 @@
     });
   }
 
-  var registerApiActionButton = function(apiActionButton, getTitle, getContainer, ignore = [], onclone = function(doc){ return doc; }){
+  var registerApiActionButton = function(apiActionButton, getTitle, getContainer, ignore = [], onclone = function(doc){ return doc; }, keep = null){
     apiActionButton([
       'snapshot/node_modules/html2canvas/dist/html2canvas.min.js'
     ], function(options, h2c){
@@ -42,12 +44,18 @@
         icon.className = "fa fa-circle-notch fa-spin";
         btnRef.disabled = true;
         
-        takeScreenshot(getContainer(options), 
-          ignore,
-          onclone
-        ).then(function(){
+        var done = function(){
           icon.className = "fa fa-camera";
           btnRef.disabled = false;
+        };
+        takeScreenshot(getContainer(options), 
+          ignore,
+          onclone,
+          keep
+        ).then(done, function(err){
+          // Fork (UX-45, view-11): a tainted canvas must not leave the button spinning
+          done();
+          if (window.console) console.error("Snapshot failed", err);
         });
       };
 
@@ -73,7 +81,7 @@
     }, function(options){
       return options.map._container;
     },
-    ["leaflet-popup-pane", "leaflet-control-container"],
+    ["leaflet-popup-pane"],
     function(doc){
       var overlay = doc.querySelector(".leaflet-overlay-pane .leaflet-zoom-animated");
       if (!overlay) return doc;
@@ -89,6 +97,11 @@
       }
 
       return doc;
+    },
+    function(e){
+      return e.classList.contains("leaflet-control-scale") ||
+             e.classList.contains("map-legend") ||
+             e.classList.contains("leaflet-control-attribution");
     });
   registerApiActionButton(PluginsAPI.ModelView.addActionButton, function(options){
       var modelTitle = options.viewer.renderArea.parentElement.parentElement.parentElement.parentElement.querySelector(".model-title");

@@ -606,6 +606,117 @@ describe('<TaskWizard />', () => {
       expect(wrapper.find('.review-unsupported').exists()).toBe(false);
     });
 
+    // WS2.1 (setup-6, setup-8, setup-10, deferred QA items)
+    describe('wizard and versions (WS2.1)', () => {
+      const toStep = (wrapper, step) => { wrapper.setState({ step }); wrapper.update(); };
+
+      it('collapses the map, Name and Node after step 1 and shows one summary line instead (setup-6)', () => {
+        const { wrapper } = mountWizard({ imagesCount: 120 });
+        expect(wrapper.find('WizardSummary').exists()).toBe(false);
+        expect(wrapper.find('div.wizard-collapsed').exists()).toBe(false);
+
+        toStep(wrapper, 'options');
+        expect(wrapper.find('div.wizard-collapsed').exists()).toBe(true);
+        const summary = wrapper.find('WizardSummary');
+        expect(summary.prop('name')).toBe('Flight 1');
+        expect(summary.prop('imagesCount')).toBe(120);
+        expect(summary.prop('nodeLabel')).toBe('ClusterODX');
+        // the form (and the map in the step-one extras) stay mounted, only hidden
+        expect(wrapper.find(EditTaskForm).exists()).toBe(true);
+
+        toStep(wrapper, 'compute');
+        expect(wrapper.find('WizardSummary').exists()).toBe(true);
+        toStep(wrapper, 'review');
+        expect(wrapper.find('WizardSummary').exists()).toBe(false); // Review lists the same facts
+      });
+
+      it('Change on the summary goes back to the first step, and the map is told to resize', () => {
+        const { wrapper } = mountWizard();
+        toStep(wrapper, 'options');
+        const resize = jest.fn();
+        window.addEventListener('resize', resize);
+        wrapper.find('WizardSummary').prop('onChange')();
+        wrapper.update();
+        expect(wrapper.state('step')).toBe('outputs');
+        expect(wrapper.find('div.wizard-collapsed').exists()).toBe(false);
+        expect(resize).toHaveBeenCalled();
+        window.removeEventListener('resize', resize);
+      });
+
+      it('says why Next is off on the Compute step, and the reason goes away with a choice (setup-10)', () => {
+        const { wrapper } = mountWizard();
+        allocationsDeferred.resolve({ allocations: [{ chargeCode: 'A' }, { chargeCode: 'B' }], preferred: '' });
+        toStep(wrapper, 'compute');
+        expect(wrapper.find('.wizard-next').prop('disabled')).toBe(true);
+        expect(wrapper.find('.wizard-blocked').text()).toBe('Choose a TACC allocation to continue.');
+        wrapper.instance().handleComputeChange({ allocation: 'B' });
+        wrapper.update();
+        expect(wrapper.find('.wizard-blocked').exists()).toBe(false);
+      });
+
+      it('says why Next is off when no output is ticked, and when no allocation exists', () => {
+        const { wrapper } = mountWizard();
+        wrapper.setState({ selected: [] });
+        expect(wrapper.find('.wizard-blocked').text()).toMatch(/at least one output/);
+
+        allocationsDeferred = $.Deferred();
+        const none = mountWizard();
+        allocationsDeferred.resolve({ allocations: [], preferred: '' });
+        toStep(none.wrapper, 'compute');
+        expect(none.wrapper.find('.wizard-blocked').text()).toMatch(/no active TACC allocation/);
+      });
+
+      it('shows the allocation on Review under the Compute step\'s label, and the cluster concurrency', () => {
+        const { wrapper } = mountWizard();
+        allocationsDeferred.resolve({ allocations: [{ chargeCode: 'BCS26030', title: 'Open Drone Map Suite' }], preferred: 'BCS26030' });
+        wrapper.setState({ extras: [{ name: 'max-concurrency', value: 4 }] });
+        toStep(wrapper, 'review');
+        expect(wrapper.find('.review-allocation').text()).toBe('Open Drone Map Suite (BCS26030)');
+        expect(wrapper.find('.review-concurrency').text()).toBe('4');
+        expect(wrapper.find('.wizard-review').text()).not.toMatch(/ on BCS26030/);
+        expect(wrapper.find('.wizard-review').text()).not.toMatch(/TAS /);
+      });
+
+      it('says Review has no allocation yet when none is chosen, and shows no concurrency row without one', () => {
+        const { wrapper } = mountWizard();
+        allocationsDeferred.resolve({ allocations: [{ chargeCode: 'A' }, { chargeCode: 'B' }], preferred: '' });
+        wrapper.setState({ extras: [], base: [] });
+        toStep(wrapper, 'review');
+        expect(wrapper.find('.review-allocation').text()).toBe('Not chosen yet');
+        expect(wrapper.find('.review-concurrency').exists()).toBe(false);
+      });
+
+      it('tells a new task to keep the tab open until the upload finishes (setup-8)', () => {
+        const { wrapper } = mountWizard();
+        toStep(wrapper, 'review');
+        expect(wrapper.find('.wizard-upload-note').text()).toMatch(/Keep this tab open until the upload finishes/);
+      });
+
+      it('leaves its Loading state when the host reports that creating the task failed (setup-8)', () => {
+        const created = $.Deferred();
+        const { wrapper, onSubmit } = mountWizard();
+        onSubmit.mockReturnValue(created.promise());
+        toStep(wrapper, 'review');
+        wrapper.find('.wizard-start').simulate('click');
+        expect(wrapper.state('loading')).toBe(true);
+        created.reject();
+        expect(wrapper.state('loading')).toBe(false);
+        wrapper.update();
+        expect(wrapper.find('.wizard-start').exists()).toBe(true);
+        expect(wrapper.state('selected').length).toBeGreaterThan(0); // the choices are still there
+      });
+
+      it('stays busy when the host answers with a request that succeeds', () => {
+        const created = $.Deferred();
+        const { wrapper, onSubmit } = mountWizard();
+        onSubmit.mockReturnValue(created.promise());
+        toStep(wrapper, 'review');
+        wrapper.find('.wizard-start').simulate('click');
+        created.resolve({});
+        expect(wrapper.state('loading')).toBe(true);
+      });
+    });
+
     it('Save as preset calls the form on the controlled options', () => {
       const { wrapper, taskForm } = mountWizard();
       wrapper.setState({ step: 'review' });
@@ -634,7 +745,7 @@ describe('<TaskWizard />', () => {
     it('keeps the form editable while the option editor is open on a later step', () => {
       const { wrapper } = mountWizard();
       wrapper.setState({ step: 'review' });
-      expect(wrapper.instance().formWrapperClass()).toBe('disabled');
+      expect(wrapper.instance().formWrapperClass()).toBe('disabled wizard-collapsed');
       wrapper.instance().handleFormStateChange(formState(tapisNode, { editingPreset: true }));
       expect(wrapper.instance().formWrapperClass()).toBe('');
     });

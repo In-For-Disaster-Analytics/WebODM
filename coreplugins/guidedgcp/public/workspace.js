@@ -8,7 +8,7 @@
     var apiBase = '/api/plugins/guidedgcp/task/' + encodeURIComponent(taskId) + '/';
     var $ = function (id) { return document.getElementById(id); };
     var ui = {
-        notice: $('gcp-notice'), subtitle: $('gcp-subtitle'), mode: $('gcp-mode'),
+        notice: $('gcp-notice'), unsaved: $('gcp-unsaved'), csvToggle: $('gcp-csv-toggle'), csvPanel: $('gcp-csv-panel'), subtitle: $('gcp-subtitle'), mode: $('gcp-mode'),
         crs: $('gcp-crs'), csvCrs: $('gcp-csv-crs'), verticalDatum: $('gcp-vertical-datum'), zUnits: $('gcp-z-units'),
         id: $('gcp-point-id'), x: $('gcp-x'), y: $('gcp-y'),
         z: $('gcp-z'), role: $('gcp-role'), source: $('gcp-source'),
@@ -71,6 +71,21 @@
         return found ? decodeURIComponent(found.substring(name.length + 1)) : '';
     }
 
+    // A short sentence for the status line. A JSON error keeps its own text; an HTML page or
+    // a very long body (a server error page) is replaced, so the user never sees raw markup.
+    function plainMessage(body, response) {
+        var message = body;
+        try {
+            var parsed = JSON.parse(body);
+            message = parsed.detail || parsed.error || parsed.message || JSON.stringify(parsed);
+        } catch (ignore) { /* not JSON */ }
+        message = typeof message === 'string' ? message.trim() : JSON.stringify(message);
+        if (!message || /^</.test(message) || message.length > 300) {
+            return t('The server could not complete that request.') + ' (HTTP ' + response.status + ')';
+        }
+        return message;
+    }
+
     function api(path, options) {
         options = options || {};
         options.credentials = 'same-origin';
@@ -80,21 +95,29 @@
         if (options.body && !(options.body instanceof FormData)) options.headers['Content-Type'] = 'application/json';
         return fetch(apiBase + path, options).then(function (response) {
             if (!response.ok) return response.text().then(function (body) {
-                var message = body;
-                try {
-                    var parsed = JSON.parse(body);
-                    message = parsed.detail || parsed.error || parsed.message || JSON.stringify(parsed);
-                } catch (ignore) { /* keep server text */ }
-                throw new Error(message || response.statusText || ('HTTP ' + response.status));
+                throw new Error(plainMessage(body, response));
             });
             return response.json();
         });
     }
 
-    function showNotice(message, kind) {
+    // The status line sits in the Save / Apply bar, next to the buttons that cause it.
+    // `link` ({ href, label }) adds a link after the message.
+    function showNotice(message, kind, link) {
         ui.notice.textContent = message;
+        if (link) {
+            ui.notice.appendChild(document.createTextNode(' '));
+            var anchor = document.createElement('a');
+            anchor.href = link.href;
+            anchor.textContent = link.label;
+            ui.notice.appendChild(anchor);
+        }
         ui.notice.className = 'gcp-notice' + (kind ? ' ' + kind : '');
         ui.notice.hidden = false;
+    }
+
+    function syncUnsaved() {
+        ui.unsaved.hidden = !state.dirty;
     }
 
     function fail(error) {
@@ -132,6 +155,7 @@
 
     function setDirty() {
         state.dirty = true;
+        syncUnsaved();
         state.appliedTaskId = null;
         ui.submitPanel.hidden = true;
     }
@@ -896,6 +920,7 @@
             state.revision = result.revision;
             state.draft = result.draft || state.draft;
             state.dirty = false;
+            syncUnsaved();
             renderPoints(); renderMapMarkers();
             showNotice('Draft saved. You can export or apply it.');
             return result;
@@ -913,7 +938,7 @@
         var headers = { 'Content-Type': 'application/json' };
         var csrf = cookie('csrftoken'); if (csrf) headers['X-CSRFToken'] = csrf;
         fetch(apiBase + 'export', { method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify({ revision: state.revision }) }).then(function (response) {
-            if (!response.ok) return response.text().then(function (body) { throw new Error(body); });
+            if (!response.ok) return response.text().then(function (body) { throw new Error(plainMessage(body, response)); });
             return response.blob();
         }).then(function (blob) {
             var link = element('a');
@@ -925,10 +950,15 @@
         }).catch(fail);
     }
 
+    // The dashboard opens a project with a task expanded from these two parameters.
+    function taskLink(id) {
+        return '/dashboard/?project_task_open=' + encodeURIComponent(state.task.project) + '&project_task_expanded=' + encodeURIComponent(id);
+    }
+
     function applyDraft(reapply) {
         if (!requireSaved()) return;
         var approximate = state.draft.points.some(function (point) { return point.source !== 'survey'; });
-        if (approximate && !ui.approxConfirm.checked) { showNotice('Confirm the approximate-coordinate warning before applying.', 'warning'); return; }
+        if (approximate && !ui.approxConfirm.checked) { showNotice('Confirm the approximate-coordinate warning before applying.', 'warning'); ui.approxRow.scrollIntoView({ block: 'center' }); return; }
         var unheighted = pointsMissingHeight().length;
         if (unheighted && !window.confirm(unheighted + (unheighted === 1 ? ' point has' : ' points have') + ' no height. Processing may fail on points without a height, so fill them in first (Fill missing heights). Apply anyway?')) return;
         if (!window.confirm(reapply ? t('Apply this GCP file to a new copy of the task? The failed copy stays where it is. This does not start processing.') : 'Apply this GCP file to a task? This does not start processing.')) return;
@@ -939,7 +969,8 @@
             ui.submitPanel.hidden = result.submittable === false;
             ui.computeConfirm.checked = false;
             ui.applyResult.textContent = state.appliedTaskId === taskId ? 'The GCP file is now on this task. Processing has not started.' : 'A new task was created with the same photos and the GCP file added. It has not been processed yet, and the original task and its results are unchanged. To check it, open the new task in this project.';
-            showNotice(result.submittable === false ? 'This draft was already applied to a task that has been submitted. Open it from the dashboard to follow its progress.' : 'GCP file applied. Nothing is processing yet: press Submit when you are ready.');
+            var copyLink = state.appliedTaskId !== taskId && state.task ? { href: taskLink(state.appliedTaskId), label: t('Open the new task') } : null;
+            showNotice(result.submittable === false ? 'This draft was already applied to a task that has been submitted. Open it from the dashboard to follow its progress.' : 'GCP file applied. Nothing is processing yet: press Submit when you are ready.', '', copyLink);
             refreshLinks();
         }).catch(fail);
     }
@@ -951,7 +982,7 @@
         var url = '/api/projects/' + encodeURIComponent(state.task.project) + '/tasks/' + encodeURIComponent(state.appliedTaskId) + '/commit/';
         var csrf = cookie('csrftoken');
         fetch(url, { method: 'POST', credentials: 'same-origin', headers: csrf ? { 'X-CSRFToken': csrf } : {} }).then(function (response) {
-            if (!response.ok) return response.text().then(function (body) { throw new Error(body); });
+            if (!response.ok) return response.text().then(function (body) { throw new Error(plainMessage(body, response)); });
             return response.json();
         }).then(function () {
             ui.submitPanel.hidden = true;
@@ -1017,7 +1048,7 @@
         var url = '/api/projects/' + encodeURIComponent(applied.project) + '/tasks/' + encodeURIComponent(applied.id) + '/restart/';
         var csrf = cookie('csrftoken');
         fetch(url, { method: 'POST', credentials: 'same-origin', headers: csrf ? { 'X-CSRFToken': csrf } : {} }).then(function (response) {
-            if (!response.ok) return response.text().then(function (body) { throw new Error(body); });
+            if (!response.ok) return response.text().then(function (body) { throw new Error(plainMessage(body, response)); });
             showNotice(t('Applied copy restarted. Check its progress on the dashboard.'));
             refreshLinks();
         }).catch(fail);
@@ -1587,11 +1618,23 @@
     }
 
     var howto = $('gcp-howto');
-    try { if (window.localStorage.getItem('guidedgcp.howto') === 'closed') howto.open = false; } catch (e) { /* storage blocked */ }
+    // Open on the first visit only: it is stored as closed from then on, and the user's own
+    // choice (the toggle below) replaces that.
+    try {
+        var seen = window.localStorage.getItem('guidedgcp.howto');
+        if (seen === 'closed') howto.open = false;
+        else if (seen === null) window.localStorage.setItem('guidedgcp.howto', 'closed');
+    } catch (e) { /* storage blocked */ }
     howto.addEventListener('toggle', function () {
         try { window.localStorage.setItem('guidedgcp.howto', howto.open ? 'open' : 'closed'); } catch (e) { /* storage blocked */ }
     });
 
+    ui.csvToggle.addEventListener('click', function () {
+        var show = ui.csvPanel.hidden;
+        ui.csvPanel.hidden = !show;
+        ui.csvToggle.setAttribute('aria-expanded', show ? 'true' : 'false');
+        if (show) { ui.csvPanel.scrollIntoView({ block: 'nearest' }); ui.csvCrs.focus(); }
+    });
     ui.addPoint.addEventListener('click', addOrUpdatePoint);
     $('gcp-new-point').addEventListener('click', resetForm);
     $('gcp-preview').addEventListener('click', previewSurvey);

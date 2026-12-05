@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import ComputeRecommender from '../classes/ComputeRecommender';
 import ComputePlanText from '../classes/ComputePlanText';
 import { matchesSaved } from '../classes/ComputeChanges';
+import { allocationLabel } from '../classes/WizardGates';
 import { _, interpolate } from '../classes/gettext';
 
 // Step 2 of the new-task wizard: allocation plus a recommended queue / node count /
@@ -102,8 +103,7 @@ class ComputePlanStep extends React.Component {
   toggleAdjust = () => this.setState({ adjusting: !this.state.adjusting });
 
   allocationLabel(code){
-    const match = (this.props.allocations || []).find(a => a.chargeCode === code);
-    return match && match.title ? `${match.title} (${match.chargeCode})` : code;
+    return allocationLabel(this.props.allocations, code); // Fork (UX-39): shared with the Review step
   }
 
   renderAllocationField(){
@@ -139,7 +139,7 @@ class ComputePlanStep extends React.Component {
     // Edit mode: the plan starts from the saved values; the recommendation is the alternative.
     const recommendedInstead = !!previous && ['queue', 'nodes', 'maxMinutes'].some(key => String(baseline[key]) !== String(plan[key]));
     const savedPlan = !!previous && hasOverrides && matchesSaved(this.props.overrides, previous);
-    const suggestion = plan.factor === 1 ? ComputeRecommender.qualitySuggestion(this.props.preset, baseline.maxMinutes, plan.maxMinutesMax) : null;
+    const suggestion = plan.factor === 1 ? ComputeRecommender.qualitySuggestion(this.props.preset, baseline.maxMinutes, plan.maxMinutesMax, undefined, plan.maxMinutes) : null;
     const usePrevious = !!previous && ['queue', 'nodes', 'maxMinutes'].some(key => previous[key] !== null && previous[key] !== '' && String(previous[key]) !== String(plan[key]));
 
     return (

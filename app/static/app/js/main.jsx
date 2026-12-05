@@ -6,6 +6,7 @@ import $ from 'jquery';
 import PluginsAPI from './classes/plugins/API';
 import { setLocale } from './translations/functions';
 import './classes/TapisTokenManager';
+import { installVoidLinkButtons } from './classes/A11yControls'; // Fork (UX-41, A11Y-3)
 
 // Main is always executed first in the page
 
@@ -28,6 +29,7 @@ window.React = React;
 window.setLocale = setLocale;
 
 $(function(){
+    installVoidLinkButtons(); // Fork (UX-41, A11Y-3): role, name and Space key for javascript:void links
     PluginsAPI.App.triggerReady();
 });
 

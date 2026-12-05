@@ -2,7 +2,7 @@
 
 ## Status
 
-**Implementing.** Release 1 deployed to production on 2026-12-04 (PR #82; see Decisions, "Release 1 deployment"). Releases 2 and 3 to come. Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
+**Implementing.** Release 1 deployed to production on 2026-12-04 (PR #82; see Decisions, "Release 1 deployment"). Release 2 deployed on 2026-12-05 (PR #84), with the task lifecycle flag on (see Decisions, "Release 2 deployment"). Release 3 to come. Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
 review (architect, skeptic, security) of revision 1. Revision 3 regroups the work into as
 few PRs and deploys as possible, at Will's request: three releases, each one PR and one
 deploy. The changes are summarised under Decisions.
@@ -1031,8 +1031,8 @@ Proposed answers come from the reviews. Will decides.
    - allocations: `https://tacc.utexas.edu/use-tacc/allocations/`;
    - task options: `https://docs.opendronemap.org/arguments/`.
 6. **Upstream PRs.** Resolved (Will, 2026-12-04): none to official WebODM.
-7. **Upstream merge timing.** Is an upstream WebODM merge planned soon? If so, WS3.1 may
-   wait for it and become a fourth release.
+7. **Upstream merge timing.** Resolved (Will, 2026-12-05): no upstream merge soon, so WS3.1
+   ships in Release 3, as the merge rehearsal recommended.
 8. **Who builds.** Resolved (Will, 2026-12-04): Claude builds all three releases.
 9. **Task notifications.** Resolved (Will, 2026-12-04): no email; the tab title and a browser
    notification only.
@@ -1428,6 +1428,129 @@ Deviations and choices made while building Release 1:
   (MkDocs, built-in theme, `gh-pages` branch, like `DYNAMO_USERGUIDE`), published with the
   Release 2 deploy.
 
+### 2026-12-05 · Release 2 deployment
+
+- **ClusterODX (lifecycle spec, rollout step 2).** At about 02:00 UTC a look-only check found
+  no queued, running or not-yet-sent tasks, no pending actions and no active splat runs. The
+  ClusterODX job registry held one open record: a development test job from 23:02 UTC whose
+  WebODM task had already failed. It failed in processing: an 897-image split-merge run on
+  `vm-small`, where one submodel's feature detection crashed. The restart did not affect it.
+  After backing up the configuration and the job registry, `fcf696d` was pushed to master as
+  a fast-forward from `bdc5ca1`, `worker.cancelUnknownJobs: true` was set in the Tapis
+  configuration, and `./restart.sh` ran at 02:03 UTC. ClusterODX restored the one job record,
+  its node and 12 routes, and WebODM shows the node online.
+- **WebODM (rollout step 3).** PR #84 merged as 2365b8fa. After a database dump and a `.env`
+  backup, production ran `./webodm.sh liveupdate`, then `./webodm.sh restart`, at about
+  02:14 UTC. Migration 0066 is applied: the four `Task` columns and `SplatRun.make_active`,
+  default true. The webapp lost the migrate race to the worker and logged "column already
+  exists", which is harmless, as before. `/hpc-access/` sends signed-out visitors to sign in,
+  the bundles link to the user guide, and the webapp and worker logs have no tracebacks.
+- **Theme.** The Theme colours were exported first (a backup on the host). The link colour
+  (`tertiary`) changed from #3498DB to #3D6ACC. Correction (2026-12-05, found while drafting
+  the WS3.1 spec): nothing changed on screen. The Theme CSS uses `tertiary` only for links,
+  `.progress-bar-success` and map popup links, and `fork.css` loads after it and overrides
+  all three, so core links have shown #3D6ACC since the Release 2 deploy. The record now
+  matches what renders. WS3.1 decides what `tertiary` drives (its Q2).
+- **Lifecycle flag (rollout step 6).** A second look-only check found nothing queued, running
+  or pending. `WO_TASK_LIFECYCLE_V2=YES` was added to `.env`, and production restarted at
+  about 02:17 UTC. Both the webapp and the worker read YES.
+- **User guide.** The four lifecycle-flag markers became page text, with each quoted label
+  checked against 2365b8fa, and the site was redeployed.
+- **Watch until 2026-12-12.** Exit criterion: no task stuck in "Cancel requested" past the
+  24-hour give-up without a staff decision. Rollback: the flag OFF and a restart (lifecycle
+  spec, rollback plan).
+- **Still owed:**
+  - a real task on the development queue in a signed-in session, with the flag on;
+  - the signed-in walk-through of the user guide;
+  - a signed-in, look-only check of the changed screens.
+
+### 2026-12-05 · Release 3 started
+
+- **Approved by Will (2026-12-05, "i approve").** Release 2's workstream issues #67 to #75
+  are closed with a pointer to PR #84. #65 and #66 (WS0.5, WS0.6) stay open until the
+  lifecycle watch ends on 2026-12-12. Release 3 starts now. WS3.1 ships in it (Open
+  question 7).
+- **How it is built.** As in Release 2: one worktree and one local commit per workstream
+  (`ux/r3-ws21` to `ux/r3-ws25`, from `ux/release-3`), each with its own audit stack, then
+  cherry-picked onto `ux/release-3`. WS3.1 is Major, so its spec,
+  `docs/design/2026-12-05-theme-tokens.md`, needs Will's approval before any code, and it is
+  built after the WS2.x commits land, because it touches every stylesheet.
+- **UX ids reserved:** WS2.1 UX-37 to UX-40; WS2.2 UX-41 to UX-45; WS2.3 UX-46 to UX-48;
+  WS2.4 UX-49; WS2.5 UX-50.
+- **The six items deferred from Release 2's QA are assigned:**
+  - WS2.1: the unused `TaskListItem` state, the "safer first try" line, and
+    `max-concurrency` in the Review summary;
+  - WS2.2: `Toggle` as a real button, and the `ViewNotice` reset;
+  - WS2.3: one `SUPPORT_EMAIL` constant.
+- **Release 3 ships only after** the Release 2 watch ends (2026-12-12) and Will's run on the
+  development queue has passed.
+- **WS3.1 spec approved (Will, 2026-12-05).** `docs/design/2026-12-05-theme-tokens.md`,
+  revision 3, after a design review and architect and skeptic reviews. Release 3 takes the
+  trimmed scope:
+  - the `--wo-` tokens (`--fork-*` renamed after the WS2.x commits land);
+  - the Theme colours emitted as tokens with fallbacks;
+  - a non-blocking contrast warning on Theme save;
+  - Roboto (Inter stays as the fallback);
+  - a fixed danger red, #C0392B;
+  - white text on coloured buttons.
+
+  Plugin and core-file conversion, the z-index map and the TACC button layout come later.
+- **WS2.5 cost line (Will, 2026-12-05).** The line before Train shows the node, the time limit
+  and "up to ~X SU", without an allocation name. ClusterODX charges every splat job to the
+  one allocation in its splat configuration, and its node-size list does not report it.
+  Naming it waits for a ClusterODX change.
+
+### 2026-12-05 · Release 3 integration (WS2.1 to WS2.5)
+
+- **All five WS2.x commits are on `ux/release-3`** (local, not pushed): WS2.4 `5a3a9324`,
+  WS2.5 `caa38f19`, WS2.1 `a562d0f7`, WS2.3 `f335518d`, WS2.2 `4a4f01b0`. Appendix A is
+  ticked when the Release 3 PR merges, as in Release 2.
+- **Tests on the integrated branch:** Jest 112 suites / 866 tests pass; the full browser
+  check run (`scripts/ux-audit/checks.py`, lifecycle flag on, fresh seed) has 391 passed and
+  0 failed.
+- **UX ids used:** WS2.1 UX-37 to UX-39 (UX-40 unused); WS2.2 UX-41 to UX-45; WS2.3 UX-46 to
+  UX-48. WS2.4 and WS2.5 changed fork-owned files only and needed no id. WS3.1 starts at UX-49.
+- **Audit harness fix (`9869df5b`).** Opening a node's page refreshes the node from its host,
+  which replaced the seeded Lonestar6 options and broke every later wizard check. The seed
+  adds an unreachable spare node, which researchers cannot see, for the node-page checks.
+- **WS2.2 deviation: Downloads sizes.** The workstream read sizes with HEAD requests. On this
+  server a HEAD is not cheap: the ZIP downloads (`all.zip`, tiles, textured model, 3D Tiles)
+  are zipped from a folder on every request, files under 100 MB are read into memory, and
+  gunicorn's sync worker still iterates (and for files sends) the body. The list now sizes
+  single files only, with a one-byte `Range` read (the total is in `Content-Range`), and
+  never requests a ZIP. A browser check enforces it.
+- **WS2.2 decisions for Will:** the terrain toggle's coverage pre-check is a client heuristic
+  (UTM zones 13–15); a real check needs a small API field. After the pre-PR QA it is a hint,
+  not a stop: outside those zones the toggle stays on offer and the server decides, so a
+  catalog that grows past Texas is not blocked by the browser. Sizes would be cheaper as an
+  API field, if an API change is ever allowed.
+- **WS2.3 notes:** Confirm on the CKAN dialog is gated on the client only (the server half
+  was out of scope); the gate copies the server's "record is ready" text. The rebuilt plugin
+  bundles (`ckan`, `upstream`, `embeddings`) were built in the audit container: rebuild and
+  re-check them at merge. `FormDialog` now has `role="dialog"`, which affects every form
+  dialog.
+- **WS2.1 choices:** the head of a version group is the newest completed version; a failed
+  create shows its error above the wizard, which stays open; the staged import button reads
+  "Choose settings and start".
+- **WS3.1** is built in `ux/r3-ws31` from `4a4f01b0`, in two phases: phase A (the Roboto
+  licence and page weight, the expected-differences list for Will, the `--fork-*` rename and
+  the non-visual token code); phase B (the visible changes and the look-regression pass) after
+  Will approves the list, as the WS3.1 spec requires. The rename also covers
+  `coreplugins/guidedgcp/public/workspace.css`, which WS2.4 added after the spec was written.
+- **WS3.1 done (2026-12-05).** Will approved the expected-differences list, the old-red fix
+  (`.theme-color-button-danger`) and the TACC User Portal as the third reference page. All
+  WS3.1 commits are on `ux/release-3`; its spec is Implemented. Look pass: no change outside
+  the approved list on 17 screen/role snapshots, no new axe contrast violations.
+- **Pre-PR QA (2026-12-05).** Backend suite, base `2365b8fa` against `ux/release-3`: 804 and
+  827 tests, the same 58 failures and errors by name on both sides (the known password-login
+  tests; login is Tapis-only), so no new failure. An independent QA review found no blocker,
+  no permission change and no CSS injection path, and two should-fix items, both fixed: the
+  site-wide key handler activated on every auto-repeat of a held key and on modified keys
+  (now once per press, modifiers and IME left alone), and the terrain hint above. Nits left
+  as they are: the CKAN panel reads `publish-status` once per mount; `TerrainPanel`,
+  `SplatsDialog` and `ComputePlanText` (fork-owned) carry no `Fork (UX-nn)` marker; a newer
+  queued or running version sits behind the completed head (UX-37, for the release notes).
+
 ## User feedback / decisions
 
 - 2026-12-04, Will: "I think we should build a plan to fix your audit."
@@ -1487,7 +1610,7 @@ Deviations and choices made while building Release 1:
 
 ## Appendix A · Finding register
 
-IDs are `<area>-<n>`, numbered in the order of the audit page's tables (severity first). Ticked 2026-12-04 at the Release 2 merge: Release 1 (WS0.1 to WS0.4, deployed) and the WS1.x findings (Release 2). Not yet ticked: WS0.5 and WS0.6, which are ticked when `WO_TASK_LIFECYCLE_V2` is on in production; view-4 and A11Y-3, whose other half is Release 3 work (WS2.5, WS2.2).
+IDs are `<area>-<n>`, numbered in the order of the audit page's tables (severity first). Ticked 2026-12-04 at the Release 2 merge: Release 1 (WS0.1 to WS0.4, deployed) and the WS1.x findings (Release 2). WS0.5 and WS0.6 ticked 2026-12-05, when `WO_TASK_LIFECYCLE_V2` was turned on in production. Not yet ticked: view-4 and A11Y-3, whose other half is Release 3 work (WS2.5, WS2.2).
 Evidence: "Local stack" = reproduced on the local audit stack; "Production" = seen on production
 (rows also confirmed there are marked "+ prod"). "Done" is ticked as PRs merge.
 
@@ -1511,9 +1634,9 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| wait-1 | High | No Lonestar6 job state. | Mixed | L | Local stack | WS0.6 | ☐ |
+| wait-1 | High | No Lonestar6 job state. | Mixed | L | Local stack | WS0.6 | ☑ |
 | wait-2 | High | Progress can't be seen or heard. | Upstream | S | Local stack | WS1.8 | ☑ |
-| wait-3 | Medium | Nothing helps the user leave and come back. | Mixed | M | Code + prod | WS0.6 | ☐ |
+| wait-3 | Medium | Nothing helps the user leave and come back. | Mixed | M | Code + prod | WS0.6 | ☑ |
 | wait-4 | Medium | A row looks live when it is stale. | Upstream | S | Code | WS1.8 | ☑ |
 | wait-5 | Medium | The phone layout drops meaning. | Upstream | S | Local stack + prod | WS1.8 | ☑ |
 
@@ -1523,11 +1646,11 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 |---|---|---|---|---|---|---|---|
 | recover-1 | High | Failure hints appear only with Task Output switched on. | Upstream | M | Local stack + prod | WS1.2 | ☑ |
 | recover-2 | High | The hints are written for Docker. | Mixed | M | Code | WS1.2 | ☑ |
-| recover-3 | High | "Canceled" shows even when the Lonestar6 cancel failed. | Mixed | M | Code, re-checked | WS0.5 | ☐ |
-| recover-4 | High | "Resume" or "Restart from stage" can silently become a full rerun. | Upstream | M | Code, re-checked | WS0.5 | ☐ |
-| recover-5 | High | Some submission errors retry forever with no message. | Mixed | S | Code, re-checked | WS0.5 | ☐ |
-| recover-6 | High | The credential panel can contradict the backend. | Fork | S | Code + prod | WS0.5 | ☐ |
-| recover-7 | High | A node outage silently resubmits queued runs. | Upstream | M | Code | WS0.5 | ☐ |
+| recover-3 | High | "Canceled" shows even when the Lonestar6 cancel failed. | Mixed | M | Code, re-checked | WS0.5 | ☑ |
+| recover-4 | High | "Resume" or "Restart from stage" can silently become a full rerun. | Upstream | M | Code, re-checked | WS0.5 | ☑ |
+| recover-5 | High | Some submission errors retry forever with no message. | Mixed | S | Code, re-checked | WS0.5 | ☑ |
+| recover-6 | High | The credential panel can contradict the backend. | Fork | S | Code + prod | WS0.5 | ☑ |
+| recover-7 | High | A node outage silently resubmits queued runs. | Upstream | M | Code | WS0.5 | ☑ |
 | recover-8 | Medium | The HPC box overlaps the task details, and Task ID is listed twice. | Fork | S | Local stack + prod | WS1.8 | ☑ |
 | recover-9 | Medium | Raw errors in a narrow cell. | Mixed | S | Local stack + prod | WS1.2 | ☑ |
 | recover-10 | Medium | Cancel is one click, styled primary, and listed first in the ⋯ menu | Upstream | S | Code | WS0.2 | ☑ |

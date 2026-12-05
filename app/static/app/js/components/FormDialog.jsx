@@ -189,6 +189,7 @@ class FormDialog extends React.Component {
             <div ref={this.setModal}
                 className="modal form-dialog" tabIndex="-1"
                 data-backdrop="static"
+                role="dialog" aria-label={this.props.title}  /* Fork (UX-47, nav-3) */
             >
               <div className="modal-dialog">
                 <div className="modal-content">

@@ -10,6 +10,7 @@ import $ from 'jquery';
 import PluginsAPI from '../classes/plugins/API';
 import { _, interpolate } from '../classes/gettext';
 import Storage from '../classes/Storage';
+import { safeLink } from '../classes/ShareView';
 
 // Fork (UX-01): the embed code stays hidden until framed views render as
 // anonymous and read-only (UI/UX remediation plan, WS0.3 / open question 1).
@@ -23,7 +24,8 @@ class SharePopup extends React.Component{
     placement: PropTypes.string,
     taskChanged: PropTypes.func,
     projectChanged: PropTypes.func,
-    queryParams: PropTypes.object
+    queryParams: PropTypes.object,
+    getViewHash: PropTypes.func
   };
   static defaultProps = {
     task: null,
@@ -45,6 +47,7 @@ class SharePopup extends React.Component{
       showQR: false,
       linkControls: [], // coming from plugins,
       relShareLink: "",
+      ckanUrl: (props.task && props.task.ckan_url) || "", // Fork (UX-46): the CKAN record, if any
       localLinkAlertDismissed: !!Storage.getItem("local_link_alert_dismissed")
     };
 
@@ -65,10 +68,13 @@ class SharePopup extends React.Component{
     if (this.props.queryParams){
       url += Utils.toSearchQuery(this.props.queryParams);
     }
+    // Fork (UX-46, share-5): the link opens at the view the sharer sees now.
+    if (!opts.iframe && this.props.getViewHash) url += this.props.getViewHash();
     return url;
   }
 
   componentDidMount(){
+    this.loadCkanUrl();
     PluginsAPI.SharePopup.triggerAddLinkControl({
             sharePopup: this
         }, (ctrl) => {
@@ -78,6 +84,16 @@ class SharePopup extends React.Component{
                 linkControls: {$push: [ctrl]}
             }));
         });
+  }
+
+  // Fork (UX-46, share-5): the map hands over only a few task fields, without `ckan_url`.
+  // Ask the task API for it, a read that any viewer may make.
+  loadCkanUrl = () => {
+    const { task } = this.state;
+    if (!task || task.ckan_url !== undefined) return;
+    $.getJSON(this.getApiUrl()).done(result => {
+      if (result && result.ckan_url) this.setState({ckanUrl: result.ckan_url});
+    });
   }
 
   getApiUrl = () => {
@@ -253,6 +269,12 @@ class SharePopup extends React.Component{
                   />
               </label>
               <p className="help-block">{_("Click the link to copy it.")}</p>
+              {this.props.getViewHash ? <p className="help-block">{_("The link opens at the view you see now.")}</p> : ""}
+              {safeLink(this.state.ckanUrl) ? <p className="share-ckan-link">
+                <a href={safeLink(this.state.ckanUrl)} target="_blank" rel="noopener noreferrer">
+                  <i className="fa fa-database"></i> {_("Published dataset")}
+                </a>
+              </p> : ""}
             </div>
             <div className={"form-group " + (this.state.showQR || this.state.linkControls.length === 0 ? "hide" : "")}>
             {this.state.linkControls.map((Ctrl, i) => 

@@ -15,6 +15,7 @@ import GCPPopup from './GCPPopup';
 import MediaView from './MediaView';
 import SwitchModeButton from './SwitchModeButton';
 import ShareButton from './ShareButton';
+import { viewHashFromMap, applyViewHash } from '../classes/ShareView';
 import TemporaryMapLayerDialog from './TemporaryMapLayerDialog';
 import AssetDownloads from '../classes/AssetDownloads';
 import {addOverlayLayer, buildOverlay, recomputeOverlayBounds} from '../classes/OverlayLayer';
@@ -36,6 +37,9 @@ import { _, interpolate } from '../classes/gettext';
 import UnitSelector from './UnitSelector';
 import { unitSystem, toMetric, onUnitSystemChanged, offUnitSystemChanged } from '../classes/Units';
 import { installWrapperFullscreen } from '../classes/MapFullscreen';
+import { installAddDataMenu, installAnalysisToolbar } from '../classes/MapTools';
+import { installScaleAndLegend } from '../classes/MapLegend';
+import DownloadsPanel from './DownloadsPanel';
 
 const IOU_THRESHOLD = 0.7;
 
@@ -1085,6 +1089,11 @@ _('Example:'),
         }
     });
     this.addMapLayerControl = new AddMapLayerCtrl().addTo(this.map);
+    // Fork (UX-42, view-7): one "Add data" menu and a top-left toolbar for the analysis tools
+    this.addDataControl = installAddDataMenu(this.map, this.container);
+    this.analysisToolbar = installAnalysisToolbar(this.map, this.container);
+    // Fork (UX-45, view-11): scale bar and legend
+    this.scaleAndLegend = installScaleAndLegend(this.map, () => this.state.imageryLayers);
     onUnitSystemChanged(this.handleUnitSystemChanged);
 
     if (this.props.permissions.indexOf("change") !== -1){
@@ -1188,6 +1197,8 @@ _('Example:'),
     this.loadImageryLayers(true).then(() => {
         this.setState({showLoading: false});
         this.map.fitBounds(this.mapBounds);
+        // Fork (UX-46, share-5): a shared link may carry the view to open at.
+        applyViewHash(this.map, window.location.hash);
         this.loadStoredOverlays();
 
         this.map.on('click', e => {
@@ -1723,6 +1734,9 @@ _('Example:'),
     }
     offUnitSystemChanged(this.handleUnitSystemChanged);
 
+    // Fork (UX-42, UX-45): stop the toolbar observer and the legend timer
+    if (this.analysisToolbar) this.analysisToolbar.remove();
+    if (this.scaleAndLegend) this.scaleAndLegend.remove();
     this.map.remove();
     this.map.off('viewreset', this.layerVisibilityCheck);
     this.map.off('zoomstart', this.layerVisibilityCheck);
@@ -1975,6 +1989,7 @@ _('Example:'),
         <div className="actionButtons">
 
           {this.state.pluginActionButtons.map((button, i) => <div key={i}>{button}</div>)}
+          {this.state.singleTask ? <DownloadsPanel task={this.state.singleTask} canChange={this.props.permissions.indexOf("change") !== -1} /> : ""} {/* Fork (UX-44, view-9) */}
           {((this.state.singleTask || this.props.project) && this.props.shareButtons && !this.props.public) ?
             <ShareButton
               ref={(ref) => { this.shareButton = ref; }}
@@ -1982,6 +1997,7 @@ _('Example:'),
               project={this.props.project}
               linksTarget="map"
               queryParams={{t: this.props.mapType}}
+              getViewHash={() => viewHashFromMap(this.map)}
             />
           : ""}
 

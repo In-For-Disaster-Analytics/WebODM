@@ -451,7 +451,7 @@ class EditTaskForm extends React.Component {
       if (chargeCodes.length === 0 || !defaultAllocation){
         this.setState({
           loadingTASAllocations: false,
-          error: _("No active TAS allocation is available for this Tapis processing node.")
+          error: _("No active TACC allocation is available for this Tapis processing node.")
         });
         return;
       }
@@ -483,7 +483,7 @@ class EditTaskForm extends React.Component {
       this.setState({
         loadingTASAllocations: false,
         // The error area renders HTML; server text is escaped first.
-        error: response.error ? Utils.escapeHtml(response.error) : _("Could not load TAS allocations for this Tapis processing node.")
+        error: response.error ? Utils.escapeHtml(response.error) : _("Could not load TACC allocations for this Tapis processing node.")
       });
     });
   }

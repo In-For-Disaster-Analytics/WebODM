@@ -6,6 +6,7 @@ import LayersControlAnnotations from './LayersControlAnnotations';
 import LayersControlOverlays from './LayersControlOverlays';
 import { _ } from '../classes/gettext';
 import L from 'leaflet';
+import { focusFirstControl, isEscape } from '../classes/PanelFocus';
 
 export default class LayersControlPanel extends React.Component {
   static defaultProps = {
@@ -30,6 +31,16 @@ export default class LayersControlPanel extends React.Component {
 
   componentDidMount(){
     L.DomEvent.on(this.domNode, 'mousewheel', L.DomEvent.stopPropagation);
+  }
+
+  // Fork (UX-06, view-3): called by the control when the panel opens
+  focusFirst = () => focusFirstControl(this.domNode);
+
+  handleKeyDown = (e) => {
+    if (isEscape(e)){
+      e.stopPropagation();
+      this.props.onClose();
+    }
   }
 
   componentWillUnmount(){
@@ -140,8 +151,9 @@ export default class LayersControlPanel extends React.Component {
       </div>);
     }
 
-    return (<div className="layers-control-panel" ref={(domNode) => this.domNode = domNode}>
-      <span className="close-button" onClick={this.props.onClose}/>
+    // Fork (UX-06, view-3): a named region, a real close button, and Esc closes the panel
+    return (<div className="layers-control-panel" id="layers-control-panel" role="region" aria-label={_("Layers")} ref={(domNode) => this.domNode = domNode} onKeyDown={this.handleKeyDown}>
+      <button type="button" className="close-button" aria-label={_("Close the layers panel")} title={_("Close")} onClick={this.props.onClose}></button>
       <div className="title">{_("Layers")}</div>
       <hr/>
       {content}

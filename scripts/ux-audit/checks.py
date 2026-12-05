@@ -213,14 +213,16 @@ def ws01_ckan_panel():
     with browser('researcher') as page:
         page.route('**/api/plugins/ckan/task/*/chat/start', lambda r: fulfill(
             r, {'thread_id': 'thread-local', 'status': 'completed',
-                'message': '## Proposed metadata\n- **Title:** Bastrop ridge'}, 201))
+                'message': 'The record is ready. Review it, then use Confirm & Publish.'}, 201))
         page.route('**/api/plugins/ckan/task/*/chat/confirm', lambda r: (
             confirm_bodies.append(r.request.post_data), fulfill(r, {'status': 'publishing'}, 202)))
+        # Idle until Confirm is sent: a publish already running on load shows another button (share-3).
         page.route('**/api/plugins/ckan/task/*/publish-status', lambda r: fulfill(
-            r, {'status': 'publishing', 'message': 'Creating CKAN dataset record…'}))
+            r, {'status': 'publishing', 'message': 'Creating CKAN dataset record…'}
+            if confirm_bodies else {'status': 'idle'}))
         row = open_task(page, api(page, 'GET', path)[1]['name'])
         row.locator('button', has_text='Publish to CKAN').first.click()
-        page.locator('text=Confirm & Publish').wait_for(timeout=10000)
+        page.locator('button', has_text='Confirm & Publish').wait_for(timeout=10000)
         consent = page.locator('label', has_text='Publishing makes this task public')
         confirm = page.locator('button', has_text='Confirm & Publish')
         check('share-2 private task shows the make-public checkbox', consent.is_visible())
@@ -313,7 +315,9 @@ def ws02_cancel():
         cancels.append(route.request.url)
         route.abort()
 
-    for task, words in (('Creek bed elevation', 'the work done so far'), ('South slope', 'place in the queue')):
+    # Both seeded tasks run on Lonestar6, so both get the Lonestar6 wording (lifecycle text, Release 2):
+    # "This asks Lonestar6 to stop the job. Its place in the queue is lost once it stops."
+    for task, words in (('Creek bed elevation', 'stop the job'), ('South slope', 'place in the queue')):
         with browser('researcher') as page:
             page.route('**/cancel/', block)
             dialogs = []
@@ -375,6 +379,44 @@ def ws02_splat_stop():
         page.locator('button.splat-stop-yes').click()
         page.wait_for_timeout(1500)
         check('view-4 "Stop training" sends one cancel', len(stops) == 1, stops)
+
+
+# --- WS2.5: splat cost before Train -----------------------------------------
+def ws25_splat_cost():
+    sizes = [
+        {'id': 'gpu-small', 'label': 'Small A100', 'queue': 'gpu-a100-small', 'cores_per_node': 32, 'memory_mb': 262144,
+         'max_minutes': 2880, 'default': True},
+        {'id': 'gpu-dev', 'label': 'Dev A100', 'queue': 'gpu-a100-dev', 'cores_per_node': 32, 'memory_mb': 262144,
+         'max_minutes': 120, 'default': False},
+        {'id': 'odd', 'label': 'Odd node', 'queue': 'mystery-queue', 'cores_per_node': 8, 'memory_mb': 16384,
+         'max_minutes': 600, 'default': False}]
+
+    def runs(route):
+        if route.request.method == 'GET':
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(
+                {'enabled': True, 'run': None, 'runs': [], 'active_run_id': None, 'node_sizes': sizes}))
+        else:
+            route.continue_()
+
+    with browser('researcher') as page:
+        page.route(re.compile(r'/splats/runs(\?.*)?$'), runs)
+        row = open_task(page, 'Ridge north')
+        row.locator('.action-buttons button', has_text='Splats').first.click()
+        page.wait_for_timeout(3000)
+        page.locator('.splat-tabs a', has_text='Train').first.click()
+        line = page.locator('.splat-cost-line')
+        check('view-4 the line shows node, limit and SU',
+              line.inner_text().strip() == 'Small A100 \u00b7 \u2264 48 h \u00b7 up to ~72.0 SU', line.all_inner_texts())
+        check('view-4 no warning for the default balanced run', not page.locator('.splat-cost-warning').is_visible())
+        shot(page, 'ws25-splat-cost', selector='.splats-dialog .modal-dialog', out=OUT_CHECKS)
+        page.locator('.splat-node-size select').select_option('odd')
+        check('view-4 an unknown rate is said, not guessed', 'rate unknown' in line.inner_text(), line.all_inner_texts())
+        page.locator('.splat-node-size select').select_option('gpu-dev')
+        page.locator('.splat-presets button', has_text='Best').click()
+        warning = page.locator('.splat-cost-warning')
+        check('view-4 the Best preset on a 2 h node warns about the limit',
+              warning.is_visible() and 'longer than the 2 h limit' in warning.inner_text(), warning.all_inner_texts())
+        shot(page, 'ws25-splat-cost-warning', selector='.splats-dialog .modal-dialog', out=OUT_CHECKS)
 
 
 # --- WS0.3: frame header ---------------------------------------------------
@@ -602,13 +644,14 @@ def ws11_icon_names():
 
         page.locator('.leaflet-control-layers-control-button').click()
         page.wait_for_timeout(800)
-        links = page.locator('.layers-control-layer .layer-control-title a:visible')
+        links = page.locator('.layers-control-layer .layer-control-title a:visible, .layers-control-layer .layer-control-title button:visible')
         unnamed = [links.nth(i).evaluate('e => e.outerHTML.slice(0, 120)') for i in range(links.count())
                    if not links.nth(i).evaluate("e => (e.getAttribute('aria-label') || e.getAttribute('title') || e.innerText || '').trim()")]
         check('A11Y-3 every layer toggle and action is named', links.count() > 0 and not unnamed, unnamed)
-        toggles = page.locator('.layers-control-layer a.toggle:visible')
+        toggles = page.locator('.layers-control-layer .toggle:visible')
         check('A11Y-3 layer toggles say whether they are on',
-              toggles.count() > 0 and all(toggles.nth(i).get_attribute('aria-pressed') in ('true', 'false')
+              toggles.count() > 0 and all(any(toggles.nth(i).get_attribute(a) in ('true', 'false')
+                                              for a in ('aria-pressed', 'aria-checked', 'aria-expanded'))
                                           for i in range(toggles.count())))
 
 
@@ -779,10 +822,10 @@ def ws13_edit_full_restart():
 
 def _layer_export_label(page, layer_name):
     """Expand a layer in the layer panel; return (label of the main Export button, labels in its menu)."""
-    layer = page.locator('.layers-control-layer:has(a[aria-label="Show options for {}"])'.format(layer_name))
+    layer = page.locator('.layers-control-layer:has([aria-label="Show options for {}"])'.format(layer_name))
     panel = layer.locator('.export-asset-panel')
     if not panel.count():  # some layers start expanded
-        layer.locator('a[aria-label="Show options for {}"]'.format(layer_name)).click()
+        layer.locator('[aria-label="Show options for {}"]'.format(layer_name)).click()
     panel.wait_for(timeout=8000)
     return (panel.locator('.btn-export').inner_text().strip(),
             [panel.locator('.dropdown-menu a').nth(i).inner_text().strip()
@@ -911,6 +954,12 @@ def _node_id(page):
     return body[0]['id'] if status == 200 and body else 1
 
 
+def _page_node_id(page):
+    """The node whose page the checks open. Opening a node page refreshes that node from its host,
+    so the checks use the seeded spare node and leave the Lonestar6 node's options alone."""
+    return seed().get('spare_node') or _node_id(page)
+
+
 def ws15_menu():
     for role in ('researcher', 'editor', 'viewer', 'other'):
         with browser(role) as page:
@@ -922,10 +971,11 @@ def ws15_menu():
                 hpc = page.locator('#side-menu a', has_text='HPC access').get_attribute('href')
                 check('nav-2 HPC access goes to its own page', hpc == '/hpc-access/', hpc)
                 shot(page, 'ws15-sidebar-researcher', selector='#side-menu', out=OUT_CHECKS)
-                page.locator('#side-menu a', has_text='Help').click()
-                page.wait_for_load_state('networkidle')
-                check('nav-2 Help opens the support section of About',
-                      page.url.endswith('/about/#help') and page.locator('#help').is_visible(), page.url)
+                # Help opens the published user guide (WS1.9); the About page's support section is the
+                # fallback when no guide URL is set. Check the target without leaving the stack.
+                help_href = page.locator('#side-menu a', has_text='Help').get_attribute('href')
+                check('nav-2 Help opens the user guide',
+                      help_href == 'https://in-for-disaster-analytics.github.io/WEBODM_USERGUIDE/', help_href)
     with browser('staff') as page:
         menu = _sidebar(page)
         check('nav-2 staff sees Processing Nodes and Embeddings',
@@ -937,7 +987,7 @@ def ws15_node_pages():
         status, body = api(page, 'GET', '/api/processingnodes/')
         check('nav-2 the node API still answers a researcher with the node the wizard needs',
               status == 200 and isinstance(body, list) and len(body) >= 1, (status, body))
-        node = _node_id(page)
+        node = _page_node_id(page)
         r = page.request.get(base() + '/processingnode/{}/'.format(node), fail_on_status_code=False)
         check('nav-2 a researcher gets a 403 on the node page', r.status == 403, r.status)
         _wizard(page)
@@ -965,7 +1015,7 @@ def ws15_error_pages():
               and page.locator('.fork-error-page a[href="mailto:dso@tacc.utexas.edu"]').count() == 1)
         check('nav-4 it keeps the sidebar', page.locator('#side-menu').is_visible())
         shot(page, 'ws15-404-signed-in', out=OUT_CHECKS)
-        res = page.goto(base() + '/processingnode/{}/'.format(_node_id(page)), wait_until='networkidle')
+        res = page.goto(base() + '/processingnode/{}/'.format(_page_node_id(page)), wait_until='networkidle')
         check('nav-4 a 403 says the same, with the sidebar',
               res.status == 403 and 'ask the owner to share' in page.locator('.fork-error-page').inner_text()
               and page.locator('#side-menu').is_visible(), res.status)
@@ -1445,11 +1495,790 @@ def _staff_item(page, name):
     return found
 
 
+# --- WS2.4: Guided GCPs layout ------------------------------------------------
+
+def _in_view(page, selector):
+    return page.evaluate("""sel => { const r = document.querySelector(sel).getBoundingClientRect();
+        return r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight; }""", selector)
+
+
+def ws24_howto_and_csv():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        check('gcp-6 How this works is open on the first visit', page.locator('#gcp-howto').evaluate('e => e.open'))
+        page.reload(wait_until='networkidle')
+        page.wait_for_timeout(1000)
+        check('gcp-6 and closed from then on', not page.locator('#gcp-howto').evaluate('e => e.open'))
+        page.locator('#gcp-howto summary').click()
+        page.wait_for_timeout(500)
+        page.reload(wait_until='networkidle')
+        page.wait_for_timeout(1000)
+        check('gcp-6 a user who opens it again keeps it open', page.locator('#gcp-howto').evaluate('e => e.open'))
+        page.locator('#gcp-howto summary').click()
+        check('gcp-6 CSV import is hidden until asked for', not page.locator('#gcp-csv-panel').is_visible()
+              and page.locator('#gcp-csv-toggle').get_attribute('aria-expanded') == 'false')
+        page.locator('#gcp-csv-toggle').click()
+        check('gcp-6 the Import CSV button shows it', page.locator('#gcp-csv-panel').is_visible()
+              and page.locator('#gcp-csv').is_visible()
+              and page.locator('#gcp-csv-toggle').get_attribute('aria-expanded') == 'true')
+        page.locator('#gcp-csv-toggle').click()
+        check('gcp-6 and hides it again', not page.locator('#gcp-csv-panel').is_visible())
+
+
+def ws24_bar_and_points():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        page.evaluate('window.scrollTo(0, 0)')
+        check('gcp-6 the Save and Apply bar is in view at the top of the page', _in_view(page, '#gcp-bar'))
+        for sel in ('#gcp-save', '#gcp-export', '#gcp-apply'):
+            check('gcp-6 ' + sel + ' is inside the bar', page.locator('#gcp-bar ' + sel).count() == 1)
+        page.evaluate('window.scrollTo(0, document.body.scrollHeight / 2)')
+        page.wait_for_timeout(300)
+        check('gcp-6 the bar stays in view half way down', _in_view(page, '#gcp-bar'))
+        check('gcp-6 the point list stays in view half way down', _in_view(page, '#gcp-point-list'))
+        names = page.locator('.gcp-point-select').first
+        check('gcp-6 the points come before the coordinates form',
+              page.evaluate("""() => !!(document.getElementById('gcp-point-list').compareDocumentPosition(
+                  document.getElementById('gcp-crs')) & Node.DOCUMENT_POSITION_FOLLOWING)"""))
+        shot(page, 'ws24-scrolled', out=OUT_CHECKS)
+
+
+def ws24_unsaved_and_status():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        sent = {}
+
+        def fake_save(route):
+            sent['save'] = route.request.post_data
+            route.fulfill(status=200, content_type='application/json', body='{"revision": 77}')
+        page.route('**/api/plugins/guidedgcp/task/*/draft', fake_save)
+        check('gcp-6 no unsaved flag on a fresh draft', not page.locator('#gcp-unsaved').is_visible())
+        page.fill('#gcp-point-id', 'GCP-9')
+        page.fill('#gcp-x', '-97.7401')
+        page.fill('#gcp-y', '30.2801')
+        page.locator('#gcp-add-point').click()
+        page.wait_for_timeout(400)
+        check('gcp-6 adding a point shows the unsaved flag', page.locator('#gcp-unsaved').is_visible())
+        page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+        page.locator('#gcp-save').click()
+        page.wait_for_timeout(600)
+        notice = page.locator('#gcp-notice')
+        check('gcp-11 saving clears the flag', not page.locator('#gcp-unsaved').is_visible())
+        check('gcp-11 the status is in the bar, next to the buttons',
+              notice.is_visible() and 'Draft saved' in notice.inner_text()
+              and page.evaluate("() => document.getElementById('gcp-bar').contains(document.getElementById('gcp-notice'))"))
+        check('gcp-11 and in view where the buttons are', _in_view(page, '#gcp-notice'))
+        # a new point makes the draft unsaved again, and leaving asks first
+        page.fill('#gcp-point-id', 'GCP-10')
+        page.fill('#gcp-x', '-97.7402')
+        page.fill('#gcp-y', '30.2802')
+        page.locator('#gcp-add-point').click()
+        page.wait_for_timeout(300)
+        # Headless Chrome does not show the leave prompt, so check that the page asks for it.
+        asks = page.evaluate("""() => { const e = new Event('beforeunload', {cancelable: true});
+            window.dispatchEvent(e); return e.defaultPrevented; }""")
+        check('gcp-6 leaving with unsaved changes asks first', asks is True, asks)
+        page.locator('#gcp-save').click()
+        page.wait_for_timeout(500)
+        quiet = page.evaluate("""() => { const e = new Event('beforeunload', {cancelable: true});
+            window.dispatchEvent(e); return e.defaultPrevented; }""")
+        check('gcp-6 and does not ask once saved', quiet is False, quiet)
+
+
+def ws24_apply_status():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        copy_id = seed()['tasks']['gcp_copy']['task']
+        mode = {'fail': True}
+
+        def fake_apply(route):
+            if mode['fail']:
+                route.fulfill(status=500, content_type='text/html', body='<html><body><h1>Server Error (500)</h1></body></html>')
+            else:
+                route.fulfill(status=200, content_type='application/json',
+                              body=json.dumps({'task_id': copy_id, 'submittable': True, 'already_applied': False}))
+        page.route('**/api/plugins/guidedgcp/task/*/apply', fake_apply)
+        page.on('dialog', lambda d: d.accept())
+        page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+        if page.locator('#gcp-approx-confirm-row').is_visible():
+            page.locator('#gcp-approx-confirm').check()
+        page.locator('#gcp-apply').click()
+        page.wait_for_timeout(800)
+        text = page.locator('#gcp-notice').inner_text()
+        check('gcp-11 a server error page is not shown as markup', '<' not in text and 'HTTP 500' in text, text)
+        check('gcp-11 the error is styled as an error', 'error' in (page.locator('#gcp-notice').get_attribute('class') or ''))
+        mode['fail'] = False
+        page.locator('#gcp-apply').click()
+        page.wait_for_timeout(800)
+        link = page.locator('#gcp-notice a')
+        href = link.get_attribute('href') if link.count() else ''
+        check('gcp-11 Apply links to the new task', link.count() == 1 and 'project_task_expanded=' + copy_id in (href or ''), href)
+        check('gcp-11 the link is in view', _in_view(page, '#gcp-notice a'))
+        shot(page, 'ws24-apply-status', selector='#gcp-bar', out=OUT_CHECKS)
+
+
+# --- WS2.1: wizard and versions -----------------------------------------------
+
+TWO_ALLOCATIONS = {"allocations": [{"chargeCode": "BCS26030", "title": "UAS processing (demo)"},
+                                   {"chargeCode": "PT2050-DataX", "title": "PT2050 DataX"}],
+                   "default": "", "preferred": ""}
+
+
+def ws21_versions():
+    with browser('researcher') as page:
+        open_project(page, 'Version comparison')
+        group = page.locator('.task-version-group').first
+        items = group.locator('.task-list-item')
+        check('iterate-5 one group, with one full row', page.locator('.task-version-group').count() == 1 and items.count() == 1,
+              (page.locator('.task-version-group').count(), items.count()))
+        check('iterate-5 the head is the newest finished version (v2), not the queued v3',
+              items.first.locator('.task-version-badge').inner_text().strip() == 'v2',
+              items.first.locator('.task-version-badge').all_inner_texts())
+        badge = items.first.locator('.task-version-badge').inner_text().strip()
+        check('iterate-5 the badge reads "v2", not "v2 of <name>"', badge == 'v2', badge)
+        check('iterate-5 a hidden version is flagged as queued while collapsed', group.locator('.version-status-dot.active').count() == 1)
+        label = group.locator('.task-version-toggle-link').inner_text().strip()
+        check('iterate-5 the toggle counts the two other versions', '2 other versions' in label, label)
+
+        group.locator('.task-version-toggle-link').click()
+        page.wait_for_timeout(500)
+        rows = group.locator('.task-version-row')
+        texts = rows.all_inner_texts()
+        check('iterate-5 the others are v3 (queued) and v1', len(texts) == 2 and 'v3' in texts[0] and 'v1' in texts[1], texts)
+
+        group.locator('.task-version-toggle .task-version-diff-link').click()
+        page.wait_for_timeout(500)
+        diff = group.locator('.task-version-diff').first.inner_text()
+        check('iterate-5 "What changed" lists the option that changed', 'Pc quality: low \u2192 high' in diff, diff)
+        check('iterate-5 and the compute setting that changed', 'Queue: vm-small \u2192 normal' in diff, diff)
+        check('iterate-5 and nothing that stayed the same', 'Allocation' not in diff and 'Nodes' not in diff, diff)
+        shot(page, 'ws21-version-diff', selector='.task-version-group', out=OUT_CHECKS)
+
+        items.first.locator('.dropdown-toggle.task-actions').click()
+        menu = items.first.locator('.dropdown-menu').inner_text()
+        check('iterate-6 the unlinked copy is "Copy as new task"', 'Copy as new task' in menu and 'Duplicate' not in menu, menu)
+
+
+def ws21_wizard_layout():
+    with browser('researcher') as page:
+        _wizard(page)
+        check('setup-6 step 1 shows the name and the node', page.locator('.edit-task-form input[type=text]').first.is_visible()
+              and page.locator('.edit-task-form select').first.is_visible())
+        has_map = page.locator('.map-preview').count() > 0
+        check('setup-6 step 1 shows the map when the photos have a position', not has_map or page.locator('.map-preview').first.is_visible())
+        step1_top = page.locator('.output-select-step').bounding_box()['y']
+        shot(page, 'ws21-wizard-step1', full=True, out=OUT_CHECKS)
+
+        _next(page)
+        check('setup-6 step 2 hides the name and the node fields', not page.locator('.edit-task-form input[type=text]').first.is_visible()
+              and not page.locator('.edit-task-form select').first.is_visible())
+        check('setup-6 step 2 hides the map', not has_map or not page.locator('.map-preview').first.is_visible())
+        summary = page.locator('.wizard-summary').inner_text()
+        check('setup-6 step 2 shows one summary line with the images and the node', 'images' in summary and 'lonestar6' in summary, summary)
+        step2_top = page.locator('.output-options-step').bounding_box()['y']
+        check('setup-6 the step content starts higher up', step2_top < step1_top, (step1_top, step2_top))
+        shot(page, 'ws21-wizard-step2', full=True, out=OUT_CHECKS)
+
+        page.locator('.wizard-summary-change').click()
+        page.wait_for_timeout(1200)
+        check('setup-6 Change goes back to step 1 with the fields back',
+              _current_step(page).endswith('Outputs') and page.locator('.edit-task-form input[type=text]').first.is_visible())
+        if has_map:
+            box = page.locator('.map-preview').first.bounding_box()
+            check('setup-6 the map is back at its size', box and box['height'] > 200, box)
+
+
+def ws21_allocation():
+    with browser('researcher') as page:
+        page.route('**/api/tas/allocations/**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(TWO_ALLOCATIONS)))
+        _wizard(page)
+        _next(page, 2)
+        check('setup-10 on Compute with two allocations and none chosen, Next is off', page.locator('.wizard-next').is_disabled())
+        reason = page.locator('.wizard-blocked').inner_text()
+        check('setup-10 and the page says why, with one term', reason == 'Choose a TACC allocation to continue.', reason)
+        shot(page, 'ws21-compute-blocked', selector='.task-wizard', out=OUT_CHECKS)
+        page.locator('.compute-plan-step select.form-control').first.select_option('PT2050-DataX')
+        page.wait_for_timeout(600)
+        check('setup-10 choosing one turns Next on and removes the reason',
+              page.locator('.wizard-next').is_enabled() and page.locator('.wizard-blocked').count() == 0)
+        _next(page)
+        review = page.locator('.wizard-review').inner_text()
+        check('setup-10 Review names the allocation as the Compute step does', 'PT2050 DataX (PT2050-DataX)' in review, review)
+        check('setup-10 nowhere says "TAS allocation"', 'TAS ' not in page.locator('.task-wizard').inner_text())
+        check('setup-8 Review says to keep the tab open until the upload finishes',
+              'Keep this tab open until the upload finishes' in review, review)
+        shot(page, 'ws21-review', selector='.wizard-review', out=OUT_CHECKS)
+
+
+def ws21_failed_create():
+    """A refused create leaves the files and the choices, so the user can try again."""
+    attempts = []
+
+    def refuse(route):
+        if route.request.method == 'POST':
+            attempts.append(route.request.url)
+            route.fulfill(status=500, content_type='application/json', body='{"detail": "boom"}')
+        else:
+            route.continue_()
+
+    with browser('researcher') as page:
+        page.route(TASK_CREATE, refuse)
+        page.goto(base() + '/dashboard/', wait_until='networkidle')
+        item = page.locator('.project-list-item', has_text='Montreal church')
+        with page.expect_file_chooser() as fc:
+            item.locator('button', has_text='Select Images and GCP').click()
+        fc.value.set_files(PHOTOS)
+        page.wait_for_selector('.task-wizard .output-select-step', timeout=30000)
+        page.wait_for_timeout(1500)
+        page.locator('.output-item[data-output-id="point-cloud"] input').set_checked(True)
+        _to_last_step(page)
+        page.locator('.wizard-next').click()
+        page.wait_for_timeout(1200)
+        page.locator('.wizard-start').click()
+        page.wait_for_timeout(2500)
+        check('setup-8 the create was tried', len(attempts) == 1, attempts)
+        check('setup-8 the wizard is still open on Review', page.locator('.task-wizard').count() == 1 and 'Review' in _current_step(page))
+        alert = page.locator('.alert-warning', has_text='Cannot create new task')
+        check('setup-8 the user is told, and that nothing was lost', alert.count() == 1 and 'kept' in alert.first.inner_text(), alert.all_inner_texts())
+        check('setup-8 Start is back, so the user can try again', page.locator('.wizard-start').is_enabled())
+        shot(page, 'ws21-failed-create', full=True, out=OUT_CHECKS)
+
+        page.locator('.wizard-start').click()
+        page.wait_for_timeout(2500)
+        check('setup-8 trying again sends the create again', len(attempts) == 2, attempts)
+        page.locator('.wizard-back').click()
+        page.wait_for_timeout(800)
+        page.locator('.wizard-back').click()
+        page.wait_for_timeout(800)
+        page.locator('.wizard-back').click()
+        page.wait_for_timeout(1200)
+        check('setup-8 the selected files and choices are still there',
+              page.locator('.output-item[data-output-id="point-cloud"] input').is_checked()
+              and 'files selected' in page.locator('.task-wizard').inner_text())
+
+
+def ws21_run_time_line():
+    with browser('researcher') as page:
+        _wizard(page)
+        page.locator('.output-item[data-output-id="point-cloud"] input').set_checked(True)
+        _next(page)
+        page.locator('[data-choice-id="pc-quality"] input[type=radio]').nth(2).check()  # Medium
+        _next(page)
+        advice = page.locator('.plan-quality-advice')
+        check('deferred the safer-first-try line shows while the run time is short', advice.count() == 1, advice.count())
+        page.locator('.toggle-adjust').click()
+        page.locator('.plan-hours').fill('48')
+        page.locator('.plan-hours').blur()
+        page.wait_for_timeout(600)
+        check('deferred the line is gone once the run time is already long', page.locator('.plan-quality-advice').count() == 0,
+              page.locator('.plan-expectation').inner_text())
+
+
+# --- WS2.3: publishing and plugin dialogs ----------------------------------
+
+def _json(route, body, code=200):
+    route.fulfill(status=code, content_type='application/json', body=json.dumps(body))
+
+
+CKAN_DIALOG = '.modal.form-dialog[role="dialog"][aria-label="Publish to CKAN"]'
+READY_TEXT = 'The record is ready. Review it, then use Confirm & Publish.'
+
+
+def _open_ckan_dialog(page, start, message=None, status=None):
+    """Opens the Publish to CKAN dialog with the agent stubbed in the browser."""
+    path, _ = task_api('ridge_v1')
+    page.route('**/api/plugins/ckan/task/*/chat/start', start)
+    if message:
+        page.route('**/api/plugins/ckan/task/*/chat/message', message)
+    page.route('**/api/plugins/ckan/task/*/publish-status',
+               lambda r: _json(r, status or {'status': 'idle'}))
+    row = open_task(page, api(page, 'GET', path)[1]['name'])
+    row.locator('button', has_text='Publish to CKAN').first.click()
+    page.locator(CKAN_DIALOG).wait_for(timeout=10000)
+    return row
+
+
+def ws23_ckan_gate():
+    """share-3, nav-3: Confirm waits for a ready record; the dialog is the core modal."""
+    sent = []
+    with browser('researcher') as page:
+        _open_ckan_dialog(
+            page,
+            lambda r: _json(r, {'thread_id': 'th', 'status': 'requires_action',
+                                'message': 'Which organisation should own this dataset?'}, 201),
+            lambda r: (sent.append(r.request.post_data),
+                       _json(r, {'thread_id': 'th', 'status': 'requires_action', 'message': READY_TEXT})))
+        dialog = page.locator(CKAN_DIALOG)
+        confirm = dialog.locator('button', has_text='Confirm & Publish')
+        consent = dialog.locator('input[type="checkbox"]')
+        check('share-3 the agent is still asking: Confirm is disabled', confirm.is_disabled())
+        consent.check()
+        check('share-3 ticking the box does not enable Confirm before the record is ready', confirm.is_disabled())
+        shot(page, 'ws23-ckan-not-ready', out=OUT_CHECKS)
+        dialog.locator('textarea').fill('Use TACC')
+        dialog.locator('button', has_text='Send').click()
+        page.wait_for_timeout(1200)
+        check('share-3 the reply reached the agent', len(sent) == 1, sent)
+        check('share-3 Confirm is enabled once the record is ready', confirm.is_enabled())
+        shot(page, 'ws23-ckan-ready', out=OUT_CHECKS)
+        check('nav-3 the dialog has a name for screen readers',
+              dialog.get_attribute('aria-label') == 'Publish to CKAN', dialog.get_attribute('aria-label'))
+        classes = page.evaluate("""() => Array.from(document.querySelectorAll('.modal.form-dialog[aria-label="Publish to CKAN"] .btn'))
+            .map(b => b.className).join(' ')""")
+        check('nav-3 the dialog uses themed buttons, not success or warning',
+              'btn-success' not in classes and 'btn-warning' not in classes and 'btn-primary' in classes, classes)
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(800)
+        check('nav-3 Esc closes the dialog', not dialog.is_visible())
+
+
+def ws23_ckan_plain_errors():
+    """share-3: a failed request reads as a sentence, not as a status text."""
+    with browser('researcher') as page:
+        path, _ = task_api('ridge_v1')
+        page.route('**/api/plugins/ckan/task/*/chat/start', lambda r: r.fulfill(
+            status=500, content_type='text/plain', body='Traceback (most recent call last): boom'))
+        page.route('**/api/plugins/ckan/task/*/publish-status', lambda r: _json(r, {'status': 'idle'}))
+        row = open_task(page, api(page, 'GET', path)[1]['name'])
+        row.locator('button', has_text='Publish to CKAN').first.click()
+        alert = page.locator('.ckan-publish-dialog [role="alert"]')
+        alert.wait_for(timeout=10000)
+        text = alert.inner_text()
+        check('share-3 a server error reads as a plain sentence',
+              text == 'Something went wrong. Try again in a minute.', text)
+        check('share-3 no raw error text', 'Traceback' not in text and 'Internal Server Error' not in text, text)
+        shot(page, 'ws23-ckan-error', out=OUT_CHECKS)
+
+
+def ws23_ckan_reload():
+    """share-3: after a reload mid-publish, the button says it is still running."""
+    with browser('researcher') as page:
+        path, _ = task_api('ridge_v1')
+        page.route('**/api/plugins/ckan/task/*/publish-status', lambda r: _json(
+            r, {'status': 'publishing', 'message': 'Creating CKAN dataset record…'}))
+        row = open_task(page, api(page, 'GET', path)[1]['name'])
+        busy = row.locator('button', has_text='Publishing to CKAN…')
+        busy.first.wait_for(timeout=10000)
+        check('share-3 a running publish shows after a reload', busy.count() == 1)
+        check('share-3 the "Publish to CKAN" button is not offered meanwhile',
+              row.locator('button', has_text='Publish to CKAN').count() == 0)
+        busy.first.click()
+        dialog = page.locator(CKAN_DIALOG)
+        dialog.wait_for(timeout=10000)
+        check('share-3 the dialog opens on the running publish, with Confirm off',
+              'Creating CKAN dataset record' in dialog.inner_text()
+              and dialog.locator('button', has_text='Publishing…').is_disabled())
+        shot(page, 'ws23-ckan-recovered', out=OUT_CHECKS)
+
+
+def ws23_upstream():
+    """share-4: the Upstream control is a labelled icon, and changing the instance asks first."""
+    calls = []
+    config = {'upstream_base_url': 'https://upstream.invalid', 'campaign_id': 'c1'}
+
+    def config_route(route):
+        calls.append(route.request.method)
+        _json(route, config if route.request.method == 'GET' else {})
+
+    with browser('researcher') as page:
+        page.route('**/api/plugins/upstream/project/*/config', config_route)
+        page.route('**/api/plugins/upstream/project/*/stations', lambda r: _json(r, {'stations': []}))
+        page.route('**/api/plugins/upstream/project/*/discover', lambda r: _json(r, {'stacks': []}))
+        page.goto(base() + task_path('ridge_v1'))
+        btn = page.locator('a.upstream-settings-btn')
+        btn.wait_for(timeout=60000)
+        check('share-4 the control shows a gear icon', btn.locator('i.fa-cog').count() == 1)
+        check('share-4 the control has a visible label', btn.locator('.upstream-settings-label').inner_text() == 'Sensors')
+        width = btn.evaluate('b => b.getBoundingClientRect().width')
+        label_w = btn.locator('.upstream-settings-label').evaluate('l => l.getBoundingClientRect().width')
+        check('share-4 the label is on screen, not clipped by a 30 px box', width > 40 and label_w > 20, (width, label_w))
+        check('share-4 the control has an accessible name',
+              btn.get_attribute('aria-label') == 'Upstream sensor overlay settings')
+        shot(page, 'ws23-upstream-control', out=OUT_CHECKS)
+        btn.click()
+        panel = page.locator('.upstream-panel')
+        panel.wait_for(timeout=5000)
+        check('share-4 the panel has a close button', panel.locator('button.upstream-close').count() == 1)
+        shot(page, 'ws23-upstream-panel', out=OUT_CHECKS)
+        change = panel.locator('button', has_text='Change instance')
+        prompts = []
+        page.once('dialog', lambda d: (prompts.append(d.message), d.dismiss()))
+        change.click()
+        page.wait_for_timeout(800)
+        check('share-4 Change instance asks first, naming everyone it affects',
+              len(prompts) == 1 and 'everyone who uses this project' in prompts[0], prompts)
+        check('share-4 saying no removes nothing', 'DELETE' not in calls, calls)
+        page.once('dialog', lambda d: d.accept())
+        change.click()
+        page.wait_for_timeout(1000)
+        check('share-4 saying yes removes the setup', 'DELETE' in calls, calls)
+        btn.click()  # the panel closed itself after the change; open it again
+        panel.wait_for(timeout=5000)
+        page.locator('.upstream-panel button.upstream-close').click()
+        page.wait_for_timeout(400)
+        check('share-4 the close button closes the panel', page.locator('.upstream-panel').count() == 0)
+
+
+def ws23_share_links():
+    """share-5: a link keeps the map view, and a published task links to its CKAN record."""
+    with browser('researcher') as page:
+        pub_path, _ = task_api('public')
+        page.goto(base() + task_path('public'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1500)
+
+        def link():
+            page.locator('button.shareButton').first.click()
+            page.locator('.sharePopup input[type="text"]').first.wait_for(timeout=10000)
+            value = page.locator('.sharePopup input[type="text"]').first.input_value()
+            page.locator('button.shareButton').first.click()
+            return value
+
+        first = link()
+        check('share-5 the link carries the map view', '#map=' in first, first)
+        check('share-5 the link keeps the map type', '?t=orthophoto' in first, first)
+        page.locator('.leaflet-control-zoom-in').click()
+        page.wait_for_timeout(1000)
+        zoomed = link()
+        check('share-5 the link follows the view', zoomed != first and '#map=' in zoomed, (first, zoomed))
+        view = zoomed[zoomed.index('#'):]
+        shot(page, 'ws23-share-view', out=OUT_CHECKS)
+
+        page.goto(base() + task_path('public') + view)
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.wait_for_timeout(1500)
+        check('share-5 a link opens at the view it carries', link().endswith(view), (view, link()))
+
+    with browser(None) as anon:
+        t = seed()['tasks']['public']
+        anon.goto(base() + '/public/task/{}/map/?t=orthophoto{}'.format(t['task'], view))
+        anon.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        scripts = [e for e in anon.errors if not e.startswith('console.error: Failed to load resource')]
+        check('share-5 the public page opens a link with a view', len(scripts) == 0, scripts[:3])
+
+    # The CKAN link: the task record is stubbed to carry a CKAN address.
+    with browser('researcher') as page:
+        pub_path, _ = task_api('public')
+
+        def with_ckan(route):
+            # The Share popup asks the task API for the CKAN address; this stubs the answer.
+            response = route.fetch()
+            body = response.json()
+            body['ckan_url'] = 'https://ckan.example.invalid/dataset/ridge'
+            _json(route, body)
+
+        page.route(re.compile(r'/api/projects/\d+/tasks/[0-9a-f-]+/$'),
+                   lambda r: with_ckan(r) if r.request.method == 'GET' else r.continue_())
+        page.goto(base() + task_path('public'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.locator('button.shareButton').first.click()
+        a = page.locator('.sharePopup .share-ckan-link a')
+        a.wait_for(timeout=10000)
+        check('share-5 a published task links to its CKAN record',
+              a.get_attribute('href') == 'https://ckan.example.invalid/dataset/ridge'
+              and 'Published dataset' in a.inner_text())
+        shot(page, 'ws23-share-ckan', selector='.sharePopupContainer', out=OUT_CHECKS)
+    with browser('researcher') as page:
+        page.goto(base() + task_path('public'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.locator('button.shareButton').first.click()
+        page.locator('.sharePopup').first.wait_for(timeout=10000)
+        check('share-5 no CKAN link without a record', page.locator('.sharePopup .share-ckan-link').count() == 0)
+
+
+def ws23_embeddings():
+    """nav-3: the Embeddings dialog is the core modal with themed buttons. The plugin needs
+    a database and Label Studio the stack lacks, so its button is registered by a stub."""
+    register = ("PluginsAPI.Dashboard.addTaskActionButton(['embeddings/build/EmbeddingsPanel.js'], "
+                "function(args, P){ if (args.task.status === 40) return React.createElement(P, {task: args.task}); });")
+    with browser('staff') as page:
+        path, _ = task_api('ridge_v1')
+        page.route('**/plugins/embeddings/load_buttons.js', lambda r: r.fulfill(
+            status=200, content_type='text/javascript', body=register))
+        page.route('**/api/plugins/embeddings/**', lambda r: _json(r, {'sites': [], 'labels': [], 'classes': []}))
+        row = open_task(page, api(page, 'GET', path)[1]['name'])
+        row.locator('button', has_text='Embeddings').first.click()
+        dialog = page.locator('.modal.form-dialog[role="dialog"][aria-label="Embeddings"]')
+        dialog.wait_for(timeout=10000)
+        check('nav-3 the Embeddings dialog is the core modal', dialog.get_attribute('aria-label') == 'Embeddings')
+        check('nav-3 it has tabs with roles', dialog.locator('[role="tab"]').count() == 2)
+        classes = page.evaluate("""() => Array.from(document.querySelectorAll('.modal.form-dialog[aria-label="Embeddings"] .btn'))
+            .map(b => b.className).join(' ')""")
+        check('nav-3 it uses themed buttons, not success or warning',
+              'btn-success' not in classes and 'btn-warning' not in classes and 'btn-primary' in classes, classes)
+        shot(page, 'ws23-embeddings', out=OUT_CHECKS)
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(800)
+        check('nav-3 Esc closes the Embeddings dialog', not dialog.is_visible())
+
+
+# --- WS2.2: map and 3D usability ---------------------------------------------
+
+def _summary(result):
+    return sorted((v['id'], v['impact'], v['count']) for v in result)
+
+
+def _open_map(page, key='ridge_v1'):
+    page.goto(base() + task_path(key))
+    page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+    page.wait_for_timeout(1500)
+
+
+def ws22_layer_panel():
+    with browser('researcher') as page:
+        _open_map(page)
+        button = page.locator('button.leaflet-control-layers-control-button')
+        check('view-3 the layers control is a button that is closed at first',
+              button.count() == 1 and button.get_attribute('aria-expanded') == 'false')
+        button.focus()
+        page.keyboard.press('Enter')
+        page.wait_for_timeout(500)
+        check('view-3 Enter opens the panel and says so', button.get_attribute('aria-expanded') == 'true')
+        inside = page.evaluate("!!document.activeElement.closest('.layers-control-panel')")
+        check('view-3 focus moves into the panel', inside, page.evaluate('document.activeElement.outerHTML.slice(0, 100)'))
+        check('view-3 the panel is a named region',
+              page.locator('.layers-control-panel[role=region][aria-label]').count() == 1)
+        # no panel-wide scroll: focusing the panel must not shift the map
+        check('view-3 opening the panel does not scroll the map',
+              page.evaluate("document.querySelector('.leaflet-container').scrollTop") == 0)
+
+        toggles = page.locator('.layers-control-layer button.toggle:visible')
+        first = toggles.filter(has=page.locator('.fa-square, .fa-check-square')).first
+        before = first.get_attribute('aria-checked')
+        first.focus()
+        page.keyboard.press('Space')
+        page.wait_for_timeout(500)
+        check('A11Y-3 Space toggles a layer checkbox', before in ('true', 'false') and first.get_attribute('aria-checked') != before,
+              (before, first.get_attribute('aria-checked')))
+        expand = page.locator('.layers-control-layer button.expand-layer').first
+        was = expand.get_attribute('aria-expanded')
+        expand.focus()
+        page.keyboard.press('Space')
+        page.wait_for_timeout(500)
+        check('A11Y-3 the expand toggle carries aria-expanded and Space flips it',
+              was in ('true', 'false') and expand.get_attribute('aria-expanded') != was, (was, expand.get_attribute('aria-expanded')))
+        page.keyboard.press('Space')
+
+        result = axe(page, 'ws22-layer-panel', '.layers-control-panel', out=OUT_CHECKS)
+        from_controls = [n['target'] for v in result for n in v['samples']
+                         if any(k in n['target'] for k in ('toggle', 'close-button', 'layer-label', 'layer-action', 'expand-layer'))]
+        check('view-3 axe finds nothing on the layer panel toggles, links or close button', not from_controls, from_controls)
+        print('     axe layer panel (expanded, after):', _summary(result))
+        shot(page, 'ws22-layer-panel', selector='.layers-control-panel', out=OUT_CHECKS)
+
+        page.locator('.layers-control-panel button.close-button').focus()
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(400)
+        check('view-3 Esc closes the panel', button.get_attribute('aria-expanded') == 'false')
+        check('view-3 focus returns to the layers button', page.evaluate("document.activeElement.className").find('leaflet-control-layers-control-button') != -1)
+
+
+def _sidebar_page(page, key='ridge_v1'):
+    page.goto(base() + task_path(key, '3d'))
+    page.wait_for_selector('#potree_sidebar_container *', timeout=60000)
+    page.wait_for_timeout(5000)
+
+
+def ws22_sidebar():
+    with browser('researcher') as page:
+        _sidebar_page(page)
+        result = axe(page, 'ws22-sidebar', '#potree_sidebar_container', out=OUT_CHECKS)
+        bad = [v['id'] for v in result if v['id'] in ('image-alt', 'aria-allowed-role', 'listitem', 'tabindex', 'button-name', 'color-contrast')]
+        check('view-6 axe: no missing alt text, bad roles, loose list items or low contrast in the sidebar', not bad, _summary(result))
+        print('     axe 3D sidebar (after):', _summary(result))
+        check('view-6 the render canvas is not above zero in the tab order',
+              page.evaluate("Array.from(document.querySelectorAll('#potree_render_area canvas')).every(c => c.tabIndex <= 0)"))
+        heading = page.locator('#menu_appearance > button')
+        check('view-6 section headings hold a button that says whether the section is open',
+              heading.count() == 1 and heading.get_attribute('aria-expanded') in ('true', 'false'))
+        was = heading.get_attribute('aria-expanded')
+        heading.focus()
+        page.keyboard.press('Space')
+        page.wait_for_timeout(900)
+        now = heading.get_attribute('aria-expanded')
+        check('view-6 Space opens or closes a section from the keyboard', now != was, (was, now))
+        page.keyboard.press('Enter')
+        page.wait_for_timeout(900)
+        check('view-6 Enter does it too', heading.get_attribute('aria-expanded') == was)
+        tools = page.locator('#tools img[role=button]')
+        names = [tools.nth(i).get_attribute('aria-label') for i in range(tools.count())]
+        check('view-6 the measurement tools are buttons with names', len(names) >= 5 and all(names), names)
+        shot(page, 'ws22-sidebar', out=OUT_CHECKS)
+
+
+def ws22_downloads():
+    with browser('researcher') as page:
+        _open_map(page, 'church_no_mesh')
+        button = page.locator('button.downloads-button')
+        check('view-9 the map has a Downloads button', button.count() == 1)
+        size_reads = []
+        page.on('request', lambda r: size_reads.append((r.method, r.url.rsplit('/', 1)[-1], r.headers.get('range')))
+                if '/download/' in r.url else None)
+        button.click()
+        page.wait_for_selector('.downloads-popover', timeout=5000)
+        page.wait_for_timeout(1500)
+        check('view-9 sizes are one-byte range reads, never a HEAD and never a ZIP',
+              size_reads and all(m == 'GET' and rng == 'bytes=0-0' and not name.endswith('.zip')
+                                 for m, name, rng in size_reads), size_reads)
+        check('view-9 the list opens with focus inside it',
+              page.evaluate("!!document.activeElement.closest('.downloads-popover')"))
+        links = page.locator('.downloads-popover a.downloads-item-row')
+        check('view-9 produced outputs are links', links.count() >= 3, links.count())
+        sizes = [page.locator('.downloads-popover a.downloads-item-row .downloads-item-state').nth(i).inner_text()
+                 for i in range(page.locator('.downloads-popover a.downloads-item-row').count())]
+        check('view-9 produced outputs show a size', sizes and sum(1 for z in sizes if re.search(r'\d', z)) >= 2, sizes)
+        missing = page.locator('.downloads-popover li.downloads-item-missing')
+        text = page.locator('.downloads-popover').inner_text()
+        check('view-9 outputs the task did not make say "Not produced"', missing.count() >= 1 and 'Not produced' in text, missing.count())
+        check('view-9 the textured model is listed as not produced for a task that dropped it',
+              page.locator('.downloads-popover li.downloads-item-missing:has-text("Textured Model")').count() >= 1)
+        shot(page, 'ws22-downloads', out=OUT_CHECKS)
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(300)
+        check('view-9 Esc closes the list', page.locator('.downloads-popover').count() == 0)
+    with browser('viewer') as page:
+        page.goto(base() + task_path('ridge_v1'))
+        page.wait_for_selector('.leaflet-tile-loaded', timeout=60000)
+        page.locator('button.downloads-button').click()
+        page.wait_for_selector('.downloads-popover')
+        check('view-9 a viewer is not offered the backup', page.locator('.downloads-more').count() == 0)
+    with browser('researcher') as page:
+        page.goto(base() + task_path('ridge_v1', '3d'))
+        page.wait_for_selector('button.downloads-button', timeout=60000)
+        page.locator('button.downloads-button').click()
+        page.wait_for_selector('.downloads-popover')
+        check('view-9 the 3D view has the same list', page.locator('.downloads-popover a.downloads-item-row').count() >= 3)
+        shot(page, 'ws22-downloads-3d', out=OUT_CHECKS)
+
+
+def ws22_terrain():
+    def terrain_page(page, epsg=None):
+        def rewrite(route):
+            resp = route.fetch()
+            body = resp.text().replace('&quot;terrain_enabled&quot;: false', '&quot;terrain_enabled&quot;: true')
+            if epsg:
+                body = re.sub(r'&quot;epsg&quot;: \d+', '&quot;epsg&quot;: %d' % epsg, body)
+            route.fulfill(response=resp, body=body)
+        page.route('**/3d/project/**', rewrite)
+        page.goto(base() + task_path('ridge_v1', '3d'))
+        page.wait_for_selector('.terrain-panel', state='attached', timeout=60000)
+        page.wait_for_timeout(1500)
+        page.locator('#terrain_menu > button').click()   # the Terrain section starts closed
+        page.locator('.terrain-panel').wait_for(state='visible', timeout=5000)
+
+    with browser('researcher') as page:
+        terrain_page(page)
+        check('view-13 the panel says what terrain is', 'elevation models' in page.locator('.terrain-explain').inner_text(),
+              page.locator('.terrain-explain').inner_text())
+        check('view-13 the toggle is on offer inside the covered area', not page.locator('input.terrain-toggle').is_disabled())
+        page.route('**/terrain', lambda r: r.fulfill(status=200, content_type='application/json',
+                   body=json.dumps({'status': 'error', 'detail': 'No terrain is registered for this area'})))
+        page.locator('input.terrain-toggle').check()
+        page.locator('.terrain-status.text-danger').wait_for(timeout=10000)
+        msg = page.locator('.terrain-status.text-danger').inner_text()
+        check('view-13 a server reason is shown in plain language', 'Texas only' in msg and 'registered' not in msg, msg)
+        rgb = page.evaluate("getComputedStyle(document.querySelector('.terrain-explain')).color")
+        check('view-13 the explanation is readable on the dark sidebar', _contrast_on_dark(rgb) >= 4.5, rgb)
+        shot(page, 'ws22-terrain', out=OUT_CHECKS)
+    with browser('researcher') as page:
+        terrain_page(page, epsg=32618)
+        check('view-13 outside the covered area the toggle stays on offer, with a hint naming the zone',
+              not page.locator('input.terrain-toggle').is_disabled() and 'zone 18N' in page.locator('.terrain-hint').inner_text(),
+              page.locator('.terrain-status').all_inner_texts())
+
+
+def _contrast_on_dark(css, bg=(25, 40, 44)):
+    nums = [int(float(x)) for x in re.findall(r'[\d.]+', css)[:3]]
+    def lum(c):
+        c = [v / 255 for v in c]
+        c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    a, b = lum(nums), lum(bg)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+
+def ws22_map_tools():
+    with browser('researcher') as page:
+        _open_map(page)
+        top_right = page.evaluate("document.querySelectorAll('.leaflet-top.leaflet-right > .leaflet-control').length")
+        visible_right = page.evaluate("Array.from(document.querySelectorAll('.leaflet-top.leaflet-right > .leaflet-control')).filter(e => e.offsetParent !== null).length")
+        check('view-7 the top-right corner holds at most 4 controls', visible_right <= 4, visible_right)
+        print('     top-right controls (all, visible):', top_right, visible_right)
+        tools = page.evaluate("Array.from(document.querySelectorAll('.leaflet-top.leaflet-left .leaflet-control-analysis-tools > *')).map(e => e.className)")
+        check('view-7 measure and the other analysis tools are in the top-left toolbar',
+              any('measure' in c for c in tools) and any('crop' in c for c in tools), tools)
+        check('view-7 the toolbar is named', page.locator('.leaflet-control-analysis-tools[role=toolbar][aria-label]').count() == 1)
+        check('view-7 the old add buttons are hidden',
+              page.evaluate("Array.from(document.querySelectorAll('.leaflet-control-add-overlay, .leaflet-control-add-map-layer')).every(e => e.offsetParent === null)"))
+        add = page.locator('.leaflet-control-add-data .add-data-button')
+        check('view-7 one Add data button', add.count() == 1 and add.get_attribute('aria-expanded') == 'false')
+        add.click()
+        items = page.locator('.add-data-menu button.add-data-item')
+        check('view-7 the menu offers the overlay file and the web layer', items.count() == 2, items.count())
+        shot(page, 'ws22-add-data', out=OUT_CHECKS)
+        items.nth(1).click()
+        page.wait_for_timeout(600)
+        check('view-7 "Map layer from a web address" opens the temporary layer dialog',
+              page.locator('.modal-dialog:visible').count() >= 1 or page.get_by_text('temporary', exact=False).first.is_visible())
+        page.keyboard.press('Escape')
+        shot(page, 'ws22-map-tools', out=OUT_CHECKS)
+        # the measure tool still works from the new place
+        page.locator('.leaflet-control-analysis-tools .leaflet-control-measure a').first.click()
+        page.wait_for_timeout(500)
+        check('view-7 the measure tool opens from the toolbar', page.get_by_text('Create a new measurement').first.is_visible())
+
+
+def ws22_legend_snapshot():
+    with browser('researcher') as page:
+        _open_map(page)
+        check('view-11 the map has a scale bar', page.locator('.leaflet-control-scale-line').count() >= 1)
+        check('view-11 the legend is hidden while no ramp layer is shown',
+              page.evaluate("getComputedStyle(document.querySelector('.map-legend')).display") == 'none')
+        page.locator('.leaflet-control-layers-control-button').click()
+        page.locator('button[aria-label="Show Surface Model on the map"]').click()
+        page.wait_for_timeout(2500)
+        legend = page.locator('.map-legend')
+        text = legend.inner_text()
+        check('view-11 the legend shows the surface layer with its range in metres',
+              legend.is_visible() and 'Surface Model' in text and re.search(r'\d.* m', text), text)
+        check('view-11 the legend shows a colour ramp', 'linear-gradient' in page.evaluate("document.querySelector('.map-legend-ramp').style.background"))
+        check('view-11 the legend does not sit under the Share button',
+              page.evaluate("""() => { const l = document.querySelector('.map-legend').getBoundingClientRect(); const b = document.querySelector('.shareButton').getBoundingClientRect(); return l.bottom <= b.top + 1 || l.right <= b.left || l.left >= b.right; }"""))
+        page.locator('.layers-control-panel button.close-button').click()
+        page.locator('.leaflet-control-measure').first.scroll_into_view_if_needed()
+        shot(page, 'ws22-legend', out=OUT_CHECKS)
+        # the snapshot keeps the scale bar, legend and attribution, and drops the buttons
+        page.evaluate("""() => { window.__snap = null;
+            const orig = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function(){ if (this.download) { window.__snap = {name: this.download, href: this.href}; return; } return orig.call(this); }; }""")
+        page.locator('button[title="Take snapshot"]').click()
+        page.wait_for_function('window.__snap !== null', timeout=60000)
+        snap = page.evaluate('window.__snap')
+        check('view-11 the snapshot is made and the button stops spinning',
+              snap and snap['href'].startswith('data:image/png') and page.locator('button[title="Take snapshot"] i.fa-camera').count() == 1)
+        import base64
+        os.makedirs(OUT_CHECKS, exist_ok=True)
+        with open(os.path.join(OUT_CHECKS, 'ws22-snapshot.png'), 'wb') as f:
+            f.write(base64.b64decode(snap['href'].split(',', 1)[1]))
+        print('     snapshot saved to out/checks/ws22-snapshot.png')
+
+
+def ws22_notice_reset():
+    with browser('researcher') as page:
+        page.goto(base() + task_path('church_no_mesh', '3d') + '?t=mesh')
+        notice = page.locator('.view-notice')
+        notice.wait_for(timeout=30000)
+        notice.locator('button.close').click()
+        check('QA-R2 a closed notice stays closed', page.locator('.view-notice').count() == 0)
+        # ViewNotice itself is covered by Jest; here we only check the close works in the real page
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
     'ws03': [ws03_report_frame, ws03_ckan_preview],
     'ws04': [ws04_default_node],
+    'ws25': [ws25_splat_cost],
     'ws12': [ws12_failure_advice],
     'ws11': [ws11_zoom, ws11_colours, ws11_focus_ring, ws11_icon_names],
     'ws13': [ws13_new_wizard, ws13_no_nodes, ws13_edit, ws13_edit_full_restart],
@@ -1457,8 +2286,13 @@ GROUPS = {
     'ws18': [ws18_progress, ws18_stale, ws18_phone, ws18_hpc_box],
     'ws15': [ws15_menu, ws15_node_pages, ws15_error_pages, ws15_hide_label, ws15_about, ws15_hpc_page],
     'lifecycle': [lifecycle_rows, lifecycle_viewer, lifecycle_staff_clear],
+    'ws21': [ws21_versions, ws21_wizard_layout, ws21_allocation, ws21_failed_create, ws21_run_time_line],
+    'ws22': [ws22_layer_panel, ws22_sidebar, ws22_downloads, ws22_terrain, ws22_map_tools, ws22_legend_snapshot, ws22_notice_reset],
+    'ws23': [ws23_ckan_gate, ws23_ckan_plain_errors, ws23_ckan_reload, ws23_upstream, ws23_share_links,
+             ws23_embeddings],
     'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,
              ws16_viewer_focus, ws16_map_markers, ws16_names_and_polish, ws16_contrast],
+    'ws24': [ws24_howto_and_csv, ws24_bar_and_points, ws24_unsaved_and_status, ws24_apply_status],
 }
 
 

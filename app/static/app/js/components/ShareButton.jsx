@@ -15,7 +15,8 @@ class ShareButton extends React.Component {
     project: PropTypes.object,
     linksTarget: PropTypes.oneOf(['map', '3d']).isRequired,
     popupPlacement: PropTypes.string,
-    queryParams: PropTypes.object
+    queryParams: PropTypes.object,
+    getViewHash: PropTypes.func // Fork (UX-46): the current view, as a URL hash
   }
 
   constructor(props){
@@ -58,6 +59,7 @@ class ShareButton extends React.Component {
             placement={this.props.popupPlacement}
             linksTarget={this.props.linksTarget}
             queryParams={this.props.queryParams}
+            getViewHash={this.props.getViewHash}
           />;
     
     const isPublic = this.state.task ? this.state.task.public : this.state.project.public;

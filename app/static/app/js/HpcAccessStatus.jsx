@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import $ from 'jquery';
 import HpcAccess from './classes/HpcAccess';
 import { _, interpolate } from './classes/gettext';
+import { SUPPORT_EMAIL } from './classes/Support';
 
 // Fork (UX-22, nav-2): the checklist on /hpc-access/. It says in plain words whether the
 // signed-in user's TACC account is ready to run WebODM jobs on Lonestar6, and offers the
@@ -48,7 +49,7 @@ const Row = ({ state, title, children, className = "" }) => (
 class HpcAccessStatus extends React.Component {
   static defaultProps = {
     username: "",
-    supportEmail: "dso@tacc.utexas.edu",
+    supportEmail: SUPPORT_EMAIL,
     autoLoad: true
   };
 

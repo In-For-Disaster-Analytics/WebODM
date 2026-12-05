@@ -7,6 +7,7 @@ import ErrorMessage from './ErrorMessage';
 import UploadProgressBar from './UploadProgressBar';
 import { _, interpolate } from '../classes/gettext';
 import Trans from './Trans';
+import StagedTaskSettings from './StagedTaskSettings'; // Fork (UX-38)
 
 class ImportTaskPanel extends React.Component {
   static defaultProps = {
@@ -41,7 +42,8 @@ class ImportTaskPanel extends React.Component {
       selectedLocalPath: "",
       selectedLocalEntry: null,
       stagedTask: null,
-      stagedImagesCount: 0
+      stagedImagesCount: 0,
+      settingsForTask: null // Fork (UX-38): id of the staged task whose settings are being chosen
     };
   }
 
@@ -313,7 +315,7 @@ class ImportTaskPanel extends React.Component {
 
     this.setState({startingStagedTask: true, error: ""});
 
-    $.post(`/api/projects/${this.props.projectId}/tasks/${stagedTask.id}/commit/`)
+    return $.post(`/api/projects/${this.props.projectId}/tasks/${stagedTask.id}/commit/`)
       .done(() => {
         this.setState({
           startingStagedTask: false,
@@ -367,6 +369,19 @@ class ImportTaskPanel extends React.Component {
 
     const taskName = stagedTask.name || _("Unnamed Task");
 
+    // Fork (UX-38, setup-10): choose the settings (outputs, options, allocation and compute
+    // plan) before the task starts
+    if (this.state.settingsForTask === stagedTask.id){
+      return (
+        <StagedTaskSettings
+          task={stagedTask}
+          imagesCount={stagedImagesCount}
+          projectId={this.props.projectId}
+          onSaved={this.handleStartStagedTask}
+          onCancel={() => this.setState({settingsForTask: null})} />
+      );
+    }
+
     return (
       <div className="panel panel-success staged-task-panel">
         <div className="panel-heading">
@@ -383,8 +398,8 @@ class ImportTaskPanel extends React.Component {
             <button type="button"
                     className="btn btn-primary btn-sm"
                     disabled={startingStagedTask}
-                    onClick={this.handleStartStagedTask}>
-              <i className="glyphicon glyphicon-play"></i> {startingStagedTask ? _("Starting...") : _("Start Task")}
+                    onClick={() => this.setState({settingsForTask: stagedTask.id})}>
+              <i className="glyphicon glyphicon-play"></i> {startingStagedTask ? _("Starting...") : _("Choose settings and start")}
             </button>
             <button type="button"
                     className="btn btn-default btn-sm"

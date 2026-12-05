@@ -2,7 +2,7 @@ import React from 'react';
 import PropTypes from 'prop-types';
 import $ from 'jquery';
 import { _ } from '../classes/gettext';
-import { terrainSummary } from '../classes/TerrainMesh';
+import { terrainSummary, coverageFromEpsg, terrainExplanation, outsideCoverageMessage, plainTerrainError } from '../classes/TerrainMesh';
 
 const POLL_MS = 3000;
 const MAX_POLLS = 200;          // ten minutes, twice the default build time limit
@@ -63,6 +63,14 @@ class TerrainPanel extends React.Component{
         return "";
     }
 
+    // View-13: a quick check from the UTM zone. A hint, not a stop: it only knows today's
+    // Texas catalog, and the server decides.
+    coverageHint(){
+        if (!this.props.task.epsg) return "";
+        const coverage = coverageFromEpsg(this.props.task.epsg);
+        return coverage.state === "outside" ? outsideCoverageMessage(coverage) : "";
+    }
+
     terrainUrl = () => `/api/projects/${this.props.task.project}/tasks/${this.props.task.id}/terrain`;
 
     stop(){
@@ -115,7 +123,7 @@ class TerrainPanel extends React.Component{
             }else if (body.status === "ready"){
                 this.loadHeights(body, false);
             }else{
-                this.setState({status: "error", detail: body.detail || _("The terrain could not be built.")});
+                this.setState({status: "error", detail: plainTerrainError(body.detail)});
             }
         }).fail((xhr) => {
             this.request = null;
@@ -148,7 +156,7 @@ class TerrainPanel extends React.Component{
                 this.loaded = doc.generated_at;
                 this.setState({status: building ? "building" : "ready", doc, stale: !!doc.stale});
             }catch(e){
-                this.setState({status: "error", detail: e.message});
+                this.setState({status: "error", detail: plainTerrainError(e.message)});
             }
         };
         xhr.onerror = () => this.setState({status: "error", detail: _("The terrain heights could not be downloaded.")});
@@ -182,9 +190,11 @@ class TerrainPanel extends React.Component{
 
     render(){
         const reason = this.disabledReason();
+        const hint = reason ? "" : this.coverageHint();
         const { show, status, style } = this.state;
         const text = this.statusText();
         return (<div className="terrain-panel">
+            <p className="terrain-explain">{terrainExplanation()}</p>
             <div title={reason}>
                 <label className={reason ? "text-muted" : ""}><input type="checkbox"
                     className="terrain-toggle"
@@ -193,7 +203,8 @@ class TerrainPanel extends React.Component{
                     onChange={this.handleToggle}
                 /> {_("Show terrain")}</label>
             </div>
-            {reason ? <div className="terrain-status text-muted">{reason}</div> : ""}
+            {reason ? <div className="terrain-status terrain-reason">{reason}</div> : ""}
+            {hint ? <div className="terrain-status terrain-reason terrain-hint">{hint}</div> : ""}
             {show && text ? <div className={"terrain-status" + (status === "error" ? " text-danger" : "")}>{text}</div> : ""}
             {show ? <div className="terrain-style">
                 <div>

@@ -99,6 +99,19 @@ Navigation (stable IDs):
 - [UX-28 — Guided GCP workspace: 404 without access](#ux-28)
 - [UX-29 — Task status display: progress, freshness, phones](#ux-29)
 - [UX-30 — Task row: Task ID once, advice below the details](#ux-30)
+- [UX-37 — Task versions: head, badge and settings diff](#ux-37)
+- [UX-38 — Task creation: keep the wizard on failure; staged imports use the wizard](#ux-38)
+- [UX-39 — Task wizard: collapsed header, allocation wording and reasons, Review](#ux-39)
+- [UX-41 — Buttons for javascript:void links (all pages)](#ux-41)
+- [UX-42 — Map: one "Add data" menu and a top-left analysis toolbar](#ux-42)
+- [UX-43 — 3D view: sidebar buttons, names and keyboard](#ux-43)
+- [UX-44 — Downloads panel on the map and in the 3D view](#ux-44)
+- [UX-45 — Map: scale bar, legend and snapshot contents](#ux-45)
+- [UX-46 — Share links: the map view and the CKAN record](#ux-46)
+- [UX-47 — Publishing and plugin dialogs: CKAN, Upstream, Embeddings](#ux-47)
+- [UX-48 — One support address constant](#ux-48)
+- [UX-49 — Theme-derived `--wo-*` token block in the base template](#ux-49)
+- [UX-50 — Theme admin: contrast warning on save](#ux-50)
 
 <a id="auth-01"></a>
 
@@ -739,6 +752,10 @@ the workstream's issue on the fork.
   `.fail(this.handleApiFail)` in both toggles (upstream passed a function that never
   called the handler).
 - **Source:** [app/static/app/js/components/SharePopup.jsx](../../app/static/app/js/components/SharePopup.jsx), [app/static/app/js/components/tests/SharePopup.test.jsx](../../app/static/app/js/components/tests/SharePopup.test.jsx).
+- **Also (Release 3, WS2.3, share-5):** two more regions in `SharePopup.jsx`, marked
+  `Fork (UX-46)`: `getRelShareLink` appends `props.getViewHash()` to the link (not to the
+  embed code), and the link section adds a "Published dataset" link when the task has a web
+  `ckan_url`. See UX-46.
 - **Upgrade checks:** Opening Share on a private item sends no request and leaves it
   private; "Create public link" makes it public; the embed field stays hidden while
   `SHOW_EMBED_CODE` is false. If upstream stops auto-enabling sharing, drop that region.
@@ -806,8 +823,8 @@ the workstream's issue on the fork.
   fork comment above it. (3) `<TaskFailureAdvice>` replaces the console-only hint blocks
   (memory, friendly error, "code 1" and missing credential) in the expanded row, and the
   `TaskFailureAdvice` import. The `HpcAccess`, `HpcAccessBanner` and `Trans` imports went
-  with them. `checkForCommonErrors` and its `memoryError` and `friendlyTaskError` state stay
-  in place but nothing reads them. `TASK_OPTIONS_DOCS_LINK` in `webodm/settings.py` is
+  with them. `checkForCommonErrors`, its `memoryError` and `friendlyTaskError` state and the
+  Console's `onAddLines` prop were removed in WS2.1 (nothing read them). `TASK_OPTIONS_DOCS_LINK` in `webodm/settings.py` is
   `https://docs.opendronemap.org/arguments/`. The patterns and wording live in the fork
   module `classes/FailureAdvice.js`; the component fetches the console tail itself; its
   styles are in `fork.css`. `USER_GUIDE_FAILURES_URL` in `FailureAdvice.js` is empty until
@@ -879,15 +896,20 @@ the workstream's issue on the fork.
 
 ### UX-06 — Layers control (umbrella)
 
-- **State:** Present. Region 1 (Release 2, WS1.1) and region 2 (Release 2, WS1.4).
+- **State:** Present. Region 1 (Release 2, WS1.1), region 2 (Release 2, WS1.4) and region 3 (Release 3, WS2.2).
 - **What it does:** (1) The map's layer list names its controls for assistive technology:
   each layer's show/hide toggle ("Show Orthophoto on the map"), its expand toggle ("Show
   options for Orthophoto"), and the Side By Side, stack-position and Zoom To links. Toggles
   report their state with `aria-pressed`. (2) The DSM, DTM and plant-index layers export the
   raw GeoTIFF first, named "GeoTIFF (data values)"; the coloured one is "GeoTIFF (styled
-  image)". The orthophoto keeps upstream's order.
+  image)". The orthophoto keeps upstream's order. (3) The layer panel works from the keyboard
+  (view-3): the open control is a real button with `aria-expanded`, focus moves into the panel
+  when it opens, Esc closes it and focus returns to the button; the close control is a
+  button; the toggles are real buttons (Space and Enter work) that report checked or
+  expanded state, and the overlay and annotation toggles are named too.
 - **Why:** (1) Audit finding A11Y-3: these icon-only links had no accessible name. (2) Audit
   finding view-1: the main Export button gave a coloured image, which people took for elevations.
+  (3) Audit finding view-3 and the Release 2 QA item "`Toggle` as a real button".
 - **How:** Upstream files. Fork regions: (1) `Toggle.jsx` takes an optional `label` prop;
   with it, the link gets `role="button"`, `aria-label`, `aria-pressed` and `title`, without it
   nothing changes. `LayersControlLayer.jsx` passes `label` to its `Checkbox` and
@@ -896,19 +918,26 @@ the workstream's issue on the fork.
   `formatLabels` prop (renames formats in its constructor; default `{}`), and
   `LayersControlLayer.jsx` spreads `exportPanelProps(this.asset, formula)` from the fork module
   `classes/ElevationExport.js` onto it, marked `Fork (UX-06, view-1)`. For plain pictures the
-  spread is empty.
-- **Source:** [app/static/app/js/classes/ElevationExport.js](../../app/static/app/js/classes/ElevationExport.js), [app/static/app/js/components/ExportAssetPanel.jsx](../../app/static/app/js/components/ExportAssetPanel.jsx), [app/static/app/js/components/Toggle.jsx](../../app/static/app/js/components/Toggle.jsx), [app/static/app/js/components/LayersControlLayer.jsx](../../app/static/app/js/components/LayersControlLayer.jsx), [app/static/app/js/components/tests/Toggle.test.jsx](../../app/static/app/js/components/tests/Toggle.test.jsx), [app/static/app/js/components/tests/LayersControlLayer.test.jsx](../../app/static/app/js/components/tests/LayersControlLayer.test.jsx).
-- **Upgrade checks:** Run the Toggle, LayersControlLayer, ExportAssetPanel and
+  spread is empty. (3) `Toggle.jsx`: with a `label` it renders a `<button>` instead of the
+  link, with `role="checkbox"` and `aria-checked` (Checkbox), `aria-expanded` (ExpandButton) or
+  `aria-pressed`; new `kind` prop. `LayersControl.jsx`: the open control is a `<button>` with
+  `aria-expanded` and `aria-controls`, and `componentDidUpdate` moves focus. `LayersControlPanel.jsx`:
+  `role="region"`, a `<button>` close control, an Esc handler and `focusFirst()`.
+  `LayersControlOverlays.jsx` and `LayersControlAnnotations.jsx` pass `label` to their toggles.
+  Marked `Fork (UX-06, view-3)` or `Fork (UX-06, A11Y-3)`. Focus helpers are in the fork module
+  `classes/PanelFocus.js`; the button styles are in the WS2.2 block of `fork.css`.
+- **Source:** [app/static/app/js/classes/PanelFocus.js](../../app/static/app/js/classes/PanelFocus.js), [app/static/app/js/components/LayersControl.jsx](../../app/static/app/js/components/LayersControl.jsx), [app/static/app/js/components/LayersControlPanel.jsx](../../app/static/app/js/components/LayersControlPanel.jsx), [app/static/app/js/classes/ElevationExport.js](../../app/static/app/js/classes/ElevationExport.js), [app/static/app/js/components/ExportAssetPanel.jsx](../../app/static/app/js/components/ExportAssetPanel.jsx), [app/static/app/js/components/Toggle.jsx](../../app/static/app/js/components/Toggle.jsx), [app/static/app/js/components/LayersControlLayer.jsx](../../app/static/app/js/components/LayersControlLayer.jsx), [app/static/app/js/components/tests/Toggle.test.jsx](../../app/static/app/js/components/tests/Toggle.test.jsx), [app/static/app/js/components/tests/LayersControlLayer.test.jsx](../../app/static/app/js/components/tests/LayersControlLayer.test.jsx).
+- **Upgrade checks:** Run the Toggle, LayersControl, LayersControlPanel, LayersControlLayer, ExportAssetPanel and
   ElevationExport Jest tests. Open the layer panel on a map and confirm every toggle and action
   link has a name, and that Surface Model and Terrain Model export "GeoTIFF (data values)" first
-  (`checks.py ws14`).
+  (`checks.py ws14`). Open the layer panel from the keyboard and close it with Esc (`checks.py ws22`).
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-07"></a>
 
 ### UX-07 — Map component (umbrella)
 
-- **State:** Present. Region 1 (Release 1); regions 2 and 3 (Release 2, WS1.4).
+- **State:** Present. Region 1 (Release 1); regions 2 and 3 (Release 2, WS1.4); regions 4 to 6 (Release 3, WS2.2).
 - **What it does:** (1) Sets the layer popup's title as text. (2) The map's own distance
   tool (MAP-01) is removed: the measure plugin's tool is the only one. (3) The fullscreen
   button puts the whole `.map` wrapper into fullscreen, so Share, 3D, Snapshot, the opacity
@@ -917,6 +946,7 @@ the workstream's issue on the fork.
   task name, and was inserted as HTML. (2) Finding view-2: two measure tools with one icon and
   shared class names. (3) Finding view-10: only the Leaflet container went fullscreen
   (reproduced on the local stack: Share and the opacity slider were outside the fullscreen element).
+  (4) to (6) Findings view-7, view-11 and view-9: see UX-42, UX-45 and UX-44.
 - **How:** Upstream file. Fork regions: (1) the popup template has an empty `.title`
   element, filled with `textContent` after the popup is created. (2) Deleted from `Map.jsx`: the
   measurement state, fields, methods (`addMeasureControl` to `renderMeasurementSummary`) and
@@ -925,12 +955,18 @@ the workstream's issue on the fork.
   map is created: `installWrapperFullscreen(this.map, this.container.parentElement)` from the
   fork module `classes/MapFullscreen.js`, which replaces `toggleFullscreen` and
   `_onFullscreenChange` on that map instance only. The fullscreen plugin is untouched.
-- **Source:** [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/css/Map.scss](../../app/static/app/js/css/Map.scss), [app/static/app/js/classes/MapFullscreen.js](../../app/static/app/js/classes/MapFullscreen.js), [app/static/app/js/classes/tests/MapFullscreen.test.js](../../app/static/app/js/classes/tests/MapFullscreen.test.js).
+  (4) Two calls after the upstream "add overlay" and "add map layer" controls are created:
+  `installAddDataMenu` and `installAnalysisToolbar` from `classes/MapTools.js`, marked
+  `Fork (UX-42, view-7)`. (5) One call, `installScaleAndLegend(map, () => imageryLayers)`
+  from `classes/MapLegend.js`, and its removal in `componentWillUnmount`, marked
+  `Fork (UX-45, view-11)`. (6) One line in `render`, `<DownloadsPanel>` in the action
+  buttons for a single task, marked `Fork (UX-44, view-9)`.
+- **Source:** [app/static/app/js/classes/MapTools.js](../../app/static/app/js/classes/MapTools.js), [app/static/app/js/classes/MapLegend.js](../../app/static/app/js/classes/MapLegend.js), [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/css/Map.scss](../../app/static/app/js/css/Map.scss), [app/static/app/js/classes/MapFullscreen.js](../../app/static/app/js/classes/MapFullscreen.js), [app/static/app/js/classes/tests/MapFullscreen.test.js](../../app/static/app/js/classes/tests/MapFullscreen.test.js).
 - **Upgrade checks:** A task named with markup shows that markup as text in the layer popup.
   The map has one measure control (the plugin's). In fullscreen the action buttons stay visible
   (`checks.py ws14`). If the fullscreen plugin or leaflet-fullscreen changes `_setFullscreen`
   or `isFullscreen`, re-check `MapFullscreen.js`. If upstream moves its own fullscreen into
-  Map.jsx, drop region 3.
+  Map.jsx, drop region 3. Keep the three WS2.2 calls (regions 4 to 6) and re-run `checks.py ws22`.
 - **Upgrade disposition:** Unreviewed.
 
 <a id="ux-08"></a>
@@ -1084,7 +1120,7 @@ the workstream's issue on the fork.
   `splatFailedRun` state, three lines in `probeSplatRun`, the `splatFailedChip()` method and
   one call next to `splatRunChip()`, each marked `Fork (UX-17, view-5)`. The storage lives in
   the fork module `classes/SplatFailure.js`; the styles are in `css/TaskListItem.scss` and
-  the `--fork-error*` properties in `app/static/app/css/fork.css`. The poll
+  the `--wo-error*` properties in `app/static/app/css/fork.css`. The poll
   (`GET .../splats/runs?active=1`, fork code in `app/api/splats.py`) returns `failed_run`.
 - **Source:** [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx), [app/static/app/js/classes/SplatFailure.js](../../app/static/app/js/classes/SplatFailure.js), [app/api/splats.py](../../app/api/splats.py), [app/static/app/js/components/tests/TaskListItem.test.jsx](../../app/static/app/js/components/tests/TaskListItem.test.jsx).
 - **Upgrade checks:** After a failed run, the chip appears next to the task name; its X hides
@@ -1156,8 +1192,9 @@ the workstream's issue on the fork.
 
 ### UX-21 — 3D view: missing textured model and load failures
 
-- **State:** Present (Release 2, WS1.4).
-- **What it does:** (1) A task without a textured model shows a disabled "Textured model: not
+- **State:** Present (Release 2, WS1.4); the sidebar and Downloads calls added in Release 3 (WS2.2).
+- **What it does:** (0) The 3D view's sidebar and render canvas have button roles, names and
+  key handling (UX-43), and a Downloads button sits in the action buttons (UX-44). (1) A task without a textured model shows a disabled "Textured model: not
   produced" option, and a `?t=mesh` or `?t=splats` link to a view the task lacks shows a notice
   over the 3D view. (2) A point cloud whose `ept.json` cannot be read, or a textured model that
   fails to load (glTF or OBJ), shows a message instead of a blank canvas or a crashed view.
@@ -1169,7 +1206,10 @@ the workstream's issue on the fork.
   type; after the point cloud loads, `missingModelNotice()` sets the notice; the glTF error and the
   OBJ/MTL loaders (new error callbacks) use `texturedModelFailureMessage()`; a disabled
   `mesh-missing` entry in `modelTypeButtons`; `<ViewNotice>` in the render area. Wording is in the
-  fork module `classes/ModelLoadMessages.js`.
+  fork module `classes/ModelLoadMessages.js`. WS2.2 adds, in the `loadGUI` callback, one call
+  `watchSidebar(...)` from `classes/PotreeSidebar.js` (and its stop call in
+  `componentWillUnmount`), marked `Fork (UX-43, view-6)`, and `<DownloadsPanel>` in the action
+  buttons, marked `Fork (UX-44, view-9)`. `ViewNotice` now shows again when its text changes.
 - **Source:** [app/static/app/js/ModelView.jsx](../../app/static/app/js/ModelView.jsx), [app/static/app/js/classes/ModelLoadMessages.js](../../app/static/app/js/classes/ModelLoadMessages.js), [app/static/app/js/components/ViewNotice.jsx](../../app/static/app/js/components/ViewNotice.jsx), [app/static/app/js/classes/tests/ModelLoadMessages.test.js](../../app/static/app/js/classes/tests/ModelLoadMessages.test.js), [app/static/app/css/fork.css](../../app/static/app/css/fork.css) (WS1.4 block).
 - **Upgrade checks:** Run `checks.py ws14` (missing mesh, broken point cloud, failed mesh). There
   is no Jest test for ModelView itself (it needs THREE and Potree). If upstream
@@ -1245,7 +1285,9 @@ the workstream's issue on the fork.
   `403.html`. Upstream files: `webodm/urls.py` (two `handler` lines at the end; Django reads
   them from the root URLconf, so the `handler404` already in `app/urls.py` was never called)
   and `app/templates/app/500.html` (one sentence), each marked `Fork (UX-25, nav-4)`. The 500
-  page keeps no sidebar, since the failure may be in the code that builds it.
+  page keeps no sidebar, since the failure may be in the code that builds it. Since WS2.3 the
+  sentence takes the address from `fork_nav.SUPPORT_EMAIL` through the `fork_about` tag
+  (UX-48) instead of repeating it.
 - **Source:** [app/views/fork_errors.py](../../app/views/fork_errors.py), [app/templates/app/error_signed_in.html](../../app/templates/app/error_signed_in.html), [app/templates/app/403.html](../../app/templates/app/403.html), [app/templates/app/500.html](../../app/templates/app/500.html), [webodm/urls.py](../../webodm/urls.py), [app/tests/test_nav_system_pages.py](../../app/tests/test_nav_system_pages.py).
 - **Upgrade checks:** Run `app.tests.test_nav_system_pages`. As a user without access, open
   `/map/project/<id>/` and see the message with the sidebar.
@@ -1577,6 +1619,319 @@ the workstream's issue on the fork.
   call.
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-37"></a>
+
+### UX-37 — Task versions: head, badge and settings diff
+
+- **State:** Present (Release 3, WS2.1).
+- **What it does:** A version group shows its newest finished version as the head, not its
+  newest version, so a queued or failed v3 no longer hides v2's finished map (a group with
+  no finished version keeps the newest as head; hidden versions are still polled and flagged
+  by the status dot). The version badge reads "v2" (the parent's name is its tooltip). A
+  "What changed" link on each version made from another lists the options and the compute
+  settings (`tapis-*`, `max-concurrency`) that differ from its parent. The task menu's
+  "Duplicate" (an unlinked copy) reads "Copy as new task"; "New version" stays in the Edit
+  wizard.
+- **Why:** Audit findings iterate-5 (GitHub issue #43) and iterate-6.
+- **How:** Fork modules: `classes/TaskVersions.js` (head rule), `classes/TaskVersionDiff.js`,
+  `components/TaskVersionDiff.jsx`, `components/TaskVersionGroup.jsx`. Upstream file
+  `TaskListItem.jsx`: the badge text and the menu label, each marked `Fork (UX-37)`. No API
+  change: the diff reads `options` of tasks already in the list. Styles: `fork.css` ("WS2.1").
+- **Source:** [app/static/app/js/classes/TaskVersions.js](../../app/static/app/js/classes/TaskVersions.js), [app/static/app/js/classes/TaskVersionDiff.js](../../app/static/app/js/classes/TaskVersionDiff.js), [app/static/app/js/components/TaskVersionGroup.jsx](../../app/static/app/js/components/TaskVersionGroup.jsx), [app/static/app/js/components/TaskVersionDiff.jsx](../../app/static/app/js/components/TaskVersionDiff.jsx), [app/static/app/js/components/TaskListItem.jsx](../../app/static/app/js/components/TaskListItem.jsx).
+- **Upgrade checks:** Jest `TaskVersions`, `TaskVersionDiff`, `TaskVersionGroup`,
+  `TaskList.integration`, `TaskListItem` tests; browser check group `ws21` (versions).
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-38"></a>
+
+### UX-38 — Task creation: keep the wizard on failure; staged imports use the wizard
+
+- **State:** Present (Release 3, WS2.1).
+- **What it does:** (1) When creating a task fails, the new-task panel stays open with the
+  selected files and the wizard's choices, the progress bar stops, and a message above the
+  panel says so; Start works again. The panel now closes only once the task exists.
+  (2) A task staged from the server import browser ("Process Images") no longer starts
+  with default options: "Choose settings and start" opens the new-task wizard (including
+  the Compute step), saves its answers on the staged task, then commits it.
+- **Why:** Audit findings setup-8 and setup-10.
+- **How:** Upstream `ProjectListItem.jsx`: `handleTaskSaved` keeps `editing` until the create
+  answers, returns a promise, and a new `handleTaskCreateFailed` replaces `handleTaskCanceled`
+  on the two failure paths. Upstream `NewTaskPanel.jsx`: `onSave` results are returned and
+  `leaveBusyOnFailure`. Upstream `ImportTaskPanel.jsx`: the staged panel's button and one
+  branch rendering the fork component `StagedTaskSettings.jsx`; `handleStartStagedTask`
+  returns its request. All marked `Fork (UX-38)`. `TaskWizard.handleSubmit` leaves its
+  Loading state when the promise fails.
+- **Source:** [app/static/app/js/components/ProjectListItem.jsx](../../app/static/app/js/components/ProjectListItem.jsx), [app/static/app/js/components/NewTaskPanel.jsx](../../app/static/app/js/components/NewTaskPanel.jsx), [app/static/app/js/components/ImportTaskPanel.jsx](../../app/static/app/js/components/ImportTaskPanel.jsx), [app/static/app/js/components/StagedTaskSettings.jsx](../../app/static/app/js/components/StagedTaskSettings.jsx).
+- **Upgrade checks:** Jest `ProjectListItem` ("creating a task"), `NewTaskPanel`,
+  `ImportTaskPanel`, `StagedTaskSettings`; browser check `ws21_failed_create`. The staged
+  import path is covered by Jest only.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-39"></a>
+
+### UX-39 — Task wizard: collapsed header, allocation wording and reasons, Review
+
+- **State:** Present (Release 3, WS2.1).
+- **What it does:** After step 1 the map, Name and Node are hidden (still mounted) and one
+  line shows the name, image count and node, with "Change". Next says why it is off ("Choose a
+  TACC allocation to continue", no output ticked, no allocation). The allocation is called
+  "TACC allocation" everywhere (Edit's messages said "TAS"); Review shows an Allocation row
+  labelled as the Compute step does, `max-concurrency`, and "Keep this tab open until the
+  upload finishes". The "safer first try" run-time line is hidden once the run time is already
+  that long.
+- **Why:** Audit findings setup-6, setup-8, setup-10 and three Release 2 QA items.
+- **How:** Fork modules `components/WizardSummary.jsx`, `classes/WizardGates.js`;
+  `TaskWizard.jsx`, `ComputePlanStep.jsx`, `ComputeRecommender.js` (fork files) use them.
+  Upstream `EditTaskForm.jsx`: two message strings. Styles: `fork.css` ("WS2.1").
+- **Source:** [app/static/app/js/components/TaskWizard.jsx](../../app/static/app/js/components/TaskWizard.jsx), [app/static/app/js/components/WizardSummary.jsx](../../app/static/app/js/components/WizardSummary.jsx), [app/static/app/js/classes/WizardGates.js](../../app/static/app/js/classes/WizardGates.js), [app/static/app/js/components/EditTaskForm.jsx](../../app/static/app/js/components/EditTaskForm.jsx).
+- **Upgrade checks:** Jest `TaskWizard` ("wizard and versions"), `WizardGates`, `WizardSummary`,
+  `ComputeRecommender`, `ComputePlanStep`; browser check groups `ws21` and `ws02` (the
+  double-click guard).
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-41"></a>
+
+### UX-41 — Buttons for javascript:void links (all pages)
+
+- **State:** Present (Release 3, WS2.2).
+- **What it does:** Every `<a href="javascript:...">` on a page gets `role="button"`, and an
+  `aria-label` taken from its title or icon when it has no text. Space and Enter activate it. It
+  also covers links added later.
+- **Why:** Audit finding A11Y-3: about 81 such links acted as unnamed buttons, and upstream
+  writes them in many files (some owned by other workstreams).
+- **How:** Upstream file `main.jsx`: one import and one call in the ready handler, marked
+  `Fork (UX-41, A11Y-3)`. The logic is in the fork module `classes/A11yControls.js`
+  (delegated keydown handler plus a `MutationObserver` for added nodes).
+- **Source:** [app/static/app/js/classes/A11yControls.js](../../app/static/app/js/classes/A11yControls.js), [app/static/app/js/main.jsx](../../app/static/app/js/main.jsx), [app/static/app/js/classes/tests/A11yControls.test.js](../../app/static/app/js/classes/tests/A11yControls.test.js).
+- **Upgrade checks:** Run the A11yControls Jest tests. Keep the two lines in `main.jsx`. If
+  upstream stops using `javascript:` links the module is harmless; drop it then.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-42"></a>
+
+### UX-42 — Map: one "Add data" menu and a top-left analysis toolbar
+
+- **State:** Present (Release 3, WS2.2).
+- **What it does:** One "+" button with a menu ("Overlay file", "Map layer from a web
+  address", and a note that files can be dropped on the map) replaces the two separate add
+  buttons in the top-right corner. The measure, contours, object detection and crop controls move
+  to a toolbar in the top-left corner.
+- **Why:** Audit finding view-7: up to ten controls were stacked top-right and three paths
+  added data.
+- **How:** Upstream file `Map.jsx` (see UX-07 region 4): two calls after the upstream controls
+  are created. The upstream "add overlay" and "add map layer" controls stay in the page, hidden
+  by `fork.css`; the menu clicks their buttons, so drop handling, DXF import and the temporary layer
+  dialog are unchanged. Plugin controls move into the toolbar by selector
+  (`TOOL_SELECTORS` in `classes/MapTools.js`) as they appear.
+- **Source:** [app/static/app/js/classes/MapTools.js](../../app/static/app/js/classes/MapTools.js), [app/static/app/js/classes/tests/MapTools.test.js](../../app/static/app/js/classes/tests/MapTools.test.js), [app/static/app/css/fork.css](../../app/static/app/css/fork.css) (WS2.2 block).
+- **Upgrade checks:** Run the MapTools tests and `checks.py ws22`. If a plugin renames its
+  control class, update `TOOL_SELECTORS`; if upstream renames the two add buttons, update
+  `ADD_OVERLAY_BUTTON` and `ADD_LAYER_BUTTON`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-43"></a>
+
+### UX-43 — 3D view: sidebar buttons, names and keyboard
+
+- **State:** Present (Release 3, WS2.2).
+- **What it does:** Potree's sidebar headings, tool pictures and quick buttons get button
+  roles, names, tab stops and Enter/Space handling; headings report `aria-expanded`; unlabelled
+  inputs get names; the render canvas's tab index above zero is reset to 0 and the canvas is labelled.
+- **Why:** Audit finding view-6: the sidebar, and the fork's Terrain panel inside it, could not
+  be reached from the keyboard. The vendored Potree build is not edited.
+- **How:** Upstream file `ModelView.jsx` (see UX-21): one call in the `loadGUI` callback and one
+  stop call on unmount, marked `Fork (UX-43, view-6)`. The logic is in the fork module
+  `classes/PotreeSidebar.js`, which watches the sidebar with a `MutationObserver` as Potree adds
+  content.
+- **Source:** [app/static/app/js/classes/PotreeSidebar.js](../../app/static/app/js/classes/PotreeSidebar.js), [app/static/app/js/classes/tests/PotreeSidebar.test.js](../../app/static/app/js/classes/tests/PotreeSidebar.test.js).
+- **Upgrade checks:** Run the PotreeSidebar tests and `checks.py ws22` (axe on the sidebar, Tab to
+  a heading and press Space). After a Potree update, re-check the selectors at the top of the module.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-44"></a>
+
+### UX-44 — Downloads panel on the map and in the 3D view
+
+- **State:** Present (Release 3, WS2.2). GitHub issue #41.
+- **What it does:** A "Downloads" button opens a list of every output grouped as maps and
+  elevation, 3D models, reports and data, and everything. Outputs the task made have a link and a
+  size; outputs it did not make say "Not produced" and, where known, what to change.
+- **Why:** Audit finding view-9 and issue #41: downloads were hard to find, had no sizes, and
+  outputs that were not made vanished from the list.
+- **How:** Upstream files `Map.jsx` (single task) and `ModelView.jsx`: one `<DownloadsPanel>` line
+  each, marked `Fork (UX-44, view-9)`. Sizes come from a one-byte `Range` read of the existing
+  download URL (the total in `Content-Range`), so no API field was added. Only single-file
+  outputs are sized: the ZIP downloads are zipped from a folder on every request, and a HEAD
+  request is no cheaper (the server reads the whole file and gunicorn sends it), so the list
+  never requests them. Backup and, for a cropped task, the all-outputs ZIP follow the same
+  rule as the existing menu.
+- **Source:** [app/static/app/js/components/DownloadsPanel.jsx](../../app/static/app/js/components/DownloadsPanel.jsx), [app/static/app/js/classes/DownloadsList.js](../../app/static/app/js/classes/DownloadsList.js), [app/static/app/js/classes/tests/DownloadsList.test.js](../../app/static/app/js/classes/tests/DownloadsList.test.js), [app/static/app/js/components/tests/DownloadsPanel.test.jsx](../../app/static/app/js/components/tests/DownloadsPanel.test.jsx).
+- **Upgrade checks:** Run the two Jest suites and `checks.py ws22`. If `AssetDownloads.js` gains or
+  renames an asset, add it to `GROUPS` in `DownloadsList.js`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-45"></a>
+
+### UX-45 — Map: scale bar, legend and snapshot contents
+
+- **State:** Present (Release 3, WS2.2).
+- **What it does:** The 2D map shows a scale bar (metric or imperial, following the unit
+  selector) and a legend with the colour ramp and end values of each visible elevation or
+  plant-health layer. The snapshot keeps the scale bar, legend and attribution, drops the map
+  buttons, and no longer leaves its button spinning when the image cannot be made.
+- **Why:** Audit finding view-11.
+- **How:** Upstream file `Map.jsx` (see UX-07 region 5): one call and its removal. Upstream file
+  `coreplugins/snapshot/public/main.js`: `takeScreenshot` and `registerApiActionButton` take an
+  optional `keep` function for map controls; the map's ignore list no longer names the whole
+  control container; a failure handler resets the button. Marked `Fork (UX-45, view-11)`. The legend
+  and scale code is in the fork module `classes/MapLegend.js`.
+- **Source:** [app/static/app/js/classes/MapLegend.js](../../app/static/app/js/classes/MapLegend.js), [coreplugins/snapshot/public/main.js](../../coreplugins/snapshot/public/main.js), [app/static/app/js/classes/tests/MapLegend.test.js](../../app/static/app/js/classes/tests/MapLegend.test.js).
+- **Upgrade checks:** Run the MapLegend tests and `checks.py ws22`. The snapshot plugin has no
+  Jest tests: take a snapshot of a map with a surface layer and check the legend and scale bar are in it.
+  Keep the three `keep` edits when merging the plugin.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-46"></a>
+
+### UX-46 — Share links: the map view and the CKAN record
+
+- **State:** Present (Release 3, WS2.3, share-5).
+- **What it does:** The link in the Share popup on a map ends in `#map=zoom/lat/lng`, the view
+  on screen when the popup opened, and the map opens at that view when it loads with such a
+  hash (a malformed hash is ignored). A task with a CKAN record also shows a "Published
+  dataset" link in the popup. The map hands the popup only a few task fields, without
+  `ckan_url`, so the popup reads the task API once (a GET any viewer may make) when the field
+  is missing. The embed code (hidden, UX-01) never carries the view. The 3D
+  view's link is unchanged: it has no hash.
+- **Why:** Audit finding share-5: a link kept only the map type, and never pointed to the
+  CKAN record although `ckan_url` is in the task API.
+- **How:** Fork-only `classes/ShareView.js` (reading, writing and applying the hash; web-link
+  check). Upstream files, each change marked `Fork (UX-46)`: `Map.jsx` (one import, one
+  `applyViewHash` call after the first `fitBounds`, one `getViewHash` prop on `ShareButton`),
+  `ShareButton.jsx` (passes `getViewHash` on), `SharePopup.jsx` (see UX-01). Style: the
+  `/* WS2.3 */` block in `fork.css`. No server change; who may share is untouched.
+- **Source:** [app/static/app/js/classes/ShareView.js](../../app/static/app/js/classes/ShareView.js), [app/static/app/js/components/Map.jsx](../../app/static/app/js/components/Map.jsx), [app/static/app/js/components/ShareButton.jsx](../../app/static/app/js/components/ShareButton.jsx), [app/static/app/js/components/SharePopup.jsx](../../app/static/app/js/components/SharePopup.jsx), [app/static/app/js/classes/tests/ShareView.test.js](../../app/static/app/js/classes/tests/ShareView.test.js), [app/static/app/js/components/tests/SharePopup.test.jsx](../../app/static/app/js/components/tests/SharePopup.test.jsx)
+- **Upgrade checks:** Run the Jest suites `ShareView` and `SharePopup`. Open a map, zoom,
+  open Share and copy the link: it ends in `#map=`. Open it in a new tab: the map opens at
+  that view. If upstream adds its own hash handling to the map, drop `applyViewHash`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-47"></a>
+
+### UX-47 — Publishing and plugin dialogs: CKAN, Upstream, Embeddings
+
+- **State:** Present (Release 3, WS2.3, share-3, share-4, nav-3).
+- **What it does:**
+  - *CKAN publish.* "Confirm & Publish" is enabled only when the agent's latest reply is the
+    "record is ready" message; while the agent still asks something it stays disabled, and the
+    reply field is off once the record is ready. After a page reload, a publish that is still
+    running shows as "Publishing to CKAN…" on the button, and the dialog opens on its
+    progress. Failed requests read as plain sentences, not as status texts.
+  - *Upstream map control.* The control shows a gear icon and the word "Sensors", with an
+    accessible name. The panel has a close button. "Change instance" asks first, because the
+    setup is shared by everyone on the project.
+  - *CKAN and Embeddings dialogs.* They use the core `FormDialog` modal (`role="dialog"`,
+    focus kept inside, Esc closes) and the themed `btn-primary` and `btn-secondary` buttons,
+    not `btn-success`, `btn-warning` or `btn-default`.
+- **Why:** Audit findings share-3, share-4 and nav-3. The plugin dialogs were hand-made boxes
+  with no dialog role, focus trap or Esc, and unthemed buttons.
+- **How:** The plugins are fork-only (`coreplugins/ckan`, `upstream`, `embeddings`); their
+  rules sit in fork modules that the bundles import through the `webodm` alias:
+  `classes/CkanPublish.js` (ready test, Confirm rule, plain errors, and the ready text, which
+  must equal `READY_TO_CONFIRM` in `coreplugins/ckan/api_views.py`) and
+  `classes/UpstreamSettings.js`. The committed bundles in each plugin's `public/build/` are
+  rebuilt. Upstream file `FormDialog.jsx`: `role="dialog"` and `aria-label` on the modal
+  element, marked `Fork (UX-47, nav-3)`. The server is unchanged: it still blocks messages
+  at the approval pause, takes the publish lock and requires `make_public` for a private
+  task. The client gate does not replace those checks.
+- **Source:** [app/static/app/js/classes/CkanPublish.js](../../app/static/app/js/classes/CkanPublish.js), [app/static/app/js/classes/UpstreamSettings.js](../../app/static/app/js/classes/UpstreamSettings.js), [app/static/app/js/components/FormDialog.jsx](../../app/static/app/js/components/FormDialog.jsx), [coreplugins/ckan/public/CKANPublishPanel.jsx](../../coreplugins/ckan/public/CKANPublishPanel.jsx), [coreplugins/upstream/public/app.jsx](../../coreplugins/upstream/public/app.jsx), [coreplugins/upstream/public/app.scss](../../coreplugins/upstream/public/app.scss), [coreplugins/embeddings/public/EmbeddingsPanel.jsx](../../coreplugins/embeddings/public/EmbeddingsPanel.jsx), [app/static/app/js/classes/tests/CkanPublish.test.js](../../app/static/app/js/classes/tests/CkanPublish.test.js), [app/static/app/js/classes/tests/UpstreamSettings.test.js](../../app/static/app/js/classes/tests/UpstreamSettings.test.js), [app/static/app/js/components/tests/CKANPublishPanel.test.jsx](../../app/static/app/js/components/tests/CKANPublishPanel.test.jsx), [app/static/app/js/components/tests/EmbeddingsPanel.test.jsx](../../app/static/app/js/components/tests/EmbeddingsPanel.test.jsx), [app/static/app/js/components/tests/FormDialog.test.jsx](../../app/static/app/js/components/tests/FormDialog.test.jsx)
+- **Upgrade checks:** Run the Jest suites `CkanPublish`, `CKANPublishPanel`,
+  `UpstreamSettings`, `EmbeddingsPanel` and `FormDialog`, and rebuild the three plugins. If
+  the agent's "ready" message changes in `api_views.py`, change `READY_TO_CONFIRM` in
+  `CkanPublish.js` too, or Confirm stays disabled. If upstream gives `FormDialog` a role,
+  drop the fork attributes.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-48"></a>
+
+### UX-48 — One support address constant
+
+- **State:** Present (Release 3, WS2.3).
+- **What it does:** The support address is written once for Python and templates
+  (`SUPPORT_EMAIL` in `app/fork_nav.py`) and once for JavaScript (`classes/Support.js`).
+  `FailureAdvice.js` still exports `SUPPORT_EMAIL`, from there. The 500 page reads it through
+  the `fork_about` tag. The wording of the pages is unchanged.
+- **Why:** The address was repeated across fork JavaScript, Python and templates (a Release 2
+  QA finding).
+- **How:** Fork files `NoNodesMessage.js`, `FailureAdvice.js`, `HpcAccessStatus.jsx` import the
+  JS constant. Upstream template `app/templates/app/500.html` (see UX-25). Tests keep their
+  expected strings.
+- **Source:** [app/fork_nav.py](../../app/fork_nav.py), [app/static/app/js/classes/Support.js](../../app/static/app/js/classes/Support.js), [app/templates/app/500.html](../../app/templates/app/500.html)
+- **Upgrade checks:** Run `app.tests.test_nav_system_pages` and the Jest suites
+  `FailureAdvice`, `NoNodesMessage` and `HpcAccessStatus`. Change the address in the two
+  constants only.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-49"></a>
+
+### UX-49 — Theme-derived `--wo-*` token block in the base template
+
+- **State:** Present (Release 3, WS3.1 phases A and B).
+- **What it does:** Every page that extends `app/base.html` gets one `:root` block of ten CSS
+  custom properties taken from the Theme record: `--wo-text`, `--wo-bg`, `--wo-btn-primary`,
+  `--wo-header-bg`, `--wo-header-text`, `--wo-border`, `--wo-panel`, `--wo-notice-success`,
+  `--wo-notice-failed`, `--wo-dialog-warning`. Each value is written as `#rrggbb`. A stored
+  value that is not a colour gives that field's model default; a missing `SETTINGS` or theme
+  gives the model default and a logged warning. The fixed tokens (links, muted, danger,
+  on-accent, focus, error, spacing and text scales, font) live in `fork.css`; no `--wo-*`
+  name is defined in both places. Nothing reads the Theme tokens yet, so they change no look.
+  Phase B also loads Roboto as the body face (`fork.css` `body{font-family:var(--wo-font)}`,
+  Inter stays in the stack), turns `btn-danger` and `.theme-color-button-danger` to the fixed
+  `--wo-danger`, sets `btn-primary`, `btn-success` and `btn-danger` text to `--wo-on-accent`,
+  and makes `btn-secondary` an alias of the `btn-default` look. These all live in `fork.css`.
+- **Why:** Audit finding STYLE-2 (no shared style variables); spec
+  `docs/design/2026-12-05-theme-tokens.md`.
+- **How:** Upstream file `app/templates/app/base.html`: one `<style>` with an `{% include %}`
+  placed after the `{% endcache %}` of the `theme_css` block, not inside it, so a fallback
+  value is never cached; marked `Fork (UX-49, STYLE-2)`. Phase B adds to the same file, in the
+  `<head>` just before the `fork.css` link: a `<link rel="preload">` for
+  `fonts/Roboto-normal-400-latin.woff2`, a `<link>` for `fonts/Roboto.css`, and `?v=r3` on the
+  `fork.css`, `Roboto.css` and preload URLs (static files are not content-hashed, so a release
+  changes the number; the font URLs inside `Roboto.css` carry the same `?v=r3`). Fork files: the tag
+  `app/templatetags/wo_tokens.py`, the template `app/templates/app/wo_theme_tokens.css`, the
+  pure helpers `app/theme_contrast.py`, and the token block in `app/static/app/css/fork.css`.
+  `theme.css` is untouched.
+- **Source:** [app/templates/app/base.html](../../app/templates/app/base.html), [app/templatetags/wo_tokens.py](../../app/templatetags/wo_tokens.py), [app/templates/app/wo_theme_tokens.css](../../app/templates/app/wo_theme_tokens.css), [app/theme_contrast.py](../../app/theme_contrast.py), [app/static/app/css/fork.css](../../app/static/app/css/fork.css), [app/tests/test_theme_render.py](../../app/tests/test_theme_render.py)
+- **Upgrade checks:** The include is still after the `theme_css` `{% endcache %}`; the Roboto
+  links and the `?v=` strings are still before `</head>` and `fork.css` is still last; the
+  Roboto and Inter licence texts (`Roboto-OFL.txt`, `Inter-OFL.txt`) still sit next to the
+  font files; bump `?v=` with each release that changes `fork.css` or the fonts; run
+  `scripts/ux-audit/looks.py snap` before and after and `looks.py diff` to compare against
+  the approved expected-differences list; run
+  `app.tests.test_theme`, `app.tests.test_theme_render` and the Jest suite
+  `ForkStylesheets` (one definition per token, every read defined, fallbacks, no `rem`).
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-50"></a>
+
+### UX-50 — Theme admin: contrast warning on save
+
+- **State:** Present (Release 3, WS3.1 phase A).
+- **What it does:** Saving a Theme in the admin shows one warning for each text/background
+  pair that renders and is below 4.5:1 (primary on secondary, white on button primary, header
+  text on header background, primary on highlight, success and failed). The save is never
+  blocked. Tertiary, Button Default and Button Danger are not checked.
+- **Why:** Audit finding STYLE-1: five Theme colour pairs failed 4.5:1 and nothing in the form
+  said so.
+- **How:** Upstream file `app/admin.py`: the `ThemeAdmin.save_model` override (about 4 lines)
+  and one import, each marked `Fork (UX-50, STYLE-1)`. The maths is in the fork module
+  `app/theme_contrast.py`.
+- **Source:** [app/admin.py](../../app/admin.py), [app/theme_contrast.py](../../app/theme_contrast.py), [app/tests/test_theme.py](../../app/tests/test_theme.py), [app/tests/test_theme_contrast.py](../../app/tests/test_theme_contrast.py)
+- **Upgrade checks:** Run `app.tests.test_theme` (`TestThemeAdminWarning`) and
+  `app.tests.test_theme_contrast`. If upstream adds its own `ThemeAdmin.save_model`, call
+  `super()` first and keep the loop.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -1622,3 +1977,8 @@ the workstream's issue on the fork.
 - 2026-12-04: UX-35: `docker-compose.yml` passes the lifecycle variables to the webapp and the worker; without it the flag could not be turned on.
 - 2026-12-04: UX-34: a task PATCH writes only the columns it sets; the staff clear takes the worker's task lock. UX-32/UX-36: no cancel notice on a task that finished, failed or was canceled.
 - 2026-12-04: UX-34: a resume check the node refuses for the sign-in (401/403) reads "Sign in again to resume", uncached and not gated, with the lifecycle flag on (`nodeodm/models.py`, `app/api/tasks.py`, `TaskListItem.jsx`, `RestartAdvice.js`).
+- 2026-12-05: Added UX-37 (task versions), UX-38 (failed create keeps the wizard; staged imports use it) and UX-39 (wizard header, allocation wording, Review); UX-03 loses the unused `checkForCommonErrors` state; UX-04's allocation messages say "TACC" (WS2.1).
+- 2026-12-05: Added UX-46 (share links: map view and CKAN record), UX-47 (publishing and plugin dialogs, with the `FormDialog` role) and UX-48 (one support address constant); extended UX-01 (SharePopup) and UX-25 (500 page) (WS2.3).
+- 2026-12-05: Added UX-41 to UX-45 and extended UX-06, UX-07 and UX-21 for map and 3D usability: keyboard layer panel and toggles, sidebar buttons in the 3D view, void-link buttons, one "Add data" menu, analysis toolbar, Downloads panel, scale bar, legend and snapshot contents (WS2.2).
+- 2026-12-05: Added UX-49 (Theme-derived `--wo-*` token block in `base.html`) and UX-50 (Theme admin contrast warning); `--fork-*` custom properties renamed to `--wo-*` (WS3.1 phase A).
+- 2026-12-05: UX-49 extended for WS3.1 phase B: Roboto body face, `?v=r3` cache-busting on the `fork.css` and Roboto links, `btn-danger` and `.theme-color-button-danger` on `--wo-danger`, `--wo-on-accent` button text, `btn-secondary` alias; Inter's OFL text added.

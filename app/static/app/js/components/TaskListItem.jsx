@@ -56,8 +56,6 @@ class TaskListItem extends React.Component {
       actionError: "",
       actionButtonsDisabled: false,
       editing: false,
-      memoryError: false,
-      friendlyTaskError: "",
       pluginActionButtons: [],
       view: "basic",
       showMoveDialog: false,
@@ -82,7 +80,6 @@ class TaskListItem extends React.Component {
     this.consoleOutputUrl = this.consoleOutputUrl.bind(this);
     this.stopEditing = this.stopEditing.bind(this);
     this.startEditing = this.startEditing.bind(this);
-    this.checkForCommonErrors = this.checkForCommonErrors.bind(this);
     this.handleEditTaskSave = this.handleEditTaskSave.bind(this);
     this.setView = this.setView.bind(this);
 
@@ -205,10 +202,6 @@ class TaskListItem extends React.Component {
 
           // A task that just completed can now carry a splat training chip
           if (this.canHaveSplatRun()) this.probeSplatRun();
-
-          if (this.state.task.status !== statusCodes.FAILED){
-            this.setState({memoryError: false, friendlyTaskError: ""});
-          }
         }
       }else{
         console.warn("Cannot refresh task: " + json);
@@ -425,32 +418,6 @@ class TaskListItem extends React.Component {
     setTimeout(() => {
       this.setState({copiedToClipboard: false});
     }, 2000);
-  }
-
-  checkForCommonErrors(lines){
-    for (let line of lines){
-      if (line.indexOf("Killed") !== -1 ||
-          line.indexOf("MemoryError") !== -1 ||
-          line.indexOf("std::bad_alloc") !== -1 ||
-          line.indexOf("Child returned 137") !== -1 ||
-          line.indexOf("loky.process_executor.TerminatedWorkerError:") !== -1 ||
-          line.indexOf("Failed to allocate memory") !== -1){
-        this.setState({memoryError: true});
-      }else if (line.indexOf("SVD did not converge") !== -1 || 
-                line.indexOf("0 partial reconstructions in total") !== -1){
-        this.setState({friendlyTaskError: interpolate(_("It looks like there might be one of the following problems: %(problems)s You can read more about best practices for capturing good images %(link)s."), { problems: `<ul>
-          <li>${_("Not enough images")}</li>
-          <li>${_("Not enough overlap between images")}</li>
-          <li>${_("Images might be too blurry (common with phone cameras)")}</li>
-          <li>${_("The min-num-features task option is set too low, try increasing it by 25%")}</li>
-        </ul>`, link: `<a href='https://docs.webodm.net/references/create-successful-maps' target='_blank'>${_("here")}</a>`})});
-      }else if (line.indexOf("Illegal instruction") !== -1 ||
-                line.indexOf("Child returned 132") !== -1){
-        this.setState({friendlyTaskError: interpolate(_("It looks like this computer might be too old. WebODM requires a computer with a 64-bit CPU supporting MMX, SSE, SSE2, SSE3 and SSSE3 instruction set support or higher. You can still run WebODM if you compile your own docker images. See %(link)s for more information."), { link: `<a href='https://docs.webodm.org/installation/#common-troubleshooting'>${_("this page")}</a>` } )});
-      }else if (line.indexOf("Child returned 127") !== -1){
-        this.setState({friendlyTaskError: _("The processing node is missing a program necessary to complete the task. This might indicate a corrupted installation. If you built ODM, please check that all programs built without errors.")});
-      }
-    }
   }
 
   isMacOS(){
@@ -866,7 +833,6 @@ class TaskListItem extends React.Component {
                     autoscroll={true}
                     height={200}
                     ref={domNode => this.console = domNode}
-                    onAddLines={this.checkForCommonErrors}
                     showConsoleButtons={true}
                     maximumLines={500}
                     /> : ""}
@@ -995,7 +961,8 @@ class TaskListItem extends React.Component {
     if (editable){
         taskActions.push(
             <li key="move"><a href="javascript:void(0)" onClick={this.handleMoveTask}><i className="fa fa-arrows-alt"></i>{_("Move")}</a></li>,
-            <li key="duplicate"><a href="javascript:void(0)" onClick={this.handleDuplicateTask}><i className="fa fa-copy"></i>{_("Duplicate")}</a></li>
+            // Fork (UX-37, iterate-6): an unlinked copy; "New version" lives in the Edit wizard
+            <li key="duplicate"><a href="javascript:void(0)" onClick={this.handleDuplicateTask}><i className="fa fa-copy"></i>{_("Copy as new task")}</a></li>
         );
     }
 
@@ -1071,7 +1038,7 @@ class TaskListItem extends React.Component {
         : ""}
         <div className="row">
           <div className="col-xs-7 col-sm-6 col-md-5 col-lg-6 name">
-            <i onClick={this.toggleExpanded} className={"clickable far " + (this.state.expanded ? "fa-minus-square" : " fa-plus-square")}></i> <a href="javascript:void(0);" onClick={this.toggleExpanded} className="name-link">{name}</a>{task.version > 1 ? <span className="task-version-badge label label-default" title={task.parent_task_name || ""}> {interpolate(_("v%(version)s of %(name)s"), { version: task.version, name: task.parent_task_name || "" })}</span> : ""}
+            <i onClick={this.toggleExpanded} className={"clickable far " + (this.state.expanded ? "fa-minus-square" : " fa-plus-square")}></i> <a href="javascript:void(0);" onClick={this.toggleExpanded} className="name-link">{name}</a>{/* Fork (UX-37, iterate-5): the badge reads "v2"; the parent's name is its tooltip */}{task.version > 1 ? <span className="task-version-badge label label-default" title={task.parent_task_name ? interpolate(_("Version %(version)s of %(name)s"), { version: task.version, name: task.parent_task_name }) : ""}> {interpolate(_("v%(version)s"), { version: task.version })}</span> : ""}
             {this.splatRunChip()}
             {/* Fork (UX-17, view-5) */}
             {this.splatFailedChip()}

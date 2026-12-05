@@ -5,48 +5,85 @@
  * Colours are CSS custom properties with hex fallbacks: the first design tokens
  * (WS3.1 builds on them). Overrides live here, never in theme.css or main.scss.
  * Every pair below meets 4.5:1 (WCAG AA for normal text).
+ *
+ * Tokens (WS3.1, UX-49): every custom property is `--wo-*` and has exactly one definition.
+ * Fixed tokens (links, muted, warning, success, danger, on-accent, focus, error, the
+ * secondary-button family, spacing, text sizes, font) are defined in the :root block below
+ * and are not admin-overridable: this file loads after the Theme's custom CSS. Theme-derived
+ * tokens (text, bg, btn-primary, header-bg, header-text, border, panel, notice-success,
+ * notice-failed, dialog-warning) are defined in app/templates/app/wo_theme_tokens.css, per
+ * request. A rule here that reads one of those must carry the literal production value as a
+ * fallback, e.g. var(--wo-text, #222222).
  */
 
 :root {
-    --fork-link: #3D6ACC;                 /* TACC Core-Styles link blue; links on white: 5.08 (was #3498DB, 3.15) */
-    --fork-link-strong: #003399;          /* TACC Core-Styles main blue; links on tinted boxes: 8.4 or more */
-    --fork-muted: #5F6B76;                /* muted text on white: 5.09 (was #8D8D8D, 3.10) */
-    --fork-warning: #9A5B00;              /* plan warnings on white: 5.06 (was #F39C12, 2.05) */
-    --fork-success: #0E7C66;              /* white on this: 5.13 (was white on #18BC9C, 2.41) */
-    --fork-success-hover: #0B6654;
-    --fork-secondary-bg: #E9EDF0;         /* secondary buttons, tags, badges: 9.33 (was white on #95A5A6, 2.56) */
-    --fork-secondary-bg-hover: #D8DEE3;
-    --fork-secondary-border: #C5CDD3;
-    --fork-secondary-text: #2C3E50;
-    --fork-focus: #3D6ACC;
-    --fork-error: #A12B20;                /* failure text and border on --fork-error-bg: 6.26 */
-    --fork-error-bg: #FBEAE8;
+    --wo-link: #3D6ACC;                 /* TACC Core-Styles link blue; links on white: 5.08 (was #3498DB, 3.15) */
+    --wo-link-strong: #003399;          /* TACC Core-Styles main blue; links on tinted boxes: 8.4 or more */
+    --wo-muted: #5F6B76;                /* muted text on white: 5.09 (was #8D8D8D, 3.10) */
+    --wo-warning: #9A5B00;              /* plan warnings on white: 5.06 (was #F39C12, 2.05) */
+    --wo-success: #0E7C66;              /* white on this: 5.13 (was white on #18BC9C, 2.41) */
+    --wo-success-hover: #0B6654;
+    --wo-btn-default-bg: #E9EDF0;         /* secondary buttons, tags, badges: 9.33 (was white on #95A5A6, 2.56) */
+    --wo-btn-default-bg-hover: #D8DEE3;
+    --wo-btn-default-border: #C5CDD3;
+    --wo-btn-default-text: #2C3E50;
+    --wo-focus: #3D6ACC;
+    --wo-error: #A12B20;                /* failure text and border on --wo-error-bg: 6.26 */
+    --wo-error-bg: #FBEAE8;
+    --wo-on-accent: #FFFFFF;              /* text on coloured buttons (btn-primary, btn-success, btn-danger); on #2C3E50: 10.98 */
+    --wo-danger: #C0392B;                 /* danger button; white on this: 5.44 (Theme button_danger #E74C3C is 3.82) */
+    --wo-danger-hover: #A93226;
+
+    /* Spacing scale (px) */
+    --wo-space-1: 4px;
+    --wo-space-2: 8px;
+    --wo-space-3: 12px;
+    --wo-space-4: 16px;
+    --wo-space-5: 24px;
+    --wo-space-6: 32px;
+
+    /* Text sizes (px only: Bootstrap 3 sets html{font-size:10px}, so rem would be a tenth) */
+    --wo-text-xs: 12px;
+    --wo-text-sm: 13px;
+    --wo-text-md: 14px;
+    --wo-text-base: 15px;                 /* today's body size */
+    --wo-text-lg: 16px;
+    --wo-text-xl: 20px;
+    --wo-text-2xl: 24px;
+
+    /* Body face (applied to body below); Inter stays in the stack as the fallback */
+    --wo-font: "Roboto", "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+/* Body face: Roboto (self-hosted, fonts/Roboto.css). Bootstrap sets the body size, 15px = --wo-text-base. */
+body {
+    font-family: var(--wo-font);
 }
 
 /* Links */
 a, a:hover, a:focus {
-    color: var(--fork-link);
+    color: var(--wo-link);
 }
 .leaflet-popup-content-wrapper a {
-    color: var(--fork-link) !important;
+    color: var(--wo-link) !important;
 }
 
 /* On tinted boxes the link blue drops below 4.5:1 (4.2 on Bootstrap's alert colours), so
    links there use TACC's main blue. */
 .alert a:not(.btn), .view-notice a, .fork-about-help a,
 .pagination li > a:hover, .pagination li > a:focus {
-    color: var(--fork-link-strong);
+    color: var(--wo-link-strong);
 }
 
 /* Muted text (the theme dims it with opacity, which lowers the contrast further) */
 .text-muted {
-    color: var(--fork-muted);
+    color: var(--wo-muted);
     opacity: 1;
 }
 
 /* Muted wording the wizard dims with opacity (review summary labels) */
 .task-wizard .wizard-review dl dt {
-    color: var(--fork-muted);
+    color: var(--wo-muted);
     opacity: 1;
 }
 
@@ -58,55 +95,93 @@ p a:not(.btn), .alert a:not(.btn), .help-block a, .project-list-item .project-li
 
 /* Plan warnings */
 .text-warning {
-    color: var(--fork-warning);
+    color: var(--wo-warning);
 }
 
-/* Secondary buttons, tags and version badges */
+/* Secondary buttons, tags and version badges. btn-secondary (used by upstream and plugin call sites) is an alias of btn-default. */
 .btn-default, .btn-default:active, .open > .dropdown-toggle.btn-default,
 .btn-default:hover, .open > .dropdown-toggle.btn-default:hover,
 .btn-default:focus, .open > .dropdown-toggle.btn-default:focus,
 .btn-default[disabled]:hover, .btn-default[disabled]:focus, .btn-default[disabled]:active,
+.btn-secondary, .btn-secondary:active, .open > .dropdown-toggle.btn-secondary,
+.btn-secondary:hover, .open > .dropdown-toggle.btn-secondary:hover,
+.btn-secondary:focus, .open > .dropdown-toggle.btn-secondary:focus,
 .label-default,
 .tag-badge,
 .pagination > .active > a, .pagination > .active > span,
 .pagination > .active > a:hover, .pagination > .active > span:hover,
 .pagination > .active > a:focus, .pagination > .active > span:focus,
 .pagination li > a:hover, .pagination li > a:focus {
-    background-color: var(--fork-secondary-bg);
-    border-color: var(--fork-secondary-border);
-    color: var(--fork-secondary-text);
+    background-color: var(--wo-btn-default-bg);
+    border-color: var(--wo-btn-default-border);
+    color: var(--wo-btn-default-text);
 }
 .btn-default:hover, .open > .dropdown-toggle.btn-default:hover,
 .btn-default:active, .open > .dropdown-toggle.btn-default:active,
-.btn-default:focus, .open > .dropdown-toggle.btn-default:focus {
-    background-color: var(--fork-secondary-bg-hover);
-    border-color: var(--fork-secondary-border);
+.btn-default:focus, .open > .dropdown-toggle.btn-default:focus,
+.btn-secondary:hover, .open > .dropdown-toggle.btn-secondary:hover,
+.btn-secondary:active, .open > .dropdown-toggle.btn-secondary:active,
+.btn-secondary:focus, .open > .dropdown-toggle.btn-secondary:focus {
+    background-color: var(--wo-btn-default-bg-hover);
+    border-color: var(--wo-btn-default-border);
 }
 .tag-badge a, .tag-badge a:hover {
-    color: var(--fork-secondary-text);
+    color: var(--wo-btn-default-text);
 }
 .leaflet-bar a.selected {
-    background-color: var(--fork-secondary-text) !important;
+    background-color: var(--wo-btn-default-text) !important;
     color: #fff !important;
 }
 
 /* Success buttons and the "Recommended" badge */
 .btn-success, .btn-success:active, .btn-success.active, .open > .dropdown-toggle.btn-success,
 .label-success {
-    background-color: var(--fork-success);
-    border-color: var(--fork-success);
-    color: #fff;
+    background-color: var(--wo-success);
+    border-color: var(--wo-success);
+    color: var(--wo-on-accent);
 }
 .btn-success:hover, .btn-success:focus, .btn-success:active:hover,
 .open > .dropdown-toggle.btn-success:hover, .open > .dropdown-toggle.btn-success:focus {
-    background-color: var(--fork-success-hover);
-    border-color: var(--fork-success-hover);
-    color: #fff;
+    background-color: var(--wo-success-hover);
+    border-color: var(--wo-success-hover);
+    color: var(--wo-on-accent);
+}
+
+/* Primary buttons: the text is fixed white, so a dark Theme Secondary cannot make it dark on a dark button */
+.btn-primary, .btn-primary:active, .btn-primary.active, .open > .dropdown-toggle.btn-primary,
+.btn-primary:hover, .btn-primary.active:hover, .open > .dropdown-toggle.btn-primary:hover,
+.btn-primary:active, .btn-primary.active:active, .open > .dropdown-toggle.btn-primary:active,
+.btn-primary:focus, .btn-primary.active:focus, .open > .dropdown-toggle.btn-primary:focus,
+.btn-primary[disabled]:hover, .btn-primary.active[disabled]:hover, .open > .dropdown-toggle.btn-primary[disabled]:hover,
+.btn-primary[disabled]:focus, .btn-primary.active[disabled]:focus, .open > .dropdown-toggle.btn-primary[disabled]:focus,
+.btn-primary[disabled]:active, .btn-primary.active[disabled]:active, .open > .dropdown-toggle.btn-primary[disabled]:active {
+    color: var(--wo-on-accent);
+}
+
+/* Danger buttons: fixed red (the Theme's Button Danger, #E74C3C, is 3.82:1 with white text) */
+.btn-danger, .btn-danger:active, .open > .dropdown-toggle.btn-danger {
+    background-color: var(--wo-danger);
+    border-color: var(--wo-danger);
+    color: var(--wo-on-accent);
+}
+.btn-danger:hover, .open > .dropdown-toggle.btn-danger:hover,
+.btn-danger:active, .open > .dropdown-toggle.btn-danger:active,
+.btn-danger:focus, .open > .dropdown-toggle.btn-danger:focus,
+.btn-danger[disabled]:hover, .open > .dropdown-toggle.btn-danger[disabled]:hover,
+.btn-danger[disabled]:active, .open > .dropdown-toggle.btn-danger[disabled]:active,
+.btn-danger[disabled]:focus, .open > .dropdown-toggle.btn-danger[disabled]:focus {
+    background-color: var(--wo-danger-hover);
+    border-color: var(--wo-danger-hover);
+    color: var(--wo-on-accent);
+}
+/* Danger text (the "Deprecated" plugin tag, the offline node icon) reads the same red */
+.theme-color-button-danger {
+    color: var(--wo-danger);
 }
 
 /* Progress fill (the bar already prints its percentage) */
 .progress-bar-success {
-    background-color: var(--fork-success);
+    background-color: var(--wo-success);
 }
 
 /*
@@ -119,7 +194,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 textarea:focus-visible, summary:focus-visible,
 [role="button"]:focus-visible, [tabindex]:focus-visible, .btn:focus-visible,
 a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus-visible {
-    outline: 3px solid var(--fork-focus);
+    outline: 3px solid var(--wo-focus);
     outline-offset: 2px;
     box-shadow: 0 0 0 2px #fff;
 }
@@ -136,7 +211,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .task-failure-advice .task-warning > i {
     margin-top: 3px;
-    color: var(--fork-warning);
+    color: var(--wo-warning);
 }
 .task-failure-advice .failure-body {
     flex: 1;
@@ -173,7 +248,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 /* Quality warning and the recommended alternative (setup-2, iterate-1). */
 .task-wizard .output-options-step .quality-warning,
 .task-wizard .compute-plan-step .plan-alternative {
-    color: var(--fork-warning);
+    color: var(--wo-warning);
     margin: 6px 0 10px;
 }
 .task-wizard .compute-plan-step .plan-alternative a {
@@ -183,7 +258,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 .alert .no-nodes-admin summary {
     display: list-item;   /* Bootstrap's `summary {display:block}` hides the disclosure arrow */
     cursor: pointer;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 
 /* WS1.4 — outputs and viewers */
@@ -197,9 +272,9 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     z-index: 1000;
     max-width: min(560px, 90%);
     margin: 0;
-    color: var(--fork-secondary-text);
-    background-color: var(--fork-secondary-bg);
-    border-color: var(--fork-secondary-border);
+    color: var(--wo-btn-default-text);
+    background-color: var(--wo-btn-default-bg);
+    border-color: var(--wo-btn-default-border);
 }
 
 /* The disabled "Textured model: not produced" option reads as unavailable, not as a button */
@@ -232,9 +307,9 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .fork-about-help {
     padding: 12px 16px;
-    border: 1px solid var(--fork-secondary-border);
-    background: var(--fork-secondary-bg);
-    color: var(--fork-secondary-text);
+    border: 1px solid var(--wo-btn-default-border);
+    background: var(--wo-btn-default-bg);
+    color: var(--wo-btn-default-text);
 }
 .fork-about-help h3 {
     margin-top: 0;
@@ -268,22 +343,22 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     height: 6px;
     margin-top: 2px;
     border-radius: 3px;
-    background: var(--fork-secondary-bg);
+    background: var(--wo-btn-default-bg);
     overflow: hidden;
 }
 .fork-status-bar > span {
     display: block;
     height: 100%;
-    background: var(--fork-success);
+    background: var(--wo-success);
 }
 .fork-status-updated,
 .fork-status-line {
     margin-top: 2px;
     font-size: 80%;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .fork-status-updated.stale {
-    color: var(--fork-warning);
+    color: var(--wo-warning);
     font-weight: bold;
 }
 .fork-status-secondary {
@@ -315,7 +390,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .fork-hpc-access-help {
     margin-top: 24px;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .hpc-access-checklist {
     margin: 16px 0;
@@ -326,7 +401,7 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     gap: 12px;
     padding: 12px 16px;
     margin-bottom: 8px;
-    border: 1px solid var(--fork-secondary-border);
+    border: 1px solid var(--wo-btn-default-border);
     background: #fff;
 }
 .hpc-access-row-body {
@@ -349,24 +424,24 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     margin-left: 8px;
     font-size: 13px;
     font-weight: 600;
-    color: var(--fork-secondary-text);
+    color: var(--wo-btn-default-text);
 }
 .hpc-access-row-ready .hpc-access-icon,
 .hpc-access-system-ready i,
 .hpc-access-success {
-    color: var(--fork-success);
+    color: var(--wo-success);
 }
 .hpc-access-row-action .hpc-access-icon,
 .hpc-access-system-action i {
-    color: var(--fork-warning);
+    color: var(--wo-warning);
 }
 .hpc-access-row-unavailable .hpc-access-icon {
-    color: var(--fork-error);
+    color: var(--wo-error);
 }
 .hpc-access-row-unknown .hpc-access-icon,
 .hpc-access-system-unknown i,
 .hpc-access-row-checking .hpc-access-icon {
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .hpc-access-systems li,
 .hpc-access-allocations li {
@@ -377,10 +452,321 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 }
 .hpc-access-recent {
     margin-left: 8px;
-    color: var(--fork-muted);
+    color: var(--wo-muted);
 }
 .hpc-access-status .btn:focus,
 .hpc-access-status a:focus {
-    outline: 3px solid var(--fork-focus);
+    outline: 3px solid var(--wo-focus);
     outline-offset: 2px;
+}
+
+/* WS2.1 — wizard and versions */
+/* After step 1 the map, Name and Node are hidden; WizardSummary shows them in one line */
+.task-wizard .wizard-collapsed .map-preview,
+.task-wizard .wizard-collapsed > p,
+.task-wizard .wizard-collapsed .edit-task-form > .form-group,
+.task-wizard .wizard-collapsed .edit-task-form > div > .form-group {
+    display: none;
+}
+.task-wizard .wizard-summary {
+    margin: 4px 0 12px;
+}
+.task-wizard .wizard-blocked {
+    margin-top: 6px;
+    color: var(--wo-muted);
+}
+.task-wizard .wizard-upload-note {
+    color: var(--wo-muted);
+}
+/* What changed between two versions */
+.task-version-diff {
+    margin: 2px 0 6px 24px;
+    padding: 4px 10px;
+    border-left: 2px solid var(--wo-btn-default-border);
+    font-size: 90%;
+}
+.task-version-diff ul {
+    margin: 2px 0 6px;
+}
+.task-version-diff-link {
+    margin-left: auto;
+    white-space: nowrap;
+}
+.task-version-diff-slot {
+    padding: 0 10px 4px 24px;
+    font-size: 90%;
+}
+.staged-task-settings {
+    margin-top: 8px;
+}
+
+/* WS2.3 — publishing and plugin dialogs */
+/* Link to the CKAN record in the Share popup (share-5) */
+.sharePopup .share-ckan-link {
+    margin: 4px 0 8px;
+}
+.sharePopup .share-ckan-link a:focus {
+    outline: 3px solid var(--wo-focus);
+    outline-offset: 2px;
+}
+/* The CKAN publish dialog sits in the core modal; its reply field and Confirm stay in view (share-3, nav-3) */
+.ckan-publish-dialog .help-block {
+    color: var(--wo-muted);
+    margin: 0 0 6px;
+}
+.ckan-publish-dialog .btn:focus {
+    outline: 3px solid var(--wo-focus);
+    outline-offset: 2px;
+}
+.ckan-publish-dialog:focus {
+    outline: none;
+}
+
+/* WS2.2 — map and 3D usability */
+
+/* The layer panel's open and close controls are real buttons (LayersControl*.jsx, view-3) */
+.leaflet-control-layers-control button.leaflet-control-layers-control-button {
+    display: block;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 2px;
+    background: url(../js/icons/layers.svg) 2px 2px / 26px 26px no-repeat;
+    cursor: pointer;
+}
+.leaflet-control-layers-control .open button.leaflet-control-layers-control-button {
+    display: none;
+}
+.layers-control-panel button.close-button {
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+}
+.layers-control-layer button.toggle {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    line-height: inherit;
+    text-align: center;
+    cursor: pointer;
+}
+.layers-control-panel a[role="button"] {
+    cursor: pointer;
+}
+.leaflet-control-layers-control button:focus-visible,
+.layers-control-panel button:focus-visible,
+.layers-control-panel a[role="button"]:focus-visible,
+.leaflet-control-add-data button:focus-visible,
+.downloads-panel button:focus-visible,
+.downloads-panel a:focus-visible,
+#potree_menu [role="button"]:focus-visible,
+#potree_quick_buttons [role="button"]:focus-visible {
+    outline: 3px solid var(--wo-focus);
+    outline-offset: 2px;
+}
+#potree_menu [role="button"] {
+    cursor: pointer;
+}
+
+/* One "Add data" menu replaces the two upstream buttons, which stay in the page for it to click (MapTools.js, view-7) */
+.leaflet-control-add-overlay,
+.leaflet-control-add-map-layer {
+    display: none !important;
+}
+.leaflet-control-add-data {
+    position: relative;
+}
+.leaflet-control-add-data .add-data-button {
+    display: block;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 2px;
+    background: #fff;
+    color: #333;
+    font-size: 14px;
+    cursor: pointer;
+}
+.leaflet-control-add-data .add-data-menu {
+    position: absolute;
+    top: 0;
+    right: 36px;
+    width: 280px;
+    margin: 0;
+    padding: 4px;
+    list-style: none;
+    background: #fff;
+    color: var(--wo-btn-default-text);
+    border: 1px solid var(--wo-btn-default-border);
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.leaflet-control-add-data .add-data-menu[hidden] {
+    display: none;
+}
+.leaflet-control-add-data .add-data-item {
+    display: block;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    background: none;
+    text-align: left;
+    color: inherit;
+    cursor: pointer;
+}
+.leaflet-control-add-data .add-data-item:hover {
+    background-color: var(--wo-btn-default-bg);
+}
+.leaflet-control-add-data .add-data-item-name,
+.leaflet-control-add-data .add-data-item-hint {
+    display: block;
+}
+.leaflet-control-add-data .add-data-item-name {
+    font-weight: bold;
+}
+.leaflet-control-add-data .add-data-item-hint,
+.leaflet-control-add-data .add-data-note {
+    font-size: 12px;
+    color: var(--wo-muted);
+}
+.leaflet-control-add-data .add-data-note {
+    padding: 4px 8px 2px;
+}
+
+/* Analysis tools sit in the top-left corner */
+.leaflet-control-analysis-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.leaflet-control-analysis-tools > .leaflet-control {
+    float: none;
+    margin: 0;
+}
+
+/* Scale bar and legend, kept in snapshots (MapLegend.js, view-11) */
+.leaflet-container .leaflet-bottom .map-legend {
+    margin-bottom: 44px; /* clears the Share and 3D buttons at the bottom right */
+    min-width: 150px;
+    max-width: 240px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.92);
+    color: var(--wo-btn-default-text);
+    font-size: 12px;
+}
+.map-legend .map-legend-entry + .map-legend-entry {
+    margin-top: 6px;
+}
+.map-legend .map-legend-title {
+    font-weight: bold;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.map-legend .map-legend-ramp {
+    height: 10px;
+    margin: 2px 0;
+    border: 1px solid var(--wo-btn-default-border);
+}
+.map-legend .map-legend-values {
+    display: flex;
+    justify-content: space-between;
+}
+.leaflet-control-scale-line {
+    color: var(--wo-btn-default-text);
+}
+
+/* Downloads panel (DownloadsPanel.jsx, view-9) */
+.downloads-panel {
+    position: relative;
+    display: inline-block;
+}
+.downloads-panel .downloads-popover {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    z-index: 1000;
+    width: 340px;
+    max-width: 90vw;
+    max-height: 60vh;
+    margin-bottom: 6px;
+    padding: 8px 12px;
+    overflow-y: auto;
+    text-align: left;
+    background: #fff;
+    color: var(--wo-btn-default-text);
+    border: 1px solid var(--wo-btn-default-border);
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.downloads-panel .downloads-group h4 {
+    margin: 8px 0 4px;
+    font-size: 13px;
+    font-weight: bold;
+    color: var(--wo-muted);
+}
+.downloads-panel .downloads-group ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.downloads-panel .downloads-item-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 0;
+}
+.downloads-panel .downloads-item-missing {
+    color: var(--wo-muted);
+}
+.downloads-panel .downloads-item-hint {
+    margin: 0 0 4px 22px;
+    font-size: 12px;
+}
+.downloads-panel .downloads-item-state {
+    flex: none;
+    white-space: nowrap;
+}
+.downloads-panel .downloads-more {
+    margin: 8px 0 2px;
+    font-size: 12px;
+}
+
+/* Terrain panel in the dark 3D sidebar (TerrainPanel.jsx, view-13) */
+.terrain-panel .terrain-explain,
+.terrain-panel .terrain-reason,
+.terrain-panel .text-muted {
+    color: #C9D1D5;
+}
+.terrain-panel .terrain-explain {
+    margin: 0 0 8px;
+    font-size: 12px;
+}
+.terrain-panel .terrain-status.text-danger {
+    color: #FF9C93;
+}
+
+/* The 3D sidebar's section headings hold a real button (PotreeSidebar.js, view-6) */
+#potree_menu h3 > button.potree-heading-button {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+#potree_menu h3 > button.potree-heading-button:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 2px;
+}
+/* Radio-style labels in the sidebar: dark text on the grey button, 4.5:1 or more */
+#potree_menu label.ui-button {
+    color: #111;
 }

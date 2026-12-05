@@ -5,6 +5,7 @@ import TerrainPanel from '../TerrainPanel';
 const task = {id: 'abc', project: 1, epsg: 32614};
 const noop = () => {};
 
+window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => obj[k]);
 describe('<TerrainPanel />', () => {
     beforeEach(() => { global.localStorage._dict = {}; });
 
@@ -58,5 +59,28 @@ describe('<TerrainPanel />', () => {
         wrapper.find('input.terrain-toggle').simulate('change', {target: {checked: false}});
         expect(onHide).toHaveBeenCalled();
         expect(wrapper.state('status')).toBe('idle');
+    });
+
+    it('explains what terrain is before it is switched on (view-13)', () => {
+        const wrapper = mount(<TerrainPanel task={task} onShow={noop} onHide={noop} onStyleChange={noop} />);
+        expect(wrapper.find('.terrain-explain').text()).toMatch(/elevation models/);
+    });
+
+    it('warns, but still offers the build, for a task outside the covered area (view-13)', () => {
+        const wrapper = mount(<TerrainPanel task={{id: 'x', project: 1, epsg: 32618}} onShow={noop} onHide={noop} onStyleChange={noop} />);
+        expect(wrapper.find('input.terrain-toggle').prop('disabled')).toBe(false);
+        expect(wrapper.find('.terrain-hint').text()).toMatch(/zone 18N/);
+        expect(wrapper.find('.terrain-hint').text()).toMatch(/still try/);
+    });
+
+    it('shows no hint inside the covered area', () => {
+        const wrapper = mount(<TerrainPanel task={{id: 'x', project: 1, epsg: 32614}} onShow={noop} onHide={noop} onStyleChange={noop} />);
+        expect(wrapper.find('.terrain-hint').exists()).toBe(false);
+    });
+
+    it('shows server failures in plain language (view-13)', () => {
+        const wrapper = mount(<TerrainPanel task={task} onShow={noop} onHide={noop} onStyleChange={noop} />);
+        wrapper.setState({show: true, status: 'error', detail: require('../../classes/TerrainMesh').plainTerrainError('No terrain is registered for this area')});
+        expect(wrapper.find('.terrain-status.text-danger').text()).toMatch(/Texas only/);
     });
 });

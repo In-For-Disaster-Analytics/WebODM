@@ -103,23 +103,31 @@ const previousValues = previous => {
   return { queue, nodes, maxMinutes };
 };
 
+// Cost in SU (service units) of `nodes` nodes held for `minutes`, rounded up to 0.1; null when the
+// queue's rate is unknown. The one estimator: the wizard's compute plan and the splat dialog use it.
+const estimateSU = (nodes, minutes, rate) =>
+  Number.isFinite(rate) ? Math.ceil(nodes * (minutes / 60) * rate * 10) / 10 : null;
+
 const roundUpTo = (minutes, step) => Math.ceil(minutes / step) * step;
 
 // The run time to suggest for the quality choice while the factors are uncalibrated (#38): the
 // recommendation times the multiplier, rounded up to half an hour and never above `limitMinutes`
 // (the queue's and the processing node's limit). Null when there is nothing to suggest.
 // `capped` means the limit cut the suggestion; `atLimit` means the recommendation already
-// uses the whole limit, so there is no longer run time to suggest.
-const qualitySuggestion = (preset, baseMinutes, limitMinutes, factors = RUNTIME_FACTORS) => {
+// uses the whole limit, so there is no longer run time to suggest. When the user's own run
+// time (`currentMinutes`) is already as long as the suggestion, there is nothing to suggest
+// either (the "at limit" note still applies: it is about the queue, not the run time).
+const qualitySuggestion = (preset, baseMinutes, limitMinutes, factors = RUNTIME_FACTORS, currentMinutes = null) => {
   const multiplier = uncalibratedMultiplier(preset, factors);
   const base = toInt(baseMinutes);
   if (!multiplier || !base || base <= 0) return null;
   const wanted = roundUpTo(base * multiplier, QUALITY_ROUND_MINUTES);
   const limit = Number.isFinite(limitMinutes) && limitMinutes > 0 ? limitMinutes : null;
   if (limit !== null && wanted > limit) {
-    return { multiplier, minutes: Math.max(limit, base), capped: true, atLimit: base >= limit };
+    const capped = { multiplier, minutes: Math.max(limit, base), capped: true, atLimit: base >= limit };
+    return !capped.atLimit && currentMinutes >= capped.minutes ? null : capped;
   }
-  return { multiplier, minutes: wanted, capped: false, atLimit: false };
+  return currentMinutes >= wanted ? null : { multiplier, minutes: wanted, capped: false, atLimit: false };
 };
 
 const ComputeRecommender = {
@@ -127,6 +135,7 @@ const ComputeRecommender = {
   runtimeFactor,
   uncalibratedMultiplier,
   qualitySuggestion,
+  estimateSU,
 
   // options: { queue, nodes, maxMinutes } — the node's tapis-* option objects (may be undefined)
   // preset: { name, options: [{name, value}] } — supplies pc-quality / fast-orthophoto / no-gpu
@@ -256,7 +265,7 @@ const ComputeRecommender = {
 
     // 8. Cost estimate in SU (service units), rounded up to 0.1.
     const rate = queueInfo && Number.isFinite(queueInfo.suPerNodeHour) ? queueInfo.suPerNodeHour : null;
-    const estimatedSU = rate === null ? null : Math.ceil(nodes * (maxMinutes / 60) * rate * 10) / 10;
+    const estimatedSU = estimateSU(nodes, maxMinutes, rate);
 
     return {
       queue,

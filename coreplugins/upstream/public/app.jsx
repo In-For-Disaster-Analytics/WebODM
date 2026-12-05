@@ -3,6 +3,8 @@ import ReactDOM from 'ReactDOM';
 import L from 'leaflet';
 import $ from 'jquery';
 import './app.scss';
+import { _ } from 'webodm/classes/gettext';
+import { confirmChangeInstance, decorateSettingsButton } from 'webodm/classes/UpstreamSettings';
 
 const PLUGIN = 'upstream';
 const API = (pk, path) => `/api/plugins/${PLUGIN}/project/${pk}${path}`;
@@ -324,6 +326,8 @@ class SettingsPanel extends React.Component {
 
     disconnect() {
         const { pk } = this.props;
+        // Fork (UX-47, share-4): ask first; the setup is shared by the whole project.
+        if (!confirmChangeInstance()) return;
         $.ajax({ url: API(pk, '/config'), method: 'DELETE' })
             .done(() => {
                 this.setState({ step: 'discover', stacks: [], campaigns: [], campaignId: '', saved: false },
@@ -337,6 +341,10 @@ class SettingsPanel extends React.Component {
 
         return (
             <div className="upstream-settings">
+                <button type="button" className="upstream-close" aria-label={_("Close")} title={_("Close")}
+                    onClick={() => this.props.onClose && this.props.onClose()}>
+                    <i className="fa fa-times" aria-hidden="true"></i>
+                </button>
                 <h4>Upstream Sensor Overlay</h4>
 
                 {saved && <p className="upstream-ok">Saved. Reload the map to see stations.</p>}
@@ -412,9 +420,9 @@ function makeSettingsControl(map, pk, config, onSaved) {
         onAdd() {
             const container = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
             const btn = L.DomUtil.create('a', 'upstream-settings-btn', container);
-            btn.title = 'Upstream sensor overlay';
             btn.href = '#';
-            btn.innerHTML = '<span style="font-size:16px;line-height:26px;">⚙</span>';
+            // Fork (UX-47, share-4): an icon and a visible label, not a bare gear character.
+            decorateSettingsButton(btn);
             L.DomEvent.disableClickPropagation(container);
 
             let panel = null;
@@ -426,7 +434,9 @@ function makeSettingsControl(map, pk, config, onSaved) {
                 panel = L.DomUtil.create('div', 'upstream-panel', document.body);
                 L.DomEvent.disableClickPropagation(panel);
                 ReactDOM.render(
-                    <SettingsPanel pk={pk} config={config} onSaved={() => {
+                    <SettingsPanel pk={pk} config={config}
+                        onClose={() => { ReactDOM.unmountComponentAtNode(panel); panel.remove(); panel = null; }}
+                        onSaved={() => {
                         panel.remove(); panel = null;
                         if (onSaved) onSaved();
                     }} />,

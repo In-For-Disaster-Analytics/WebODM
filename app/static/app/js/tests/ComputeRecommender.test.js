@@ -276,6 +276,15 @@ describe('ComputeRecommender', () => {
     it('is uncapped when no limit is known', () => {
       expect(suggest(quality('ultra'), 60, null).minutes).toBe(64 * 60);
     });
+    it('suggests nothing when the run time is already as long as the suggestion', () => {
+      expect(suggest(quality('medium'), 120, 48 * 60, undefined, 480)).toBeNull();
+      expect(suggest(quality('medium'), 120, 48 * 60, undefined, 600)).toBeNull();
+      expect(suggest(quality('medium'), 120, 48 * 60, undefined, 479).minutes).toBe(480);
+      // capped: using the whole limit is as long as it gets
+      expect(suggest(quality('ultra'), 120, 48 * 60, undefined, 48 * 60)).toBeNull();
+      // the "may need more than the queue allows" note is about the queue, so it stays
+      expect(suggest(quality('high'), 120, 120, undefined, 120).atLimit).toBe(true);
+    });
     it('suggests nothing for Low, a calibrated factor or a missing recommendation', () => {
       expect(suggest(quality('low'), 120, 2880)).toBeNull();
       expect(suggest(quality('high'), 120, 2880, { high: 2.5 })).toBeNull();

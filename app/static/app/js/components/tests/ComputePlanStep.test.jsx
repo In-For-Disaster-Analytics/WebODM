@@ -100,6 +100,14 @@ describe('<ComputePlanStep />', () => {
     expect(render().find('.plan-quality-advice').exists()).toBe(false); // Low
   });
 
+  it('drops the safer-first-try line once the run time is already that long', () => {
+    const medium = { name: 'x', options: [{ name: 'pc-quality', value: 'medium' }] };
+    expect(render({ preset: medium }).find('.plan-quality-advice').exists()).toBe(true);
+    // 24 h is the suggestion; the user has set 30 h
+    expect(render({ preset: medium, overrides: { maxMinutes: 1800 } }).find('.plan-quality-advice').exists()).toBe(false);
+    expect(render({ preset: medium, overrides: { maxMinutes: 600 } }).find('.plan-quality-advice').exists()).toBe(true);
+  });
+
   it('shows a retry when the allocation lookup failed', () => {
     const onRetryAllocations = jest.fn();
     const wrapper = render({ allocations: [], allocationsError: true, onRetryAllocations });

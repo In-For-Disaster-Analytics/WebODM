@@ -11,6 +11,11 @@ class ViewNotice extends React.Component {
 
   state = { closed: false };
 
+  // A different message deserves to be seen, even if the previous one was dismissed
+  componentDidUpdate(prevProps){
+    if (prevProps.text !== this.props.text && this.state.closed) this.setState({closed: false});
+  }
+
   render(){
     if (!this.props.text || this.state.closed) return null;
 

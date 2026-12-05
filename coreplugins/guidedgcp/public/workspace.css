@@ -129,14 +129,14 @@
 /* Buttons: the fork stylesheet (fork.css) already fixes the grey default and green success
    buttons site-wide; Apply to task uses the warning button, which the theme leaves white on orange. */
 .guided-gcp .btn-warning, .guided-gcp .btn-warning:hover, .guided-gcp .btn-warning:focus, .guided-gcp .btn-warning:active {
-    background-color: var(--fork-warning, #9a5b00); border-color: var(--fork-warning, #9a5b00); color: #fff;
+    background-color: var(--wo-warning, #9a5b00); border-color: var(--wo-warning, #9a5b00); color: #fff;
 }
 .guided-gcp .btn-warning:hover, .guided-gcp .btn-warning:focus { filter: brightness(.9); }
 .guided-gcp .btn-default, .gcp-viewer .btn-default {
-    background-color: var(--fork-secondary-bg, #e9edf0); border-color: var(--fork-secondary-border, #c5cdd3); color: var(--fork-secondary-text, #2c3e50);
+    background-color: var(--wo-btn-default-bg, #e9edf0); border-color: var(--wo-btn-default-border, #c5cdd3); color: var(--wo-btn-default-text, #2c3e50);
 }
-.guided-gcp .btn-default:hover, .gcp-viewer .btn-default:hover { background-color: var(--fork-secondary-bg-hover, #d8dee3); }
-.gcp-viewer .btn-success { background-color: var(--fork-success, #0e7c66); border-color: var(--fork-success, #0e7c66); color: #fff; }
+.guided-gcp .btn-default:hover, .gcp-viewer .btn-default:hover { background-color: var(--wo-btn-default-bg-hover, #d8dee3); }
+.gcp-viewer .btn-success { background-color: var(--wo-success, #0e7c66); border-color: var(--wo-success, #0e7c66); color: #fff; }
 .gcp-viewer :focus-visible { outline: 3px solid #8fd9ff; outline-offset: 2px; }
 .gcp-viewer:focus { outline: none; }
 
@@ -149,3 +149,13 @@
 .gcp-heights-step { margin: .8em 0; padding: .75em 1em; border-radius: .35em; background: #fff6e8; border: 1px solid #e3c584; color: #5c3f09; }
 .gcp-heights-step p { margin: 0 0 .5em; }
 .gcp-heights-step .gcp-action-row { margin: 0; }
+
+/* Layout (gcp-6, gcp-11): the points stay beside the work, and the Save / Apply bar with its
+   status stays at the bottom of the window while the page scrolls. */
+@media (min-width: 951px) {
+    .gcp-sidebar { position: sticky; top: .6em; max-height: calc(100vh - 7em); overflow-y: auto; }
+}
+.gcp-bar { position: sticky; bottom: 0; z-index: 20; display: flex; justify-content: space-between; align-items: center; gap: 1em; flex-wrap: wrap; margin-top: 1.1em; padding: .7em 1em; background: #fff; border: 1px solid #b8c4cc; border-radius: .5em; box-shadow: 0 -2px 10px rgba(18, 43, 61, .12); }
+.gcp-bar-status { display: flex; align-items: center; gap: .8em; flex: 1 1 20em; min-width: 0; }
+.gcp-bar .gcp-notice { margin: 0; padding: .4em .7em; max-height: 6em; overflow: auto; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.gcp-unsaved { flex: 0 0 auto; padding: .25em .7em; border-radius: 1em; background: #fff6e8; border: 1px solid #e3c584; color: #6d4b0e; font-weight: 700; font-size: .86em; }

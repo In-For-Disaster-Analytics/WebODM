@@ -23,6 +23,12 @@ describe('<TaskListItem />', () => {
     expect(wrapper.exists()).toBe(true);
   });
 
+  it('calls the unlinked copy "Copy as new task" (iterate-6)', () => {
+    const labels = mount({ status: 40, pending_action: null }).find('.dropdown-menu li').map(li => li.text());
+    expect(labels).toContain('Copy as new task');
+    expect(labels).not.toContain('Duplicate');
+  });
+
   it('names the icon-only task actions button (A11Y-3)', () => {
     const button = mount({}).find('button.task-actions');
     expect(button.prop('aria-label')).toBe('Task actions');
@@ -91,9 +97,10 @@ describe('<TaskListItem />', () => {
     });
   });
 
-  it('shows "v2 of <root>" for versions only', () => {
+  it('shows "v2" for versions only, with the parent name as its tooltip', () => {
     const badge = mount({ version: 2, parent_task_name: 'Flight' }).find('.task-version-badge');
-    expect(badge.text().trim()).toBe('v2 of Flight');
+    expect(badge.text().trim()).toBe('v2');
+    expect(badge.prop('title')).toBe('Version 2 of Flight');
     expect(mount({ version: 1, parent_task_name: '' }).find('.task-version-badge').exists()).toBe(false);
     expect(mount({}).find('.task-version-badge').exists()).toBe(false);
   });

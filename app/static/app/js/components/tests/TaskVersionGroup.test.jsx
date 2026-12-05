@@ -27,29 +27,29 @@ describe('<TaskVersionGroup />', () => {
     const w = group(chain());
     expect(w.find(TaskListItem).length).toBe(1);
     expect(w.find(TaskListItem).prop("data").id).toBe("v3");
-    expect(w.find(".task-version-toggle a").text()).toContain("2 other versions");
+    expect(w.find(".task-version-toggle-link").text()).toContain("2 other versions");
     expect(w.find(".task-version-row").exists()).toBe(false);
   });
 
   it('uses singular label for one other version', () => {
-    expect(group(chain().slice(1)).find(".task-version-toggle a").text()).toContain("1 other version");
+    expect(group(chain().slice(1)).find(".task-version-toggle-link").text()).toContain("1 other version");
   });
 
   it('expands and collapses, listing compact rows newest first', () => {
     const w = group(chain());
-    w.find(".task-version-toggle a").simulate("click");
+    w.find(".task-version-toggle-link").simulate("click");
     const rows = w.find(".task-version-row");
     expect(rows.length).toBe(2);
     expect(rows.at(0).find(".version-name").text()).toBe("Task v2");
     expect(rows.at(0).find(".version-provenance").text()).toBe("Resumed from odm_dem");
     expect(rows.at(1).find(".version-name").text()).toBe("Task v1");
-    w.find(".task-version-toggle a").simulate("click");
+    w.find(".task-version-toggle-link").simulate("click");
     expect(w.find(".task-version-row").exists()).toBe(false);
   });
 
   it('opens a compact row into a full TaskListItem', () => {
     const w = group(chain());
-    w.find(".task-version-toggle a").simulate("click");
+    w.find(".task-version-toggle-link").simulate("click");
     w.find(".task-version-row").at(0).simulate("click");
     expect(w.find(TaskListItem).map(i => i.prop("data").id)).toEqual(["v3", "v2"]);
     expect(w.find(".task-version-row").length).toBe(1);
@@ -65,7 +65,7 @@ describe('<TaskVersionGroup />', () => {
     w = group(tasks);
     expect(w.find(".version-status-dot.active").exists()).toBe(true);
     expect(w.find(".version-status-dot.failed").exists()).toBe(false);
-    w.find(".task-version-toggle a").simulate("click");
+    w.find(".task-version-toggle-link").simulate("click");
     expect(w.find(".version-status-dot").exists()).toBe(false);
     // head status is never summarized in the dot
     const head = chain(); head[2].status = 30;
@@ -75,8 +75,60 @@ describe('<TaskVersionGroup />', () => {
   it('auto-expands with autoExpand but honors a manual toggle', () => {
     const w = group(chain(), { autoExpand: true });
     expect(w.find(".task-version-row").length).toBe(2);
-    w.find(".task-version-toggle a").simulate("click");
+    w.find(".task-version-toggle-link").simulate("click");
     expect(w.find(".task-version-row").exists()).toBe(false);
+  });
+
+  describe('what changed (iterate-5)', () => {
+    const withOptions = () => {
+      const tasks = chain();
+      tasks[0].options = [{ name: 'pc-quality', value: 'low' }];
+      tasks[1].options = [{ name: 'pc-quality', value: 'high' }];
+      tasks[2].options = [{ name: 'pc-quality', value: 'high' }];
+      return tasks;
+    };
+
+    it('offers the link only on versions made from another version', () => {
+      const w = group(withOptions());
+      w.find(".task-version-toggle-link").simulate("click");
+      // the head (v3) and v2 have a parent; v1 has none
+      expect(w.find(".task-version-diff-link").length).toBe(2);
+      expect(w.find(".task-version-row").at(1).find(".task-version-diff-link").exists()).toBe(false);
+    });
+
+    it('shows the changes against the parent, and hides them again', () => {
+      const w = group(withOptions());
+      w.find(".task-version-toggle-link").simulate("click");
+      const link = w.find(".task-version-row").at(0).find(".task-version-diff-link");
+      expect(link.text()).toBe("What changed");
+      link.simulate("click", { stopPropagation: () => {} });
+      const diff = w.find("TaskVersionDiff");
+      expect(diff.length).toBe(1);
+      expect(diff.prop("task").id).toBe("v2");
+      expect(diff.prop("parent").id).toBe("v1");
+      expect(w.find(".task-version-row").at(0).find(".task-version-diff-link").text()).toBe("Hide changes");
+      w.find(".task-version-row").at(0).find(".task-version-diff-link").simulate("click", { stopPropagation: () => {} });
+      expect(w.find("TaskVersionDiff").exists()).toBe(false);
+    });
+
+    it('does not open the row when its link is clicked', () => {
+      const w = group(withOptions());
+      w.find(".task-version-toggle-link").simulate("click");
+      const stop = jest.fn();
+      w.find(".task-version-row").at(0).find(".task-version-diff-link").simulate("click", { stopPropagation: stop });
+      expect(stop).toHaveBeenCalled();
+      expect(w.find(".task-version-opened").exists()).toBe(false);
+    });
+  });
+
+  it('keeps the newest finished version as the head when a newer one is queued', () => {
+    const tasks = chain();
+    tasks[2].status = 10;
+    // TaskList orders the group with the head first
+    const ordered = [tasks[1], tasks[2], tasks[0]];
+    const w = shallow(<TaskVersionGroup tasks={ordered} history={createHistory()} itemProps={{ hasPermission: () => true }} />);
+    expect(w.find(TaskListItem).prop("data").id).toBe("v2");
+    expect(w.find(".version-status-dot.active").exists()).toBe(true);
   });
 });
 
@@ -132,4 +184,5 @@ describe('<TaskList /> version grouping', () => {
     w.setState({ tasks: chain().concat(mk("v4", { version: 4, parent_task_ref: "v1" })) });
     expect(w.find(TaskVersionGroup).prop("tasks")[0].id).toBe("v4");
   });
+
 });

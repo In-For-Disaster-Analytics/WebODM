@@ -49,7 +49,7 @@ describe('<TaskList /> with version groups (mounted)', () => {
     expect(names(w)).toEqual(["3", "4"]);
     expect(w.find(".task-version-row").exists()).toBe(false);
 
-    w.find(".task-version-toggle a").simulate("click");
+    w.find(".task-version-toggle-link").simulate("click");
     expect(w.find(".task-version-row").length).toBe(2);
     expect(names(w)).toEqual(["3", "4"]);
 
@@ -59,9 +59,9 @@ describe('<TaskList /> with version groups (mounted)', () => {
     const opened = w.find(TaskListItem).filterWhere(i => i.prop("data").id === "2");
     expect(opened.find("button.task-actions").exists()).toBe(true);
 
-    w.find(".task-version-toggle a").simulate("click"); // collapse
+    w.find(".task-version-toggle-link").simulate("click"); // collapse
     expect(names(w)).toEqual(["3", "4"]);
-    w.find(".task-version-toggle a").simulate("click"); // expand again, row 2 still open
+    w.find(".task-version-toggle-link").simulate("click"); // expand again, row 2 still open
     expect(names(w)).toEqual(["3", "2", "4"]);
     expect(w.find(".task-version-row").length).toBe(1);
     w.unmount();
@@ -89,11 +89,29 @@ describe('<TaskList /> with version groups (mounted)', () => {
     w.unmount();
   });
 
-  it('does not poll when only the head is active, and stops on unmount', () => {
+  it('shows the newest finished version as the head and polls the newer running one', () => {
     jest.useFakeTimers();
     current = list();
-    current[0] = task(3, { version: 3, parent_task_ref: "2", status: 20 });
+    current[0] = task(3, { version: 3, parent_task_ref: "2", status: 20 }); // v3 running, v2 finished
     const w = mountList();
+    expect(names(w)).toEqual(["2", "4"]);
+    expect(w.find(".version-status-dot.active").exists()).toBe(true);
+    jest.advanceTimersByTime(7000);
+    expect($.getJSON.mock.calls.filter(c => c[0] === "tasks.json").length).toBe(2);
+    w.unmount();
+  });
+
+  it('does not poll when only the head is active, and stops on unmount', () => {
+    jest.useFakeTimers();
+    // No version finished, so the running newest one is the head
+    current = [
+      task(3, { version: 3, parent_task_ref: "2", status: 20 }),
+      task(2, { version: 2, parent_task_ref: "1", status: 30 }),
+      task(1, { status: 30 }),
+      task(4)
+    ];
+    const w = mountList();
+    expect(names(w)).toEqual(["3", "4"]);
     jest.advanceTimersByTime(30000);
     expect($.getJSON.mock.calls.filter(c => c[0] === "tasks.json").length).toBe(1);
     w.unmount();

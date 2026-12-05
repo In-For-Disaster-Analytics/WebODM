@@ -44,7 +44,7 @@ describe('<LayersControlLayer />', () => {
       const map = { hasLayer: () => true };
 
       const wrapper = mount(<LayersControlLayer layer={layer} map={map} />);
-      const names = wrapper.find('.layers-control-layer a').map(a => a.prop('aria-label'));
+      const names = wrapper.find('a').map(a => a.prop('aria-label')).concat(wrapper.find('button').map(b => b.prop('aria-label')));
       expect(names).toContain('Show Orthophoto on the map');
       expect(names).toContain('Show options for Orthophoto');
       expect(names).toContain('Side By Side');
