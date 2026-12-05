@@ -2,7 +2,7 @@
 
 ## Status
 
-**Implementing.** Release 1 deployed to production on 2026-12-04 (PR #82; see Decisions, "Release 1 deployment"). Releases 2 and 3 to come. Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
+**Implementing.** Release 1 deployed to production on 2026-12-04 (PR #82; see Decisions, "Release 1 deployment"). Release 2 deployed on 2026-12-05 (PR #84), with the task lifecycle flag on (see Decisions, "Release 2 deployment"). Release 3 to come. Approved by Will on 2026-12-04 (revision 3). Revision 2 incorporated a design review and a team
 review (architect, skeptic, security) of revision 1. Revision 3 regroups the work into as
 few PRs and deploys as possible, at Will's request: three releases, each one PR and one
 deploy. The changes are summarised under Decisions.
@@ -1428,6 +1428,38 @@ Deviations and choices made while building Release 1:
   (MkDocs, built-in theme, `gh-pages` branch, like `DYNAMO_USERGUIDE`), published with the
   Release 2 deploy.
 
+### 2026-12-05 · Release 2 deployment
+
+- **ClusterODX (lifecycle spec, rollout step 2).** At about 02:00 UTC a look-only check found
+  no queued, running or not-yet-sent tasks, no pending actions and no active splat runs. The
+  ClusterODX job registry held one open record: a development test job from 23:02 UTC whose
+  WebODM task had already failed. It failed in processing: an 897-image split-merge run on
+  `vm-small`, where one submodel's feature detection crashed. The restart did not affect it.
+  After backing up the configuration and the job registry, `fcf696d` was pushed to master as
+  a fast-forward from `bdc5ca1`, `worker.cancelUnknownJobs: true` was set in the Tapis
+  configuration, and `./restart.sh` ran at 02:03 UTC. ClusterODX restored the one job record,
+  its node and 12 routes, and WebODM shows the node online.
+- **WebODM (rollout step 3).** PR #84 merged as 2365b8fa. After a database dump and a `.env`
+  backup, production ran `./webodm.sh liveupdate`, then `./webodm.sh restart`, at about
+  02:14 UTC. Migration 0066 is applied: the four `Task` columns and `SplatRun.make_active`,
+  default true. The webapp lost the migrate race to the worker and logged "column already
+  exists", which is harmless, as before. `/hpc-access/` sends signed-out visitors to sign in,
+  the bundles link to the user guide, and the webapp and worker logs have no tracebacks.
+- **Theme.** The Theme colours were exported first (a backup on the host). The link colour
+  (`tertiary`) changed from #3498DB to #3D6ACC, and the sign-in page now uses it.
+- **Lifecycle flag (rollout step 6).** A second look-only check found nothing queued, running
+  or pending. `WO_TASK_LIFECYCLE_V2=YES` was added to `.env`, and production restarted at
+  about 02:17 UTC. Both the webapp and the worker read YES.
+- **User guide.** The four lifecycle-flag markers became page text, with each quoted label
+  checked against 2365b8fa, and the site was redeployed.
+- **Watch until 2026-12-12.** Exit criterion: no task stuck in "Cancel requested" past the
+  24-hour give-up without a staff decision. Rollback: the flag OFF and a restart (lifecycle
+  spec, rollback plan).
+- **Still owed:**
+  - a real task on the development queue in a signed-in session, with the flag on;
+  - the signed-in walk-through of the user guide;
+  - a signed-in, look-only check of the changed screens.
+
 ## User feedback / decisions
 
 - 2026-12-04, Will: "I think we should build a plan to fix your audit."
@@ -1487,7 +1519,7 @@ Deviations and choices made while building Release 1:
 
 ## Appendix A · Finding register
 
-IDs are `<area>-<n>`, numbered in the order of the audit page's tables (severity first). Ticked 2026-12-04 at the Release 2 merge: Release 1 (WS0.1 to WS0.4, deployed) and the WS1.x findings (Release 2). Not yet ticked: WS0.5 and WS0.6, which are ticked when `WO_TASK_LIFECYCLE_V2` is on in production; view-4 and A11Y-3, whose other half is Release 3 work (WS2.5, WS2.2).
+IDs are `<area>-<n>`, numbered in the order of the audit page's tables (severity first). Ticked 2026-12-04 at the Release 2 merge: Release 1 (WS0.1 to WS0.4, deployed) and the WS1.x findings (Release 2). WS0.5 and WS0.6 ticked 2026-12-05, when `WO_TASK_LIFECYCLE_V2` was turned on in production. Not yet ticked: view-4 and A11Y-3, whose other half is Release 3 work (WS2.5, WS2.2).
 Evidence: "Local stack" = reproduced on the local audit stack; "Production" = seen on production
 (rows also confirmed there are marked "+ prod"). "Done" is ticked as PRs merge.
 
@@ -1511,9 +1543,9 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 
 | ID | Sev | Finding | Owner | Effort | Evidence | Workstream | Done |
 |---|---|---|---|---|---|---|---|
-| wait-1 | High | No Lonestar6 job state. | Mixed | L | Local stack | WS0.6 | ☐ |
+| wait-1 | High | No Lonestar6 job state. | Mixed | L | Local stack | WS0.6 | ☑ |
 | wait-2 | High | Progress can't be seen or heard. | Upstream | S | Local stack | WS1.8 | ☑ |
-| wait-3 | Medium | Nothing helps the user leave and come back. | Mixed | M | Code + prod | WS0.6 | ☐ |
+| wait-3 | Medium | Nothing helps the user leave and come back. | Mixed | M | Code + prod | WS0.6 | ☑ |
 | wait-4 | Medium | A row looks live when it is stale. | Upstream | S | Code | WS1.8 | ☑ |
 | wait-5 | Medium | The phone layout drops meaning. | Upstream | S | Local stack + prod | WS1.8 | ☑ |
 
@@ -1523,11 +1555,11 @@ Evidence: "Local stack" = reproduced on the local audit stack; "Production" = se
 |---|---|---|---|---|---|---|---|
 | recover-1 | High | Failure hints appear only with Task Output switched on. | Upstream | M | Local stack + prod | WS1.2 | ☑ |
 | recover-2 | High | The hints are written for Docker. | Mixed | M | Code | WS1.2 | ☑ |
-| recover-3 | High | "Canceled" shows even when the Lonestar6 cancel failed. | Mixed | M | Code, re-checked | WS0.5 | ☐ |
-| recover-4 | High | "Resume" or "Restart from stage" can silently become a full rerun. | Upstream | M | Code, re-checked | WS0.5 | ☐ |
-| recover-5 | High | Some submission errors retry forever with no message. | Mixed | S | Code, re-checked | WS0.5 | ☐ |
-| recover-6 | High | The credential panel can contradict the backend. | Fork | S | Code + prod | WS0.5 | ☐ |
-| recover-7 | High | A node outage silently resubmits queued runs. | Upstream | M | Code | WS0.5 | ☐ |
+| recover-3 | High | "Canceled" shows even when the Lonestar6 cancel failed. | Mixed | M | Code, re-checked | WS0.5 | ☑ |
+| recover-4 | High | "Resume" or "Restart from stage" can silently become a full rerun. | Upstream | M | Code, re-checked | WS0.5 | ☑ |
+| recover-5 | High | Some submission errors retry forever with no message. | Mixed | S | Code, re-checked | WS0.5 | ☑ |
+| recover-6 | High | The credential panel can contradict the backend. | Fork | S | Code + prod | WS0.5 | ☑ |
+| recover-7 | High | A node outage silently resubmits queued runs. | Upstream | M | Code | WS0.5 | ☑ |
 | recover-8 | Medium | The HPC box overlaps the task details, and Task ID is listed twice. | Fork | S | Local stack + prod | WS1.8 | ☑ |
 | recover-9 | Medium | Raw errors in a narrow cell. | Mixed | S | Local stack + prod | WS1.2 | ☑ |
 | recover-10 | Medium | Cancel is one click, styled primary, and listed first in the ⋯ menu | Upstream | S | Code | WS0.2 | ☑ |
