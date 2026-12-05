@@ -344,7 +344,7 @@ Release 3 changes the look on purpose: Roboto changes text on every screen, and 
 
 **Acceptance:** the look-regression pass (steps 1–4) matches the approved list; axe shows zero new violations; the Jest and Python checks pass; the three known inert fields show no visible change; full backend and Jest suites pass.
 
-### Expected-differences list (draft for Will's approval)
+### Expected-differences list (approved by Will, 2026-12-05)
 
 Drafted 2026-12-05 from the code on `ux/r3-ws31`, before any look-changing code is written. Nothing outside this list may change. Will approves it before phase B.
 
@@ -396,7 +396,7 @@ Drafted 2026-12-05 from the code on `ux/r3-ws31`, before any look-changing code 
 **TACC reference pages (Q17)** for the reviewed screenshot set:
 - https://tacc.utexas.edu/ (Roboto, TACC blue links, button style)
 - https://docs.tacc.utexas.edu/hpc/lonestar6/ (documentation body text and links in Roboto)
-- https://portal.tacc.utexas.edu/ (the TACC User Portal, a logged-in application screen; not opened in this pass, Will confirms)
+- https://portal.tacc.utexas.edu/ (the TACC User Portal landing page; confirmed by Will, 2026-12-05)
 
 Phase A checks that are already done: the Roboto weight check (400 and 700 are enough; only `Toaster.scss` uses 500) and the page-weight figures (Decisions).
 
@@ -484,6 +484,7 @@ Each question has a recommendation. Will decides.
 - **[PROPOSED — this spec, pending approval]** No new Theme fields, no migration, no change to Theme defaults in Release 3 (Q9).
 - **[PROPOSED — this spec, pending approval]** `ModelView.scss` and the 3D viewer out of Release 3 (Q8).
 - **[PROPOSED — this spec, pending approval]** The fallback for an invalid stored value is the field's model default, not `#0000FF` `[ASSUMPTION — confirm]`.
+- **[DECISION — Will, 2026-12-05]** The expected-differences list is approved as drafted, including the global `btn-secondary` alias (white to the light-grey `btn-default` look, plugins included). Item (b) is in scope: `.theme-color-button-danger` (the "Deprecated" plugin tag and the offline-node icon) takes the fixed `--wo-danger` (`#C0392B`) in `fork.css`. The third reference page is the TACC User Portal landing page. Phase B may start.
 
 ## User feedback / decisions
 
@@ -507,3 +508,4 @@ Will answered on 2026-12-05 ("Approve all", with the three choices below), so ea
 - Q16 (scope): **trimmed**.
 - Q17 (TACC reference pages): tacc.utexas.edu pages; the implementer lists two or three (for example https://tacc.utexas.edu/ and https://docs.tacc.utexas.edu/hpc/lonestar6/) in the reviewed screenshot set.
 - Q18 (cache-busting): a version query string on the `fork.css` and Roboto links (a `base.html` call site).
+- Phase B gate (2026-12-05): Will approved the expected-differences list, the `.theme-color-button-danger` fix with `#C0392B`, and https://portal.tacc.utexas.edu/ as the third reference page.
