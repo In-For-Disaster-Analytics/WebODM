@@ -1448,6 +1448,128 @@ def _staff_item(page, name):
     return found
 
 
+# --- WS2.4: Guided GCPs layout ------------------------------------------------
+
+def _in_view(page, selector):
+    return page.evaluate("""sel => { const r = document.querySelector(sel).getBoundingClientRect();
+        return r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight; }""", selector)
+
+
+def ws24_howto_and_csv():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        check('gcp-6 How this works is open on the first visit', page.locator('#gcp-howto').evaluate('e => e.open'))
+        page.reload(wait_until='networkidle')
+        page.wait_for_timeout(1000)
+        check('gcp-6 and closed from then on', not page.locator('#gcp-howto').evaluate('e => e.open'))
+        page.locator('#gcp-howto summary').click()
+        page.wait_for_timeout(500)
+        page.reload(wait_until='networkidle')
+        page.wait_for_timeout(1000)
+        check('gcp-6 a user who opens it again keeps it open', page.locator('#gcp-howto').evaluate('e => e.open'))
+        page.locator('#gcp-howto summary').click()
+        check('gcp-6 CSV import is hidden until asked for', not page.locator('#gcp-csv-panel').is_visible()
+              and page.locator('#gcp-csv-toggle').get_attribute('aria-expanded') == 'false')
+        page.locator('#gcp-csv-toggle').click()
+        check('gcp-6 the Import CSV button shows it', page.locator('#gcp-csv-panel').is_visible()
+              and page.locator('#gcp-csv').is_visible()
+              and page.locator('#gcp-csv-toggle').get_attribute('aria-expanded') == 'true')
+        page.locator('#gcp-csv-toggle').click()
+        check('gcp-6 and hides it again', not page.locator('#gcp-csv-panel').is_visible())
+
+
+def ws24_bar_and_points():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        page.evaluate('window.scrollTo(0, 0)')
+        check('gcp-6 the Save and Apply bar is in view at the top of the page', _in_view(page, '#gcp-bar'))
+        for sel in ('#gcp-save', '#gcp-export', '#gcp-apply'):
+            check('gcp-6 ' + sel + ' is inside the bar', page.locator('#gcp-bar ' + sel).count() == 1)
+        page.evaluate('window.scrollTo(0, document.body.scrollHeight / 2)')
+        page.wait_for_timeout(300)
+        check('gcp-6 the bar stays in view half way down', _in_view(page, '#gcp-bar'))
+        check('gcp-6 the point list stays in view half way down', _in_view(page, '#gcp-point-list'))
+        names = page.locator('.gcp-point-select').first
+        check('gcp-6 the points come before the coordinates form',
+              page.evaluate("""() => !!(document.getElementById('gcp-point-list').compareDocumentPosition(
+                  document.getElementById('gcp-crs')) & Node.DOCUMENT_POSITION_FOLLOWING)"""))
+        shot(page, 'ws24-scrolled', out=OUT_CHECKS)
+
+
+def ws24_unsaved_and_status():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        sent = {}
+
+        def fake_save(route):
+            sent['save'] = route.request.post_data
+            route.fulfill(status=200, content_type='application/json', body='{"revision": 77}')
+        page.route('**/api/plugins/guidedgcp/task/*/draft', fake_save)
+        check('gcp-6 no unsaved flag on a fresh draft', not page.locator('#gcp-unsaved').is_visible())
+        page.fill('#gcp-point-id', 'GCP-9')
+        page.fill('#gcp-x', '-97.7401')
+        page.fill('#gcp-y', '30.2801')
+        page.locator('#gcp-add-point').click()
+        page.wait_for_timeout(400)
+        check('gcp-6 adding a point shows the unsaved flag', page.locator('#gcp-unsaved').is_visible())
+        page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+        page.locator('#gcp-save').click()
+        page.wait_for_timeout(600)
+        notice = page.locator('#gcp-notice')
+        check('gcp-11 saving clears the flag', not page.locator('#gcp-unsaved').is_visible())
+        check('gcp-11 the status is in the bar, next to the buttons',
+              notice.is_visible() and 'Draft saved' in notice.inner_text()
+              and page.evaluate("() => document.getElementById('gcp-bar').contains(document.getElementById('gcp-notice'))"))
+        check('gcp-11 and in view where the buttons are', _in_view(page, '#gcp-notice'))
+        # a new point makes the draft unsaved again, and leaving asks first
+        page.fill('#gcp-point-id', 'GCP-10')
+        page.fill('#gcp-x', '-97.7402')
+        page.fill('#gcp-y', '30.2802')
+        page.locator('#gcp-add-point').click()
+        page.wait_for_timeout(300)
+        # Headless Chrome does not show the leave prompt, so check that the page asks for it.
+        asks = page.evaluate("""() => { const e = new Event('beforeunload', {cancelable: true});
+            window.dispatchEvent(e); return e.defaultPrevented; }""")
+        check('gcp-6 leaving with unsaved changes asks first', asks is True, asks)
+        page.locator('#gcp-save').click()
+        page.wait_for_timeout(500)
+        quiet = page.evaluate("""() => { const e = new Event('beforeunload', {cancelable: true});
+            window.dispatchEvent(e); return e.defaultPrevented; }""")
+        check('gcp-6 and does not ask once saved', quiet is False, quiet)
+
+
+def ws24_apply_status():
+    with browser('researcher') as page:
+        _gcp_workspace(page)
+        copy_id = seed()['tasks']['gcp_copy']['task']
+        mode = {'fail': True}
+
+        def fake_apply(route):
+            if mode['fail']:
+                route.fulfill(status=500, content_type='text/html', body='<html><body><h1>Server Error (500)</h1></body></html>')
+            else:
+                route.fulfill(status=200, content_type='application/json',
+                              body=json.dumps({'task_id': copy_id, 'submittable': True, 'already_applied': False}))
+        page.route('**/api/plugins/guidedgcp/task/*/apply', fake_apply)
+        page.on('dialog', lambda d: d.accept())
+        page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+        if page.locator('#gcp-approx-confirm-row').is_visible():
+            page.locator('#gcp-approx-confirm').check()
+        page.locator('#gcp-apply').click()
+        page.wait_for_timeout(800)
+        text = page.locator('#gcp-notice').inner_text()
+        check('gcp-11 a server error page is not shown as markup', '<' not in text and 'HTTP 500' in text, text)
+        check('gcp-11 the error is styled as an error', 'error' in (page.locator('#gcp-notice').get_attribute('class') or ''))
+        mode['fail'] = False
+        page.locator('#gcp-apply').click()
+        page.wait_for_timeout(800)
+        link = page.locator('#gcp-notice a')
+        href = link.get_attribute('href') if link.count() else ''
+        check('gcp-11 Apply links to the new task', link.count() == 1 and 'project_task_expanded=' + copy_id in (href or ''), href)
+        check('gcp-11 the link is in view', _in_view(page, '#gcp-notice a'))
+        shot(page, 'ws24-apply-status', selector='#gcp-bar', out=OUT_CHECKS)
+
+
 GROUPS = {
     'ws01': [ws01_login, ws01_popup_name, ws01_share, ws01_write_access, ws01_signed_out_tools, ws01_ckan_panel],
     'ws02': [ws02_double_click, ws02_hpc_missing, ws02_cancel, ws02_splat_stop],
@@ -1462,6 +1584,7 @@ GROUPS = {
     'lifecycle': [lifecycle_rows, lifecycle_viewer, lifecycle_staff_clear],
     'ws16': [ws16_text_size, ws16_marks_used, ws16_heights_step, ws16_copy_and_source, ws16_entry_button,
              ws16_viewer_focus, ws16_map_markers, ws16_names_and_polish, ws16_contrast],
+    'ws24': [ws24_howto_and_csv, ws24_bar_and_points, ws24_unsaved_and_status, ws24_apply_status],
 }
 
 

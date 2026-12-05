@@ -14,7 +14,6 @@
     <span id="gcp-mode" class="gcp-mode"></span>
   </header>
 
-  <div id="gcp-notice" class="gcp-notice" role="status" aria-live="polite" hidden></div>
   <div id="gcp-link-panel" class="gcp-notice gcp-link-panel" role="status" hidden></div>
 
   <details id="gcp-howto" class="gcp-panel gcp-howto" open>
@@ -30,6 +29,12 @@
 
   <div class="gcp-workspace">
     <aside class="gcp-sidebar">
+      <section class="gcp-panel">
+        <h2>{% trans "Points" %} <span id="gcp-point-count" class="gcp-count">0</span></h2>
+        <button id="gcp-fill-heights" type="button" class="btn btn-default btn-sm" hidden title="{% trans "Look up a height for every control point that doesn't have one" %}">{% trans "Fill missing heights" %}</button>
+        <ul id="gcp-point-list" class="gcp-point-list" aria-label="{% trans 'Ground control points' %}"></ul>
+      </section>
+
       <section class="gcp-panel">
         <h2>{% trans "Coordinates" %}</h2>
         <label for="gcp-crs">{% trans "Horizontal CRS" %}</label>
@@ -54,10 +59,10 @@
         <div id="gcp-height-row" hidden><button id="gcp-sample-height" type="button" class="btn btn-default btn-sm">{% trans "Fill height" %}</button><p id="gcp-height-hint" class="gcp-help">{% trans "Looks up the ground height at this point: Texas Terrain lidar when it covers the point, otherwise this task's own surface model." %}</p><div id="gcp-height-choice" class="gcp-action-row" hidden></div></div>
         <label for="gcp-source-detail">{% trans "External source / vertical datum" %}</label>
         <input id="gcp-source-detail" type="text" maxlength="160" placeholder="{% trans 'Survey sheet, GNSS, map, height datum…' %}">
-        <div class="gcp-action-row"><button id="gcp-add-point" type="button" class="btn btn-primary">{% trans "Add point" %}</button><button id="gcp-new-point" type="button" class="btn btn-default">{% trans "New point" %}</button></div>
+        <div class="gcp-action-row"><button id="gcp-add-point" type="button" class="btn btn-primary">{% trans "Add point" %}</button><button id="gcp-new-point" type="button" class="btn btn-default">{% trans "New point" %}</button><button id="gcp-csv-toggle" type="button" class="btn btn-default" aria-expanded="false" aria-controls="gcp-csv-panel">{% trans "Import CSV…" %}</button></div>
       </section>
 
-      <section class="gcp-panel">
+      <section id="gcp-csv-panel" class="gcp-panel" hidden>
         <h2>{% trans "Import survey CSV" %}</h2>
         <p class="gcp-help">{% trans "Choose a UTF-8 CSV with point name, X/Y (or lon/lat), and optional Z and role columns. Preview the rows before adding them." %}</p>
         <label for="gcp-csv-crs">{% trans "CSV horizontal CRS" %}</label>
@@ -78,11 +83,6 @@
         <div id="gcp-survey-preview" class="gcp-survey-preview" hidden></div>
       </section>
 
-      <section class="gcp-panel">
-        <h2>{% trans "Points" %} <span id="gcp-point-count" class="gcp-count">0</span></h2>
-        <button id="gcp-fill-heights" type="button" class="btn btn-default btn-sm" hidden title="{% trans "Look up a height for every control point that doesn't have one" %}">{% trans "Fill missing heights" %}</button>
-        <ul id="gcp-point-list" class="gcp-point-list" aria-label="{% trans 'Ground control points' %}"></ul>
-      </section>
     </aside>
 
     <main class="gcp-main">
@@ -123,11 +123,6 @@
           <p id="gcp-heights-text"></p>
           <div class="gcp-action-row"><button id="gcp-fill-heights-step" type="button" class="btn btn-default">{% trans "Fill missing heights" %}</button></div>
         </div>
-        <div class="gcp-action-row">
-          <button id="gcp-save" type="button" class="btn btn-primary">{% trans "Save draft" %}</button>
-          <button id="gcp-export" type="button" class="btn btn-default">{% trans "Export GCP file" %}</button>
-          <button id="gcp-apply" type="button" class="btn btn-warning">{% trans "Apply to task" %}</button>
-        </div>
         <label id="gcp-approx-confirm-row" hidden><input id="gcp-approx-confirm" type="checkbox"> {% trans "I understand that map-picked or otherwise approximate coordinates may repeat or worsen positioning errors and cannot validate accuracy." %}</label>
         <div id="gcp-submit-panel" class="gcp-submit-panel" hidden>
           <p id="gcp-apply-result"></p>
@@ -136,6 +131,18 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <div id="gcp-bar" class="gcp-bar" role="region" aria-label="{% trans 'Save and apply' %}">
+    <div class="gcp-bar-status">
+      <span id="gcp-unsaved" class="gcp-unsaved" hidden>{% trans "Unsaved changes" %}</span>
+      <div id="gcp-notice" class="gcp-notice" role="status" aria-live="polite" hidden></div>
+    </div>
+    <div class="gcp-action-row">
+      <button id="gcp-save" type="button" class="btn btn-primary">{% trans "Save draft" %}</button>
+      <button id="gcp-export" type="button" class="btn btn-default">{% trans "Export GCP file" %}</button>
+      <button id="gcp-apply" type="button" class="btn btn-warning">{% trans "Apply to task" %}</button>
+    </div>
   </div>
 </div>
 <div id="gcp-viewer" class="gcp-viewer" role="dialog" aria-modal="true" aria-labelledby="gcp-viewer-title" tabindex="-1" hidden>

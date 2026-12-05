@@ -46,6 +46,8 @@ JS_STRINGS = tuple(gettext_noop(text) for text in (
     'Apply this GCP file to a new copy of the task? The failed copy stays where it is. This does not start processing.',
     'Restart the applied copy now? It uses compute time.',
     'Applied copy restarted. Check its progress on the dashboard.',
+    'The server could not complete that request.',
+    'Open the new task',
 ))
 
 
