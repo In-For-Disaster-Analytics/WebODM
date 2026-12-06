@@ -1645,7 +1645,26 @@ Deviations and choices made while building Release 1:
   restart: nodes 1 and 4 online, no traceback, the new notice in the served bundle. The stuck
   task 45701b5d was already canceled when the deploy began, so the notice was not seen on it.
   The user guide (`while-it-runs.md`, 788681c) and the DSO architecture page (2b2520b) were
-  updated. Not changed:
+  updated.
+
+### 2026-12-06 · The failure ClusterODX wrote could not be read (UX-52)
+
+- **What happened.** Will restarted task 45701b5d with a 12-hour limit (Tapis job c8aa6a5f).
+  The worker went silent at 12:50Z, about 12 hours after the job started. At 13:52Z
+  ClusterODX's offline sweep (be19c23) failed the task as designed. Its answer for the failed
+  task has no `imagesCount`, which pyodx's `TaskInfo` requires, so every WebODM poll raised
+  `KeyError: 'imagesCount'` (a traceback every 5 s) and the task stayed running, with "Not
+  reporting since" from UX-51.
+- **Fixed in WebODM (Will: "yes do 1 now").** UX-52: the wrapper fills a missing `imagesCount`
+  with 0, and an answer it still cannot read is an error answer (held, polled once a minute,
+  logged once an hour) instead of a crash. ClusterODX keeps the failed task in memory for two
+  days, so after this deploy WebODM reads it and the task fails with ClusterODX's message.
+- **ClusterODX side, next restart:** the complete failed status, in the same restart as the
+  per-job token keeper (design `2026-12-06-tapis-job-token-keeper.md` in ClusterODX, Will:
+  "start the design"). The keeper follows DYNAMO's: a valid user token mints its own
+  successor with `POST /v3/tokens`, so ClusterODX can keep a token for each job until it ends
+  and read Tapis's own reason (TIMEOUT) instead of guessing. The restart waits until WebODM
+  has read the failure, since a restart drops it. Not changed:
   failure advice does not read ClusterODX's "most likely reached its time limit" as a time
   limit, since it is a guess; with a usable token the task carries Tapis's own TIMEOUT text.
 - **Later, each needs a design:**

@@ -411,6 +411,10 @@ class JWTNodeWrapper:
             logger.warning("ClusterODM response missing 'options' field, adding empty options")
             data['options'] = []
 
+        if 'imagesCount' not in data:
+            # Fork (UX-52): ClusterODX's answer for a task it failed itself has no image count
+            data['imagesCount'] = 0
+
         if 'output' not in data or data['output'] is None:
             data['output'] = []
         elif isinstance(data['output'], str):
@@ -607,7 +611,11 @@ class JWTNodeWrapper:
                     elif isinstance(self._info_data['output'], str):
                         self._info_data['output'] = self._info_data['output'].splitlines()
                     from pyodx.types import TaskInfo
-                    return TaskInfo(self._info_data)
+                    try:
+                        return TaskInfo(self._info_data)
+                    except (KeyError, TypeError, ValueError) as e:
+                        # Fork (UX-52): an answer that cannot be read is an error answer, not a crash
+                        raise NodeServerError("ClusterODM task info could not be read ({}: {})".format(type(e).__name__, e))
 
                 def output(self, line=0):
                         # For console output, we need to make another request
