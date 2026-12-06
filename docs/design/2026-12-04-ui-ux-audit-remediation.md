@@ -1664,7 +1664,13 @@ Deviations and choices made while building Release 1:
   "start the design"). The keeper follows DYNAMO's: a valid user token mints its own
   successor with `POST /v3/tokens`, so ClusterODX can keep a token for each job until it ends
   and read Tapis's own reason (TIMEOUT) instead of guessing. The restart waits until WebODM
-  has read the failure, since a restart drops it. Not changed:
+  has read the failure, since a restart drops it.
+- **UX-52 deployed** 2026-12-06 16:33Z: PR #87 merged (3f34b035), `liveupdate` and `restart`
+  after a look-only check, with backups `~/backups/env-pre-ux52-20261206-1625` and
+  `webodm-pre-ux52-20261206-1625.dump`. No traceback after the restart. Will had restarted
+  task 45701b5d at about 16:31Z (Tapis job deb2911f, 4 nodes, 12 h), so the old failed entry
+  was no longer polled and the change to Failed was not seen on it; the new run is read
+  normally. ClusterODX is not restarted while that job runs. Not changed:
   failure advice does not read ClusterODX's "most likely reached its time limit" as a time
   limit, since it is a guess; with a usable token the task carries Tapis's own TIMEOUT text.
 - **Later, each needs a design:**
