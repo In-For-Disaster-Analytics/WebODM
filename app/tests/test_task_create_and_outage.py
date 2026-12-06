@@ -13,7 +13,7 @@ from pyodx.exceptions import NodeConnectionError, NodeServerError
 from app import pending_actions
 from app.models import Task
 from app.services import node_requests, tapis_jobs
-from app.tests.test_node_requests import NodeRequestTestCase, _info
+from app.tests.test_node_requests import NodeRequestTestCase, _info, _response
 from nodeodm import status_codes
 from nodeodm.models import ProcessingNode
 from nodeodm.node_requests import (CreateFailure, NodeAuthRefused, CREATE_CONNECTION, CREATE_REJECTED,
@@ -538,6 +538,32 @@ class SilentNodeTests(V2Case):
             failed_poll = NodeConnectionError('down')
             failed_poll.from_poll = True
             self.assertTrue(node_requests.log_poll_failure(task, failed_poll))
+
+
+class UnreadableAnswerTests(V2Case):
+    """UX-52: the answers ClusterODX gives for a task it failed itself, read through the real wrapper."""
+
+    FAILED = {'uuid': 'node-task-1', 'name': 'node-task-1', 'dateCreated': 1796565121431, 'progress': 0,
+              'processingTime': -1, 'output': [], 'tapisStatus': 'RUNNING', 'tapisStatusAt': 1796525881694,
+              'status': {'code': 30, 'errorMessage': 'Tapis job j-1 stopped answering for 60 minutes, so its worker was removed.'}}
+
+    def poll(self, task, answer):
+        with mock.patch('nodeodm.jwt_node_wrapper.requests.get', return_value=_response(answer)), \
+                mock.patch.object(ProcessingNode, 'get_task_tapis_job', return_value=None):
+            task.process()
+        return self.fresh(task)
+
+    def test_a_failed_answer_without_an_image_count_fails_the_task(self):
+        task = self.make_task()
+        cache.set(node_requests._unreachable_key(task), timezone.now().isoformat(), 3600)
+        task = self.poll(task, self.FAILED)
+        self.assertEqual((task.status, task.last_error), (status_codes.FAILED, self.FAILED['status']['errorMessage']))
+        self.assertIsNone(node_requests.unreachable_since(task))
+
+    def test_an_answer_that_cannot_be_read_holds_the_task(self):
+        task = self.poll(self.make_task(), {'uuid': 'node-task-1', 'name': 'node-task-1'})
+        self.assertEqual((task.status, task.last_error), (status_codes.RUNNING, None))
+        self.assertIsNotNone(node_requests.unreachable_since(task))
 
 
 class RefusedRestartTests(V2Case):

@@ -1638,7 +1638,33 @@ Deviations and choices made while building Release 1:
   The task is still held, never failed, while the node does not report (G4). One QA review
   of UX-51 (no blocker, three should-fix items, all fixed: the last three points above).
   Kept after review: CANCELED, not FAILED, for a cancel that meets a failed job, because the
-  owner asked to stop it and the error text stays in the task's message and console. Not changed:
+  owner asked to stop it and the error text stays in the task's message and console.
+- **UX-51 deployed** 2026-12-06 00:07Z: PR #86 merged (24191439), `liveupdate` and `restart`
+  after a look-only check (no active task, no migration), with backups
+  `~/backups/env-pre-ux51-20261205-2358` and `webodm-pre-ux51-20261205-2358.dump`. After the
+  restart: nodes 1 and 4 online, no traceback, the new notice in the served bundle. The stuck
+  task 45701b5d was already canceled when the deploy began, so the notice was not seen on it.
+  The user guide (`while-it-runs.md`, 788681c) and the DSO architecture page (2b2520b) were
+  updated.
+
+### 2026-12-06 · The failure ClusterODX wrote could not be read (UX-52)
+
+- **What happened.** Will restarted task 45701b5d with a 12-hour limit (Tapis job c8aa6a5f).
+  The worker went silent at 12:50Z, about 12 hours after the job started. At 13:52Z
+  ClusterODX's offline sweep (be19c23) failed the task as designed. Its answer for the failed
+  task has no `imagesCount`, which pyodx's `TaskInfo` requires, so every WebODM poll raised
+  `KeyError: 'imagesCount'` (a traceback every 5 s) and the task stayed running, with "Not
+  reporting since" from UX-51.
+- **Fixed in WebODM (Will: "yes do 1 now").** UX-52: the wrapper fills a missing `imagesCount`
+  with 0, and an answer it still cannot read is an error answer (held, polled once a minute,
+  logged once an hour) instead of a crash. ClusterODX keeps the failed task in memory for two
+  days, so after this deploy WebODM reads it and the task fails with ClusterODX's message.
+- **ClusterODX side, next restart:** the complete failed status, in the same restart as the
+  per-job token keeper (design `2026-12-06-tapis-job-token-keeper.md` in ClusterODX, Will:
+  "start the design"). The keeper follows DYNAMO's: a valid user token mints its own
+  successor with `POST /v3/tokens`, so ClusterODX can keep a token for each job until it ends
+  and read Tapis's own reason (TIMEOUT) instead of guessing. The restart waits until WebODM
+  has read the failure, since a restart drops it. Not changed:
   failure advice does not read ClusterODX's "most likely reached its time limit" as a time
   limit, since it is a guess; with a usable token the task carries Tapis's own TIMEOUT text.
 - **Later, each needs a design:**

@@ -113,6 +113,7 @@ Navigation (stable IDs):
 - [UX-49 — Theme-derived `--wo-*` token block in the base template](#ux-49)
 - [UX-50 — Theme admin: contrast warning on save](#ux-50)
 - [UX-51 — A node that stopped reporting on a task](#ux-51)
+- [UX-52 — A task info answer with no image count](#ux-52)
 
 <a id="auth-01"></a>
 
@@ -1971,6 +1972,30 @@ the workstream's issue on the fork.
 - **Upgrade checks:** Run `app.tests.test_task_create_and_outage` (`SilentNodeTests`),
   `app.tests.test_task_cancel_lifecycle`, `app.tests.test_task_tapis_fields`
   (`TestNodeSilentSince`) and the Jest `TaskNodeRequests.test.js`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-52"></a>
+
+### UX-52 — A task info answer with no image count
+
+- **State:** Present (2026-12-06, after a timed-out Lonestar6 job stayed "running" although
+  ClusterODX had failed its task).
+- **What it does:** The JWT node wrapper fills a missing `imagesCount` with 0, as it already
+  filled a missing `options` with `[]`, so the task info answer ClusterODX gives for a task it
+  failed itself is read and the task fails with ClusterODX's message. An info answer pyodx still
+  cannot read (a missing or wrong field) raises `NodeServerError` instead of a `KeyError`: with
+  `WO_TASK_LIFECYCLE_V2` on, the task is then held as for any error answer (UX-32, UX-51: polled
+  once a minute after 10 minutes, logged once an hour); with the flag off, an error answer fails
+  the task, as before.
+- **Why:** ClusterODX (fork be19c23) fails the tasks of a worker it removed with a minimal
+  status that has no `imagesCount`. pyodx's `TaskInfo` requires it, so every poll raised
+  `KeyError: 'imagesCount'` and logged a traceback every 5 s, and the task stayed running. The
+  ClusterODX side is fixed separately (its design `2026-12-06-tapis-job-token-keeper.md`).
+- **How:** Fork module `nodeodm/jwt_node_wrapper.py` (`_fetch_task_info`, `TaskWrapper.info`),
+  each change marked `Fork (UX-52)`. No upstream file changed.
+- **Source:** [nodeodm/jwt_node_wrapper.py](../../nodeodm/jwt_node_wrapper.py)
+- **Upgrade checks:** Run `nodeodm.test_jwt_node_wrapper` and
+  `app.tests.test_task_create_and_outage` (`UnreadableAnswerTests`).
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision

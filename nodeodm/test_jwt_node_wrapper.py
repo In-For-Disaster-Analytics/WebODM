@@ -40,6 +40,24 @@ class JWTNodeWrapperContractTests(unittest.TestCase):
         self.assertEqual(info.output, ['working'])
         self.assertEqual(info.images_count, 2)
 
+    @patch('nodeodm.jwt_node_wrapper.requests.get')
+    def test_an_answer_without_an_image_count_is_read(self, get):
+        # UX-52: the answer ClusterODX gives for a task it failed itself (production, 2026-12-06)
+        get.return_value = Mock(status_code=200, headers={'content-type': 'application/json'}, content=b'{}', json=lambda: {
+            'uuid': 'remote-id', 'name': 'remote-id', 'dateCreated': 1796565121431, 'progress': 0,
+            'processingTime': -1, 'status': {'code': 30, 'errorMessage': 'worker removed'},
+            'output': [], 'tapisStatus': 'RUNNING', 'tapisStatusAt': 1796525881694,
+        })
+        info = self.client.get_task('remote-id').info(0)
+        self.assertEqual((info.status.value, info.last_error, info.images_count, info.options), (30, 'worker removed', 0, []))
+
+    @patch('nodeodm.jwt_node_wrapper.requests.get')
+    def test_an_answer_that_cannot_be_read_is_a_server_error(self, get):
+        get.return_value = Mock(status_code=200, headers={'content-type': 'application/json'}, content=b'{}',
+                                json=lambda: {'uuid': 'remote-id', 'name': 'remote-id'})
+        with self.assertRaises(NodeServerError):
+            self.client.get_task('remote-id').info(0)
+
     @patch('nodeodm.jwt_node_wrapper.requests.post')
     def test_node_token_fallback_without_user_token(self, post):
         post.return_value = Mock(status_code=200, headers={'content-type': 'application/json'}, content=b'{}', json=lambda: {'uuid': 'remote-id'})
