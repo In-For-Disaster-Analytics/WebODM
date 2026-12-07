@@ -1588,8 +1588,8 @@ Deviations and choices made while building Release 1:
     settings and start", the "Add data" menu, the Downloads panel, version groups, the
     Sensors control).
   - Close #65 and #66 after the watch (2026-12-12) if nothing is stuck in "Cancel requested".
-  - Still owed by Will: a development-queue task with the flag on; the signed-in user guide
-    walk-through; a signed-in look at the changed screens.
+  - Still owed by Will: the signed-in user guide walk-through; a signed-in look at the changed
+    screens. The end-to-end run with the flag on is done (2026-12-07, below).
 
 ### 2026-12-05 · Release 3 issues
 
@@ -1708,6 +1708,12 @@ Deviations and choices made while building Release 1:
   `fork.css?v=r4` carries the new rules, and the built bundles carry the new wording and no
   longer the old. The user guide was published the same day with `mkdocs gh-deploy`; that also
   published the UX-51 section from 2026-12-06, which had been pushed but not published.
+- **End-to-end run with the flag on: done.** Will: "The whole last run worked as well"
+  (2026-12-07). Task 45701b5d, restarted 2026-12-06 about 16:31Z as Tapis job deb2911f (normal
+  queue, 4 nodes, 12 h), ran to completion with `WO_TASK_LIFECYCLE_V2` on, after UX-51 and
+  UX-52. This is the test plan's end-to-end check that was owed since 2026-12-05. The
+  development queue was asked for only because it is the quickest and cheapest; it is not
+  required.
 
 ## User feedback / decisions
 
