@@ -155,7 +155,8 @@ export const adviceFor = (key, { onLs6 = false, optionsDocsLink = '', queue = ''
       return {
         key,
         summary: _("The job was refused because of a problem with the compute allocation (the account that pays for node time)."),
-        step: _("Ask the owner of your allocation whether it is active and has hours left, or contact support."),
+        // Fork (UX-53, Will 2026-12-07): the DSO team, not the allocation's owner, is who to write to
+        step: interpolate(_("Contact %(email)s. The DSO team can check whether the allocation is active and has hours left, or talk with you about collaborating if you need one."), {email: SUPPORT_EMAIL}),
         links: [{href: ALLOCATIONS_URL, label: _("About TACC allocations")}]
       };
     case CLASS.DATASET:

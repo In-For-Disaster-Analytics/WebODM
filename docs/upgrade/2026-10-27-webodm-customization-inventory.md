@@ -2011,12 +2011,16 @@ the workstream's issue on the fork.
   "Sign in with TACC" and uses the same sign-in link and `redirect_after` as before. The page
   links the user guide, its Getting started and Getting help pages, and the support address;
   with no guide set, only the address. An examples section, with an image and a public map link
-  for each, appears only when `SIGN_IN_EXAMPLES` lists some (none yet). The view's "no sign-in
+  for each, appears when `SIGN_IN_EXAMPLES` lists some: two public tasks Will chose, with
+  640x360 crops of their orthophoto thumbnails committed in `app/static/app/img/sign-in/`, so
+  no thumbnail is rendered per visit. The view's "no sign-in
   client" and configuration errors are now shown, without a sign-in button; before, the page
   dropped them and showed a button with an empty client ID. Kept: an `error` parameter shown
   as escaped text, OAuth errors from the URL added as text only (SEC-1), and the single-user
   redirect. The page title is "Sign in". The HPC access page (UX-22) and the dashboard's
-  HPC access banner use the same wording for a user with no allocation.
+  HPC access banner use the same wording for a user with no allocation, and the failure advice
+  for an allocation problem (UX-03) sends people to the support address instead of the
+  allocation's owner.
 - **Why:** The page said only "Login with Tapis" and linked Tapis documentation, so a new
   visitor could not tell what WebODM does or what access it needs. Will, 2026-12-07: people
   without an allocation contact the DSO team about collaborating.
@@ -2027,11 +2031,12 @@ the workstream's issue on the fork.
   in `app/templatetags/fork_nav.py`. Fork view `app/views/tapis_auth.py` passes the title. Styles
   in `app/static/app/css/fork.css` (`.fork-signin*`); the `fork.css` link in `base.html` moves to
   `?v=r4` (UX-49's cache-busting rule). `HpcAccessStatus.jsx` and
-  `components/HpcAccessBanner.jsx`: the no-allocation text, marked `Fork (UX-53)`.
+  `components/HpcAccessBanner.jsx`: the no-allocation text; `classes/FailureAdvice.js`: the
+  allocation step; each marked `Fork (UX-53)`. Images: `app/static/app/img/sign-in/*.jpg`.
 - **Source:** [app/templates/app/registration/login.html](../../app/templates/app/registration/login.html), [app/fork_nav.py](../../app/fork_nav.py), [app/templatetags/fork_nav.py](../../app/templatetags/fork_nav.py), [app/views/tapis_auth.py](../../app/views/tapis_auth.py), [app/static/app/css/fork.css](../../app/static/app/css/fork.css), [app/static/app/js/HpcAccessStatus.jsx](../../app/static/app/js/HpcAccessStatus.jsx), [app/static/app/js/components/HpcAccessBanner.jsx](../../app/static/app/js/components/HpcAccessBanner.jsx)
 - **Upgrade checks:** Run `app.tests.test_sign_in_page`, `app.tests.test_tapis_login_redirect`
-  and `app.tests.test_theme_render`; Jest `HpcAccessStatus.test.jsx` and
-  `HpcAccessBanner.test.jsx`.
+  and `app.tests.test_theme_render`; Jest `HpcAccessStatus.test.jsx`,
+  `HpcAccessBanner.test.jsx` and `FailureAdvice.test.js`.
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision
@@ -2084,4 +2089,4 @@ the workstream's issue on the fork.
 - 2026-12-05: Added UX-41 to UX-45 and extended UX-06, UX-07 and UX-21 for map and 3D usability: keyboard layer panel and toggles, sidebar buttons in the 3D view, void-link buttons, one "Add data" menu, analysis toolbar, Downloads panel, scale bar, legend and snapshot contents (WS2.2).
 - 2026-12-05: Added UX-49 (Theme-derived `--wo-*` token block in `base.html`) and UX-50 (Theme admin contrast warning); `--fork-*` custom properties renamed to `--wo-*` (WS3.1 phase A).
 - 2026-12-05: UX-49 extended for WS3.1 phase B: Roboto body face, `?v=r3` cache-busting on the `fork.css` and Roboto links, `btn-danger` and `.theme-color-button-danger` on `--wo-danger`, `--wo-on-accent` button text, `btn-secondary` alias; Inter's OFL text added.
-- 2026-12-07: Added UX-53 (the sign-in page; the no-allocation wording on the HPC access page and banner); the `fork.css` link moves to `?v=r4`.
+- 2026-12-07: Added UX-53 (the sign-in page with two examples; the no-allocation wording on the HPC access page and banner; the allocation failure advice); the `fork.css` link moves to `?v=r4`.

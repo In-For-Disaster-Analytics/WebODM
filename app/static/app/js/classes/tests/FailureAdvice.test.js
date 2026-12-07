@@ -65,8 +65,14 @@ describe('FailureAdvice.adviceFor', () => {
     expect(a.step).toMatch(/more run time/);
     expect(a.step).toMatch(/normal queue/);
   });
-  it('sends allocation problems to the allocation owner', () => {
-    expect(adviceFor(CLASS.ALLOCATION).step).toMatch(/owner of your allocation/);
+  it('sends allocation problems to the DSO team, not to the allocation owner', () => {
+    const plain = global.interpolate;
+    global.interpolate = window.interpolate = (fmt, obj) => String(fmt).replace(/%\((\w+)\)s/g, (m, k) => (obj && obj[k] !== undefined ? obj[k] : m));
+    let step;
+    try { step = adviceFor(CLASS.ALLOCATION).step; } finally { global.interpolate = window.interpolate = plain; }
+    expect(step).toMatch(/dso@tacc\.utexas\.edu/);
+    expect(step).toMatch(/about collaborating/);
+    expect(step).not.toMatch(/owner/);
   });
   it('sends credentials to HPC access', () => {
     expect(adviceFor(CLASS.CREDENTIALS).step).toMatch(/HPC access/);

@@ -65,7 +65,7 @@
         <h2 id="fork-signin-examples-title">{% trans "Examples" %}</h2>
         <div class="row">
             {% for example in signin.examples %}
-            <div class="col-sm-4">
+            <div class="{% if signin.examples|length == 2 %}col-sm-6{% else %}col-sm-4{% endif %}">
                 <a class="fork-signin-example" href="{{ example.url }}">
                     <img src="{% static example.image %}" alt="" loading="lazy">
                     <span>{{ example.title }}</span>

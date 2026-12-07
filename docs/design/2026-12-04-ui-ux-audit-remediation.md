@@ -1694,9 +1694,13 @@ Deviations and choices made while building Release 1:
   and links to the guide, Getting started, Getting help and the support address. The
   "no sign-in client" error, which the page used to drop, is shown. SEC-1's text-only errors
   and the single-user redirect are kept.
-- **Examples: open.** The section is built but hidden until `SIGN_IN_EXAMPLES` lists public
-  tasks. Will picks them; each needs a small image made once and committed, so the page never
-  renders thumbnails per visit.
+- **Examples.** Will chose two public tasks "for now": C P Boner Road (fe1a55e1, project 6)
+  and Fire Training Grounds (ba955119, project 1). Each image is a 640x360 crop of the task's
+  orthophoto thumbnail, fetched once and committed, so the page never renders thumbnails per
+  visit. Each links to the task's public map.
+- **Failure advice too.** Asked whether the advice for an allocation failure ("Ask the owner
+  of your allocation whether it is active and has hours left") should point to the support
+  address instead, Will: "yes". It now does (`FailureAdvice.js`, UX-03).
 
 ## User feedback / decisions
 
@@ -1758,6 +1762,8 @@ Deviations and choices made while building Release 1:
   service, show how to get access, link the guide and help, and show example outputs.
 - 2026-12-07, Will, on the plan's "ask the allocation owner to add you": "don't do this. but
   they can contact dso@tacc.utexas.edu about collaborating."
+- 2026-12-07, Will: the allocation failure advice points to the support address: "yes";
+  examples: tasks fe1a55e1 and ba955119 "for now".
 
 ## Appendix A · Finding register
 

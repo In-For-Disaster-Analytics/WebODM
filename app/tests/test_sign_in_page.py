@@ -1,7 +1,9 @@
 """The sign-in page (fork, UX-53): what it says, where it links, and what it keeps from SEC-1."""
+import os
 import re
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import Client
 
@@ -80,6 +82,12 @@ class TestSignInPage(SignInPageCase):
         self.assertIn('href="/public/task/abc/map/"', body)
         self.assertIn('src="/static/app/img/sign-in/example.jpg"', body)
         self.assertIn('Example site', body)
+
+    def test_every_configured_example_has_its_image_and_a_public_map(self):
+        for example in fork_nav.SIGN_IN_EXAMPLES:
+            self.assertTrue(os.path.isfile(os.path.join(settings.BASE_DIR, 'app', 'static', example['image'])), example)
+            self.assertRegex(example['url'], r'^/public/task/[0-9a-f-]{36}/map/$')
+            self.assertTrue(example['title'])
 
     def test_a_signed_in_user_goes_to_the_dashboard(self):
         self.client.force_login(User.objects.get(username='testuser'))
