@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import '../css/HpcAccessBanner.scss';
 import HpcAccess from '../classes/HpcAccess';
 import { _ } from '../classes/gettext';
+import { SUPPORT_EMAIL } from '../classes/Support';
 
 /**
  * Tells a signed-in user whether their TACC account can run jobs on the HPC system
@@ -170,7 +171,8 @@ class HpcAccessBanner extends React.Component {
         return (
           <div className={classes + " alert alert-info alert-dismissible"}>
             <button type="button" className="close" title={_("Close")} onClick={this.handleDismiss}><span aria-hidden="true">&times;</span></button>
-            <i className="fa fa-info-circle"></i> {_("You need an active Lonestar6 allocation (for example BCS26030) before WebODM can set up HPC access for your account. Contact the allocation owner to be added.")}
+            {/* Fork (UX-53): the DSO team, not an allocation's owner, is who to write to */}
+            <i className="fa fa-info-circle"></i> {_("You need an active Lonestar6 allocation before WebODM can set up HPC access for your account.")} {_("If you don't have one, contact")} <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> {_("about collaborating.")}
           </div>
         );
       }

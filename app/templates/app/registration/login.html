@@ -1,63 +1,110 @@
-{% extends 'registration/registration_base.html' %}
-{% load i18n %}
-{% load settings %}
+{% extends 'base.html' %}
+{% load i18n static settings fork_nav %}
 
-{% block registration_content %}
-    <div class="text-center">
-        <h2>{% trans "Login with Tapis" %}</h2>
-        <p class="text-muted">{% trans "This WebODM instance uses Tapis authentication only" %}</p>
-        
-        {% if form.errors or request.GET.error %}
-        <div class="alert alert-warning">
-            {% if form.errors %}
-                <p><strong>{% trans "Authentication failed." %}</strong></p>
+{# Fork (UX-53): the sign-in page says what the service is, what someone needs before signing in, and where to get help. It has its own layout, so it extends base.html, not registration_base.html. #}
+{% block page-wrapper %}
+{% is_single_user_mode as autologin %}
+{% fork_sign_in as signin %}
+<main class="fork-signin">
+    <div class="fork-signin-intro">
+        <h1>{% trans "WebODM at TACC" %}</h1>
+        <p class="fork-signin-lead">{% trans "Turn drone photos into maps, elevation models and 3D models. Processing runs on TACC's Lonestar6 supercomputer." %}</p>
+
+        <div id="fork-signin-errors">
+            {% if error %}
+            <div class="alert alert-danger">{{ error }}</div>
             {% endif %}
-            {% if request.GET.error %}
-                <p><strong>{% trans "Error:" %}</strong> {{ request.GET.error }}</p>
+            {% if form.errors or request.GET.error %}
+            <div class="alert alert-warning">
+                {% if form.errors %}
+                    <p><strong>{% trans "Authentication failed." %}</strong></p>
+                {% endif %}
+                {% if request.GET.error %}
+                    <p><strong>{% trans "Error:" %}</strong> {{ request.GET.error }}</p>
+                {% endif %}
+            </div>
             {% endif %}
         </div>
-        {% endif %}
 
-        {% is_single_user_mode as autologin %}
-        
         {% if autologin %}
             <script>location.href='/dashboard/';</script>
-        {% else %}
-            <div class="login-options" style="margin-top: 30px;">
-                <a href="/api/oauth2/tapis/authorize/{{ default_tapis_client_id }}/?redirect_after={{ request.GET.next|default:'/dashboard/'|urlencode:'' }}"
-                   class="btn btn-primary btn-lg" style="padding: 15px 30px; font-size: 16px;">
-                    <i class="fa fa-sign-in" style="margin-right: 10px;"></i>
-                    {% trans "Login with Tapis" %}
-                </a>
-            </div>
-            
-            <div class="help-text" style="margin-top: 30px;">
-                <p class="text-muted">
-                    {% trans "Need help with Tapis authentication?" %} 
-                    <a href="https://tapis.readthedocs.io/en/latest/technical/authentication.html" target="_blank">
-                        {% trans "View Tapis documentation" %}
-                    </a>
-                </p>
-            </div>
+        {% elif default_tapis_client_id %}
+            <a href="/api/oauth2/tapis/authorize/{{ default_tapis_client_id }}/?redirect_after={{ request.GET.next|default:'/dashboard/'|urlencode:'' }}"
+               class="btn btn-primary btn-lg fork-signin-button">
+                <i class="fa fa-sign-in-alt" aria-hidden="true"></i> {% trans "Sign in with TACC" %}
+            </a>
+            <p class="fork-signin-note">{% trans "Uses your TACC account." %}</p>
         {% endif %}
     </div>
 
-    <script>
-    $(function() {
-        // Show any OAuth2 errors from URL parameters, as text only: the URL is
-        // attacker-controlled, so it must never be parsed as HTML.
-        var urlParams = new URLSearchParams(window.location.search);
-        var error = urlParams.get('oauth_error');
-        var errorDesc = urlParams.get('oauth_error_description');
+    <div class="row fork-signin-columns">
+        <section class="col-sm-6" aria-labelledby="fork-signin-outputs-title">
+            <h2 id="fork-signin-outputs-title">{% trans "What you get" %}</h2>
+            <ul class="list-unstyled fork-signin-outputs">
+                <li><i class="far fa-image" aria-hidden="true"></i> <span><strong>{% trans "Orthophoto" %}</strong>: {% trans "one map stitched from all your photos" %}</span></li>
+                <li><i class="fa fa-chart-area" aria-hidden="true"></i> <span><strong>{% trans "Elevation models" %}</strong>: {% trans "the surface (DSM) and the bare ground (DTM)" %}</span></li>
+                <li><i class="fab fa-connectdevelop" aria-hidden="true"></i> <span><strong>{% trans "Textured 3D model" %}</strong>: {% trans "explore the site in 3D" %}</span></li>
+                <li><i class="fa fa-pointcloud" aria-hidden="true"></i> <span><strong>{% trans "Point cloud" %}</strong>: {% trans "measure and export in standard formats" %}</span></li>
+            </ul>
+        </section>
 
-        if (error) {
-            var alertBox = $('<div class="alert alert-danger" style="margin-top: 20px;"></div>');
-            alertBox.append($('<strong></strong>').text('OAuth2 Error: '), document.createTextNode(error));
-            if (errorDesc) {
-                alertBox.append($('<br>'), $('<small></small>').text(errorDesc));
-            }
-            alertBox.insertAfter('h2');
+        <section class="col-sm-6" aria-labelledby="fork-signin-before-title">
+            <h2 id="fork-signin-before-title">{% trans "Before you sign in" %}</h2>
+            <ol class="fork-signin-steps">
+                <li><strong>{% trans "A TACC account." %}</strong> {% trans "No account yet?" %} <a target="_blank" rel="noopener" href="{{ signin.account_url }}">{% trans "Request one from TACC" %}</a>.</li>
+                <li><strong>{% trans "Time on Lonestar6." %}</strong> {% trans "Each run is charged to a Lonestar6 allocation. If you don't have one, contact" %} <a href="mailto:{{ signin.support_email }}">{{ signin.support_email }}</a> {% trans "about collaborating." %}</li>
+            </ol>
+            {% if signin.getting_started_url %}
+            <p><a target="_blank" rel="noopener" href="{{ signin.getting_started_url }}">{% trans "Getting started" %}</a> {% trans "walks you through your first run." %}</p>
+            {% endif %}
+        </section>
+    </div>
+
+    {% if signin.examples %}
+    <section class="fork-signin-examples" aria-labelledby="fork-signin-examples-title">
+        <h2 id="fork-signin-examples-title">{% trans "Examples" %}</h2>
+        <div class="row">
+            {% for example in signin.examples %}
+            <div class="{% if signin.examples|length == 2 %}col-sm-6{% else %}col-sm-4{% endif %}">
+                <a class="fork-signin-example" href="{{ example.url }}">
+                    <img src="{% static example.image %}" alt="" loading="lazy">
+                    <span>{{ example.title }}</span>
+                </a>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    <p class="fork-signin-help">
+        {% if signin.guide_url %}
+        <a target="_blank" rel="noopener" href="{{ signin.guide_url }}">{% trans "User guide" %}</a>
+        <span aria-hidden="true">·</span>
+        {% endif %}
+        {% if signin.getting_help_url %}
+        <a target="_blank" rel="noopener" href="{{ signin.getting_help_url }}">{% trans "Getting help" %}</a>
+        <span aria-hidden="true">·</span>
+        {% endif %}
+        <a href="mailto:{{ signin.support_email }}">{{ signin.support_email }}</a>
+    </p>
+</main>
+
+<script>
+$(function() {
+    // Show any OAuth2 errors from URL parameters, as text only: the URL is
+    // attacker-controlled, so it must never be parsed as HTML.
+    var urlParams = new URLSearchParams(window.location.search);
+    var error = urlParams.get('oauth_error');
+    var errorDesc = urlParams.get('oauth_error_description');
+
+    if (error) {
+        var alertBox = $('<div class="alert alert-danger"></div>');
+        alertBox.append($('<strong></strong>').text('OAuth2 Error: '), document.createTextNode(error));
+        if (errorDesc) {
+            alertBox.append($('<br>'), $('<small></small>').text(errorDesc));
         }
-    });
-    </script>
+        $('#fork-signin-errors').append(alertBox);
+    }
+});
+</script>
 {% endblock %}

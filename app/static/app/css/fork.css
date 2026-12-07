@@ -770,3 +770,90 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
 #potree_menu label.ui-button {
     color: #111;
 }
+
+/* UX-53 — the sign-in page (app/templates/app/registration/login.html) */
+.fork-signin {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: var(--wo-space-6) var(--wo-space-4) var(--wo-space-5);
+}
+.fork-signin h1 {
+    margin-top: 0;
+    font-size: 32px;
+}
+.fork-signin h2 {
+    margin-top: 0;
+    font-size: var(--wo-text-xl);
+}
+.fork-signin-intro {
+    margin-bottom: var(--wo-space-6);
+    text-align: center;
+}
+.fork-signin-lead {
+    max-width: 640px;
+    margin: 0 auto var(--wo-space-5);
+    font-size: var(--wo-text-xl);
+}
+#fork-signin-errors {
+    max-width: 640px;
+    margin: 0 auto;
+    text-align: left;
+}
+.fork-signin-button {
+    padding: var(--wo-space-3) 28px;
+}
+.fork-signin-button .fa {
+    margin-right: var(--wo-space-2);
+}
+.fork-signin-note {
+    margin-top: var(--wo-space-2);
+    color: var(--wo-muted);
+    font-size: var(--wo-text-sm);
+}
+.fork-signin-columns > section {
+    margin-bottom: var(--wo-space-5);
+}
+.fork-signin-outputs li {
+    display: flex;
+    margin-bottom: var(--wo-space-3);
+}
+.fork-signin-outputs li > i {
+    flex: none;
+    width: 20px;
+    margin: 3px var(--wo-space-3) 0 0;
+    color: var(--wo-link);
+    text-align: center;
+}
+.fork-signin-steps {
+    padding-left: 20px;
+}
+.fork-signin-steps li {
+    margin-bottom: var(--wo-space-2);
+}
+/* Links in running text need more than colour (axe: link-in-text-block) */
+.fork-signin-steps a {
+    text-decoration: underline;
+}
+.fork-signin-example {
+    display: block;
+    margin-bottom: var(--wo-space-4);
+    overflow: hidden;
+    border: 1px solid var(--wo-btn-default-border);
+    border-radius: 4px;
+}
+.fork-signin-example img {
+    display: block;
+    width: 100%;
+    height: 160px;
+    object-fit: cover;
+}
+.fork-signin-example span {
+    display: block;
+    padding: var(--wo-space-2) var(--wo-space-3);
+}
+.fork-signin-help {
+    margin-top: var(--wo-space-5);
+    padding-top: var(--wo-space-4);
+    border-top: 1px solid var(--wo-btn-default-border);
+    text-align: center;
+}

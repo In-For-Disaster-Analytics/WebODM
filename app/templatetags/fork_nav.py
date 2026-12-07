@@ -28,3 +28,9 @@ def fork_about():
         'source_url': fork_nav.FORK_SOURCE_URL,
         'guide_url': fork_nav.USER_GUIDE_URL,
     }
+
+
+@register.simple_tag
+def fork_sign_in():
+    # Fork (UX-53): the links and examples on the sign-in page.
+    return fork_nav.sign_in_page()

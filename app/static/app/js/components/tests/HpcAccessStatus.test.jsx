@@ -133,6 +133,10 @@ describe('<HpcAccessStatus />', () => {
     wrapper.update();
     expect(wrapper.html()).toMatch(/not on an active Lonestar6 allocation/);
     expect(wrapper.find('.hpc-access-setup').exists()).toBe(false);
+    // UX-53: both the allocation row and the setup note send people to the DSO team
+    expect(wrapper.find('a[href="mailto:dso@tacc.utexas.edu"]').length).toBe(2);
+    expect(wrapper.text()).toMatch(/about collaborating/);
+    expect(wrapper.text()).not.toMatch(/owner|BCS26030/);
   });
 
   it('marks a failed allocation lookup as could not check, and Retry looks again', () => {

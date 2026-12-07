@@ -28,6 +28,7 @@ def tapis_login_view(request):
             # they can access the login page
             if not request.user.is_authenticated:
                 return render(request, 'app/registration/login.html', {
+                    'title': _('Sign in'),
                     'default_tapis_client_id': default_client.client_id
                 })
             else:
@@ -36,11 +37,13 @@ def tapis_login_view(request):
         else:
             # No Tapis clients configured
             return render(request, 'app/registration/login.html', {
+                'title': _('Sign in'),
                 'error': _('No Tapis OAuth2 clients configured. Please contact your administrator.')
             })
     except Exception as e:
         logger.error(f"Error in tapis_login_view: {str(e)}")
         return render(request, 'app/registration/login.html', {
+            'title': _('Sign in'),
             'error': _('Configuration error. Please contact your administrator.')
         })
 

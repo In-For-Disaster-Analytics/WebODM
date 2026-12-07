@@ -1664,7 +1664,13 @@ Deviations and choices made while building Release 1:
   "start the design"). The keeper follows DYNAMO's: a valid user token mints its own
   successor with `POST /v3/tokens`, so ClusterODX can keep a token for each job until it ends
   and read Tapis's own reason (TIMEOUT) instead of guessing. The restart waits until WebODM
-  has read the failure, since a restart drops it. Not changed:
+  has read the failure, since a restart drops it.
+- **UX-52 deployed** 2026-12-06 16:33Z: PR #87 merged (3f34b035), `liveupdate` and `restart`
+  after a look-only check, with backups `~/backups/env-pre-ux52-20261206-1625` and
+  `webodm-pre-ux52-20261206-1625.dump`. No traceback after the restart. Will had restarted
+  task 45701b5d at about 16:31Z (Tapis job deb2911f, 4 nodes, 12 h), so the old failed entry
+  was no longer polled and the change to Failed was not seen on it; the new run is read
+  normally. ClusterODX is not restarted while that job runs. Not changed:
   failure advice does not read ClusterODX's "most likely reached its time limit" as a time
   limit, since it is a guess; with a usable token the task carries Tapis's own TIMEOUT text.
 - **Later, each needs a design:**
@@ -1673,6 +1679,28 @@ Deviations and choices made while building Release 1:
     ending itself needs no token;
   - the token problem behind both: the owner's token expires before long jobs end, so nobody
     can read or cancel the job (service identity or refreshed tokens).
+
+### 2026-12-07 · The sign-in page (UX-53)
+
+- **Asked.** Will: "we need to improve the landing page". He chose the sign-in page, with four
+  goals: explain the service, show how to get access, link the guide and help, and show example
+  outputs. The plan (a mock-up and six points) was presented; Will changed one line of it.
+- **Will's change.** The plan's access step said to ask the owner of the default allocation to
+  be added. Will: "don't do this. but they can contact dso@tacc.utexas.edu about
+  collaborating." The same advice was on the HPC access page and the dashboard banner, so it
+  changes there too, and in the user guide.
+- **Built.** UX-53: "WebODM at TACC", the four outputs, "Before you sign in" (a TACC account;
+  time on Lonestar6, or contact the support address about collaborating), "Sign in with TACC",
+  and links to the guide, Getting started, Getting help and the support address. The
+  "no sign-in client" error, which the page used to drop, is shown. SEC-1's text-only errors
+  and the single-user redirect are kept.
+- **Examples.** Will chose two public tasks "for now": C P Boner Road (fe1a55e1, project 6)
+  and Fire Training Grounds (ba955119, project 1). Each image is a 640x360 crop of the task's
+  orthophoto thumbnail, fetched once and committed, so the page never renders thumbnails per
+  visit. Each links to the task's public map.
+- **Failure advice too.** Asked whether the advice for an allocation failure ("Ask the owner
+  of your allocation whether it is active and has hours left") should point to the support
+  address instead, Will: "yes". It now does (`FailureAdvice.js`, UX-03).
 
 ## User feedback / decisions
 
@@ -1730,6 +1758,12 @@ Deviations and choices made while building Release 1:
     links inside tinted boxes TACC's main blue #003399; the production Theme's link colour
     becomes #3D6ACC in the Release 2 window; Release 3's theme work matches TACC's portals:
     "do it".
+- 2026-12-07, Will: "we need to improve the landing page": the sign-in page, to explain the
+  service, show how to get access, link the guide and help, and show example outputs.
+- 2026-12-07, Will, on the plan's "ask the allocation owner to add you": "don't do this. but
+  they can contact dso@tacc.utexas.edu about collaborating."
+- 2026-12-07, Will: the allocation failure advice points to the support address: "yes";
+  examples: tasks fe1a55e1 and ba955119 "for now".
 
 ## Appendix A · Finding register
 
