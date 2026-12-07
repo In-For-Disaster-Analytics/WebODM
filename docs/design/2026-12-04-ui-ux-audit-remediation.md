@@ -1701,6 +1701,13 @@ Deviations and choices made while building Release 1:
 - **Failure advice too.** Asked whether the advice for an allocation failure ("Ask the owner
   of your allocation whether it is active and has hours left") should point to the support
   address instead, Will: "yes". It now does (`FailureAdvice.js`, UX-03).
+- **UX-53 deployed** 2026-12-07 14:04Z (Will: "push and deploy"): PR #88 merged (4e4c7b7d),
+  `liveupdate` and `restart` after a look-only check (no active tasks), with backups
+  `~/backups/env-pre-ux53-20261207-1355` and `webodm-pre-ux53-20261207-1355.dump`. No traceback
+  after the restart. The live sign-in page shows the new content, both examples load,
+  `fork.css?v=r4` carries the new rules, and the built bundles carry the new wording and no
+  longer the old. The user guide was published the same day with `mkdocs gh-deploy`; that also
+  published the UX-51 section from 2026-12-06, which had been pushed but not published.
 
 ## User feedback / decisions
 
