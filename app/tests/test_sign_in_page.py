@@ -72,22 +72,47 @@ class TestSignInPage(SignInPageCase):
         with mock.patch.object(fork_nav, 'SIGN_IN_EXAMPLES', ()):
             body = self.page()
         self.assertNotIn('fork-signin-examples', body)
+        self.assertNotIn('fork-signin-viewer', body)
 
-    def test_shows_each_example_with_its_public_map(self):
+    def test_shows_each_example_with_its_viewer(self):
         examples = ({'title': 'Example site', 'image': 'app/img/sign-in/example.jpg',
-                     'url': '/public/task/abc/map/'},)
+                     'url': '/public/task/abc/3d/', 'embed': '/public/task/abc/iframe/3d/',
+                     'label': 'Explore in 3D'},)
         with mock.patch.object(fork_nav, 'SIGN_IN_EXAMPLES', examples):
             body = self.page()
         self.assertIn('fork-signin-examples', body)
-        self.assertIn('href="/public/task/abc/map/"', body)
+        # Without JavaScript the card is a plain link to the full page (UX-54)
+        self.assertIn('href="/public/task/abc/3d/" data-embed="/public/task/abc/iframe/3d/"', body)
         self.assertIn('src="/static/app/img/sign-in/example.jpg"', body)
         self.assertIn('Example site', body)
+        self.assertIn('Explore in 3D', body)
+        self.assertIn('fa-cube', body)
+        self.assertIn('id="fork-signin-viewer"', body)
+        self.assertIn('Open full page', body)
 
-    def test_every_configured_example_has_its_image_and_a_public_map(self):
+    def test_every_configured_example_has_its_image_page_and_viewer(self):
         for example in fork_nav.SIGN_IN_EXAMPLES:
             self.assertTrue(os.path.isfile(os.path.join(settings.BASE_DIR, 'app', 'static', example['image'])), example)
-            self.assertRegex(example['url'], r'^/public/task/[0-9a-f-]{36}/map/$')
+            page = re.match(r'^/public/task/([0-9a-f-]{36})/(map|3d)/$', example['url'])
+            self.assertIsNotNone(page, example)
+            # The dialog shows the same task and view as the full page
+            self.assertEqual(example['embed'], '/public/task/{}/iframe/{}/'.format(*page.groups()))
             self.assertTrue(example['title'])
+            self.assertTrue(example['label'])
+
+    def test_the_viewer_script_opens_only_public_task_pages_and_unloads_on_close(self):
+        body = self.page()
+        script = re.search(r"<script>.*?// Fork \(UX-54\).*?</script>", body, re.S)
+        self.assertIsNotNone(script)
+        script = script.group(0)
+        self.assertIn(r"var embedPattern = /^\/public\/task\/[0-9a-f-]+\/iframe\/(map|3d)\/$/;", script)
+        self.assertIn(r"var pagePattern = /^\/public\/task\/[0-9a-f-]+\/(map|3d)\/$/;", script)
+        self.assertIn("if (!embedPattern.test(embed) || !pagePattern.test(page)) return;", script)
+        hidden = script[script.index("$viewer.on('hidden.bs.modal'"):]
+        self.assertIn('$frame.empty();', hidden)
+        self.assertIn('trigger.focus();', hidden)
+        for unsafe in ('.html(', 'innerHTML'):
+            self.assertNotIn(unsafe, script)
 
     def test_a_signed_in_user_goes_to_the_dashboard(self):
         self.client.force_login(User.objects.get(username='testuser'))

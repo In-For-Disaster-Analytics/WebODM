@@ -1715,6 +1715,39 @@ Deviations and choices made while building Release 1:
   development queue was asked for only because it is the quickest and cheapest; it is not
   required.
 
+### 2026-12-07 · Sign-in examples open their viewer (UX-54)
+
+- **Asked.** Will: "make the Fire Training Grounds the 3d rendering. Can we make the two
+  examples interactive on the landing page?" The options were viewers that load with the
+  page, or a dialog that opens a viewer on click. The recommendation was the dialog: the
+  sign-in page stays light, a phone visitor loads no point cloud they did not ask for, and
+  without JavaScript each card is still a link to the full page. Will: "i like your
+  recommendation."
+- **Built.** UX-54. Each card shows a still, the title and "Explore the map" or "Explore in
+  3D". A click opens a dialog with the task's public iframe page, an "Open full page" link and
+  Close. The iframe is created on the click and removed when the dialog closes; focus goes
+  back to the card. The script opens only `/public/task/<id>/iframe/(map|3d)/` pages, and a
+  click with a modifier key still opens the full page. Fire Training Grounds now opens its 3D
+  view; its still is a screenshot of that view. It has a point cloud only, so the viewer
+  shows "Textured model: not produced".
+- **Checked.** Backend `test_sign_in_page`, `test_theme_render` and
+  `test_tapis_login_redirect` (31) pass; the full suite (860) fails the same 58 tests, by
+  name, as on the UX-53 branch (the password-login tests; sign-in is Tapis-only). In Chrome (desktop and phone sizes), the local stack's
+  sign-in page was opened at the production address, with only the changed files served
+  locally, so each dialog loaded production's public viewer as it will after the deploy. Both
+  viewers loaded: the map with its orthophoto, the 3D view with the whole point cloud. Escape
+  and Close remove the viewer and return focus to the card. axe reports no violations with
+  the dialog closed or open (the viewer's own page excluded). A Cmd-click opens the full page
+  in a new tab, and without JavaScript the card goes to the full page.
+- **Found, and fixed outside this repo: 429s on a first 3D load.** The 3D viewer loads its
+  point cloud as many small files under `/api/.../assets/`. In the first runs here, a first
+  load got a few 429 answers from the host in front of WebODM (4 in each run), and the page
+  logged an error for each; the cloud still looked whole. This was already the case on the
+  public 3D page and for signed-in users. A host change on 2026-12-07 (Will's decision,
+  outside this repo) removed them: afterwards the public 3D page and the dialog's
+  `/iframe/3d/` page each loaded the point cloud with no 429. One asset, missing on that
+  task, answers 404 as before.
+
 ## User feedback / decisions
 
 - 2026-12-04, Will: "I think we should build a plan to fix your audit."
@@ -1777,6 +1810,9 @@ Deviations and choices made while building Release 1:
   they can contact dso@tacc.utexas.edu about collaborating."
 - 2026-12-07, Will: the allocation failure advice points to the support address: "yes";
   examples: tasks fe1a55e1 and ba955119 "for now".
+- 2026-12-07, Will: "make the Fire Training Grounds the 3d rendering. Can we make the two
+  examples interactive on the landing page?"; on the click-to-open dialog: "i like your
+  recommendation."
 
 ## Appendix A · Finding register
 

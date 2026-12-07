@@ -22,16 +22,25 @@ FORK_SOURCE_URL = 'https://github.com/In-For-Disaster-Analytics/WebODM'
 # Where people without a TACC account request one (sign-in page, UX-53).
 TACC_ACCOUNT_URL = 'https://accounts.tacc.utexas.edu/register'
 
-# Example results on the sign-in page (UX-53): public tasks only, since anyone can open them.
-# Each entry is {'title': ..., 'image': <static path, e.g. 'app/img/sign-in/site.jpg'>,
-# 'url': <the task's public map>}. Empty: the page has no examples section. The images are
-# 640x360 crops of each task's orthophoto thumbnail, made once and committed, so the page
-# never renders a thumbnail per visit. Tasks Will chose on 2026-12-07.
+# Example results on the sign-in page (UX-53, UX-54): public tasks only, since anyone can
+# open them. Each entry is
+#   {'title': ..., 'image': <static path, e.g. 'app/img/sign-in/site.jpg'>,
+#    'url': <the task's public map or 3D page>, 'embed': <the same view's iframe page>,
+#    'label': <what the card offers, e.g. 'Explore the map'>}.
+# A click opens 'embed' in a dialog on the sign-in page; without JavaScript the card goes to
+# 'url'. Empty: the page has no examples section. The images are 640x360 stills, made once
+# and committed, so the page never renders one per visit: an orthophoto thumbnail crop for a
+# map, a screenshot of the 3D view for a 3D example. Tasks Will chose on 2026-12-07; Fire
+# Training Grounds shows its 3D view (Will, 2026-12-07).
 SIGN_IN_EXAMPLES = (
     {'title': 'C P Boner Road', 'image': 'app/img/sign-in/cp-boner-road.jpg',
-     'url': '/public/task/fe1a55e1-fe4b-417a-98fc-94d11cff2fde/map/'},
-    {'title': 'Fire Training Grounds', 'image': 'app/img/sign-in/fire-training-grounds.jpg',
-     'url': '/public/task/ba955119-eafc-4627-bba6-a91bb0bfa5a2/map/'},
+     'url': '/public/task/fe1a55e1-fe4b-417a-98fc-94d11cff2fde/map/',
+     'embed': '/public/task/fe1a55e1-fe4b-417a-98fc-94d11cff2fde/iframe/map/',
+     'label': 'Explore the map'},
+    {'title': 'Fire Training Grounds', 'image': 'app/img/sign-in/fire-training-grounds-3d.jpg',
+     'url': '/public/task/ba955119-eafc-4627-bba6-a91bb0bfa5a2/3d/',
+     'embed': '/public/task/ba955119-eafc-4627-bba6-a91bb0bfa5a2/iframe/3d/',
+     'label': 'Explore in 3D'},
 )
 
 # Plugins whose pages only superusers may open. Their menu entry is hidden from everyone

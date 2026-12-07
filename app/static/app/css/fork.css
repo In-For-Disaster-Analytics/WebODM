@@ -847,9 +847,37 @@ a.dropdown-toggle:focus-visible, .open > a:focus-visible, .dropdown-toggle:focus
     height: 160px;
     object-fit: cover;
 }
-.fork-signin-example span {
+.fork-signin-example-text {
     display: block;
     padding: var(--wo-space-2) var(--wo-space-3);
+}
+.fork-signin-example-label {
+    display: block;
+    font-size: var(--wo-text-sm);
+}
+.fork-signin-example-label .fa {
+    margin-right: var(--wo-space-1);
+}
+/* UX-54 — an example's public viewer in a dialog */
+@media (min-width: 768px) {
+    .fork-signin-viewer .modal-dialog {
+        width: calc(100% - 2 * var(--wo-space-5));
+        max-width: 1200px;
+    }
+}
+.fork-signin-viewer .modal-title {
+    font-size: var(--wo-text-xl);
+}
+.fork-signin-viewer-frame {
+    height: 70vh;
+    min-height: 320px;
+    padding: 0;
+}
+.fork-signin-viewer-frame iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
 }
 .fork-signin-help {
     margin-top: var(--wo-space-5);
