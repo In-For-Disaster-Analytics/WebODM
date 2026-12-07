@@ -115,6 +115,7 @@ Navigation (stable IDs):
 - [UX-51 — A node that stopped reporting on a task](#ux-51)
 - [UX-52 — A task info answer with no image count](#ux-52)
 - [UX-53 — The sign-in page](#ux-53)
+- [UX-54 — Sign-in examples open their viewer in a dialog](#ux-54)
 
 <a id="auth-01"></a>
 
@@ -2013,7 +2014,8 @@ the workstream's issue on the fork.
   with no guide set, only the address. An examples section, with an image and a public map link
   for each, appears when `SIGN_IN_EXAMPLES` lists some: two public tasks Will chose, with
   640x360 crops of their orthophoto thumbnails committed in `app/static/app/img/sign-in/`, so
-  no thumbnail is rendered per visit. The view's "no sign-in
+  no thumbnail is rendered per visit. UX-54 changes the examples: each opens its viewer in a
+  dialog, and Fire Training Grounds shows its 3D view. The view's "no sign-in
   client" and configuration errors are now shown, without a sign-in button; before, the page
   dropped them and showed a button with an empty client ID. Kept: an `error` parameter shown
   as escaped text, OAuth errors from the URL added as text only (SEC-1), and the single-user
@@ -2037,6 +2039,40 @@ the workstream's issue on the fork.
 - **Upgrade checks:** Run `app.tests.test_sign_in_page`, `app.tests.test_tapis_login_redirect`
   and `app.tests.test_theme_render`; Jest `HpcAccessStatus.test.jsx`,
   `HpcAccessBanner.test.jsx` and `FailureAdvice.test.js`.
+- **Upgrade disposition:** Unreviewed.
+
+<a id="ux-54"></a>
+
+### UX-54 — Sign-in examples open their viewer in a dialog
+
+- **State:** Present (2026-12-07).
+- **What it does:** Each example on the sign-in page opens the task's public viewer in a
+  dialog on the page: C P Boner Road its map, Fire Training Grounds its 3D view. The card
+  shows a still, the title and what it offers ("Explore the map", "Explore in 3D"). The
+  dialog holds the viewer's iframe page (`/public/task/<id>/iframe/map/` or `.../iframe/3d/`)
+  with an "Open full page" link and a Close button. The iframe is created on the click and
+  removed when the dialog closes, so the sign-in page loads no viewer until someone asks for
+  one. Focus goes back to the card on close. The script opens only this site's public task
+  pages; any other `data-embed` or `href` is left to the plain link. A click with a modifier
+  key, and any click without JavaScript, goes to the full public page as before. The Fire
+  Training Grounds still is a 640x360 screenshot of its 3D view; the unused orthophoto still
+  is removed.
+- **Why:** Will, 2026-12-07: "make the Fire Training Grounds the 3d rendering. Can we make
+  the two examples interactive on the landing page?"; he chose a dialog opened on click over
+  viewers that load with the page.
+- **How:** `SIGN_IN_EXAMPLES` in `app/fork_nav.py` gains `embed` (the iframe page) and `label`
+  for each entry; `url` may be the public map or 3D page. Fork template
+  `app/templates/app/registration/login.html`: the cards carry `data-embed`, `data-title` and
+  `data-label`; a Bootstrap 3 modal `#fork-signin-viewer`; a script marked `Fork (UX-54)`,
+  rendered only when there are examples. Styles in `app/static/app/css/fork.css`
+  (`.fork-signin-example-*`, `.fork-signin-viewer*`); the `fork.css` link in `base.html` moves
+  to `?v=r5`. Image `app/static/app/img/sign-in/fire-training-grounds-3d.jpg`. The public
+  iframe pages are upstream's and unchanged; they are served with `X-Frame-Options:
+  SAMEORIGIN`, which allows this same-site dialog.
+- **Source:** [app/templates/app/registration/login.html](../../app/templates/app/registration/login.html), [app/fork_nav.py](../../app/fork_nav.py), [app/static/app/css/fork.css](../../app/static/app/css/fork.css)
+- **Upgrade checks:** Run `app.tests.test_sign_in_page` and `app.tests.test_theme_render`.
+  Then, signed out, open each example, check that its viewer loads in the dialog, close it,
+  and check that the viewer's iframe is gone.
 - **Upgrade disposition:** Unreviewed.
 
 ## Items requiring an explicit decision
@@ -2090,3 +2126,4 @@ the workstream's issue on the fork.
 - 2026-12-05: Added UX-49 (Theme-derived `--wo-*` token block in `base.html`) and UX-50 (Theme admin contrast warning); `--fork-*` custom properties renamed to `--wo-*` (WS3.1 phase A).
 - 2026-12-05: UX-49 extended for WS3.1 phase B: Roboto body face, `?v=r3` cache-busting on the `fork.css` and Roboto links, `btn-danger` and `.theme-color-button-danger` on `--wo-danger`, `--wo-on-accent` button text, `btn-secondary` alias; Inter's OFL text added.
 - 2026-12-07: Added UX-53 (the sign-in page with two examples; the no-allocation wording on the HPC access page and banner; the allocation failure advice); the `fork.css` link moves to `?v=r4`.
+- 2026-12-07: Added UX-54 (each sign-in example opens its viewer in a dialog; Fire Training Grounds shows its 3D view); the `fork.css` link moves to `?v=r5`.

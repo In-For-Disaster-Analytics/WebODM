@@ -33,7 +33,7 @@ class TestThemeTokenRender(BootTestCase):
         body = render_to_string('500.html')
         self.assertRegex(body, r'<link rel="preload" href="[^"]*Roboto-normal-400-latin\.woff2\?v=r3" as="font"')
         self.assertRegex(body, r'href="[^"]*fonts/Roboto\.css\?v=r3"')
-        self.assertRegex(body, r'href="[^"]*css/fork\.css\?v=r4"')
+        self.assertRegex(body, r'href="[^"]*css/fork\.css\?v=r5"')
 
     def test_the_login_page_has_the_block(self):
         request = RequestFactory().get('/login/')

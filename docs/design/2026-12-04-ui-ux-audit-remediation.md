@@ -1588,8 +1588,8 @@ Deviations and choices made while building Release 1:
     settings and start", the "Add data" menu, the Downloads panel, version groups, the
     Sensors control).
   - Close #65 and #66 after the watch (2026-12-12) if nothing is stuck in "Cancel requested".
-  - Still owed by Will: a development-queue task with the flag on; the signed-in user guide
-    walk-through; a signed-in look at the changed screens.
+  - Still owed by Will: the signed-in user guide walk-through; a signed-in look at the changed
+    screens. The end-to-end run with the flag on is done (2026-12-07, below).
 
 ### 2026-12-05 · Release 3 issues
 
@@ -1701,6 +1701,52 @@ Deviations and choices made while building Release 1:
 - **Failure advice too.** Asked whether the advice for an allocation failure ("Ask the owner
   of your allocation whether it is active and has hours left") should point to the support
   address instead, Will: "yes". It now does (`FailureAdvice.js`, UX-03).
+- **UX-53 deployed** 2026-12-07 14:04Z (Will: "push and deploy"): PR #88 merged (4e4c7b7d),
+  `liveupdate` and `restart` after a look-only check (no active tasks), with backups
+  `~/backups/env-pre-ux53-20261207-1355` and `webodm-pre-ux53-20261207-1355.dump`. No traceback
+  after the restart. The live sign-in page shows the new content, both examples load,
+  `fork.css?v=r4` carries the new rules, and the built bundles carry the new wording and no
+  longer the old. The user guide was published the same day with `mkdocs gh-deploy`; that also
+  published the UX-51 section from 2026-12-06, which had been pushed but not published.
+- **End-to-end run with the flag on: done.** Will: "The whole last run worked as well"
+  (2026-12-07). Task 45701b5d, restarted 2026-12-06 about 16:31Z as Tapis job deb2911f (normal
+  queue, 4 nodes, 12 h), ran to completion with `WO_TASK_LIFECYCLE_V2` on, after UX-51 and
+  UX-52. This is the test plan's end-to-end check that was owed since 2026-12-05. The
+  development queue was asked for only because it is the quickest and cheapest; it is not
+  required.
+
+### 2026-12-07 · Sign-in examples open their viewer (UX-54)
+
+- **Asked.** Will: "make the Fire Training Grounds the 3d rendering. Can we make the two
+  examples interactive on the landing page?" The options were viewers that load with the
+  page, or a dialog that opens a viewer on click. The recommendation was the dialog: the
+  sign-in page stays light, a phone visitor loads no point cloud they did not ask for, and
+  without JavaScript each card is still a link to the full page. Will: "i like your
+  recommendation."
+- **Built.** UX-54. Each card shows a still, the title and "Explore the map" or "Explore in
+  3D". A click opens a dialog with the task's public iframe page, an "Open full page" link and
+  Close. The iframe is created on the click and removed when the dialog closes; focus goes
+  back to the card. The script opens only `/public/task/<id>/iframe/(map|3d)/` pages, and a
+  click with a modifier key still opens the full page. Fire Training Grounds now opens its 3D
+  view; its still is a screenshot of that view. It has a point cloud only, so the viewer
+  shows "Textured model: not produced".
+- **Checked.** Backend `test_sign_in_page`, `test_theme_render` and
+  `test_tapis_login_redirect` (31) pass; the full suite (860) fails the same 58 tests, by
+  name, as on the UX-53 branch (the password-login tests; sign-in is Tapis-only). In Chrome (desktop and phone sizes), the local stack's
+  sign-in page was opened at the production address, with only the changed files served
+  locally, so each dialog loaded production's public viewer as it will after the deploy. Both
+  viewers loaded: the map with its orthophoto, the 3D view with the whole point cloud. Escape
+  and Close remove the viewer and return focus to the card. axe reports no violations with
+  the dialog closed or open (the viewer's own page excluded). A Cmd-click opens the full page
+  in a new tab, and without JavaScript the card goes to the full page.
+- **Found, and fixed outside this repo: 429s on a first 3D load.** The 3D viewer loads its
+  point cloud as many small files under `/api/.../assets/`. In the first runs here, a first
+  load got a few 429 answers from the host in front of WebODM (4 in each run), and the page
+  logged an error for each; the cloud still looked whole. This was already the case on the
+  public 3D page and for signed-in users. A host change on 2026-12-07 (Will's decision,
+  outside this repo) removed them: afterwards the public 3D page and the dialog's
+  `/iframe/3d/` page each loaded the point cloud with no 429. One asset, missing on that
+  task, answers 404 as before.
 
 ## User feedback / decisions
 
@@ -1764,6 +1810,9 @@ Deviations and choices made while building Release 1:
   they can contact dso@tacc.utexas.edu about collaborating."
 - 2026-12-07, Will: the allocation failure advice points to the support address: "yes";
   examples: tasks fe1a55e1 and ba955119 "for now".
+- 2026-12-07, Will: "make the Fire Training Grounds the 3d rendering. Can we make the two
+  examples interactive on the landing page?"; on the click-to-open dialog: "i like your
+  recommendation."
 
 ## Appendix A · Finding register
 

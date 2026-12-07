@@ -66,14 +66,34 @@
         <div class="row">
             {% for example in signin.examples %}
             <div class="{% if signin.examples|length == 2 %}col-sm-6{% else %}col-sm-4{% endif %}">
-                <a class="fork-signin-example" href="{{ example.url }}">
+                {# UX-54: a click opens example.embed in the dialog below; without JavaScript the card goes to the full page. #}
+                <a class="fork-signin-example" href="{{ example.url }}" data-embed="{{ example.embed }}" data-title="{{ example.title }}" data-label="{{ example.label }}">
                     <img src="{% static example.image %}" alt="" loading="lazy">
-                    <span>{{ example.title }}</span>
+                    <span class="fork-signin-example-text">
+                        <strong>{{ example.title }}</strong>
+                        <span class="fork-signin-example-label"><i class="fa {% if '/iframe/3d/' in example.embed %}fa-cube{% else %}fa-map{% endif %}" aria-hidden="true"></i> {{ example.label }}</span>
+                    </span>
                 </a>
             </div>
             {% endfor %}
         </div>
     </section>
+
+    <div class="modal fade fork-signin-viewer" id="fork-signin-viewer" tabindex="-1" role="dialog" aria-labelledby="fork-signin-viewer-title">
+        <div class="modal-dialog" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <button type="button" class="close" data-dismiss="modal" aria-label="{% trans 'Close' %}"><span aria-hidden="true">&times;</span></button>
+                    <h2 class="modal-title" id="fork-signin-viewer-title"></h2>
+                </div>
+                <div class="modal-body fork-signin-viewer-frame"></div>
+                <div class="modal-footer">
+                    <a class="btn btn-default" id="fork-signin-viewer-full">{% trans "Open full page" %}</a>
+                    <button type="button" class="btn btn-primary" data-dismiss="modal">{% trans "Close" %}</button>
+                </div>
+            </div>
+        </div>
+    </div>
     {% endif %}
 
     <p class="fork-signin-help">
@@ -106,5 +126,48 @@ $(function() {
         $('#fork-signin-errors').append(alertBox);
     }
 });
+{% if signin.examples %}
+
+$(function() {
+    // Fork (UX-54): an example opens its public viewer in a dialog. The viewer loads only
+    // when asked for and is removed when the dialog closes. Only this site's public task
+    // pages are opened; anything else is left to the plain link.
+    var $viewer = $('#fork-signin-viewer');
+    if (!$viewer.length || !$.fn.modal) return;
+    var embedPattern = /^\/public\/task\/[0-9a-f-]+\/iframe\/(map|3d)\/$/;
+    var pagePattern = /^\/public\/task\/[0-9a-f-]+\/(map|3d)\/$/;
+    var $frame = $viewer.find('.fork-signin-viewer-frame');
+    var trigger = null;
+
+    $('.fork-signin-example[data-embed]').attr('aria-haspopup', 'dialog').on('click', function(e) {
+        // A modified click still opens the full page, e.g. in a new tab.
+        if (e.which > 1 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        var $card = $(this);
+        var embed = $card.attr('data-embed');
+        var page = $card.attr('href');
+        if (!embedPattern.test(embed) || !pagePattern.test(page)) return;
+        e.preventDefault();
+
+        trigger = this;
+        var title = $card.attr('data-title');
+        $('#fork-signin-viewer-title').text(title);
+        $('#fork-signin-viewer-full').attr('href', page);
+        var iframe = document.createElement('iframe');
+        iframe.src = embed;
+        iframe.title = title + ': ' + $card.attr('data-label');
+        iframe.setAttribute('allowfullscreen', '');
+        $frame.empty().append(iframe);
+        $viewer.modal('show');
+    });
+
+    $viewer.on('hidden.bs.modal', function() {
+        $frame.empty();
+        if (trigger) {
+            trigger.focus();
+            trigger = null;
+        }
+    });
+});
+{% endif %}
 </script>
 {% endblock %}
