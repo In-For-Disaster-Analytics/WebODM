@@ -1680,6 +1680,24 @@ Deviations and choices made while building Release 1:
   - the token problem behind both: the owner's token expires before long jobs end, so nobody
     can read or cancel the job (service identity or refreshed tokens).
 
+### 2026-12-07 · The sign-in page (UX-53)
+
+- **Asked.** Will: "we need to improve the landing page". He chose the sign-in page, with four
+  goals: explain the service, show how to get access, link the guide and help, and show example
+  outputs. The plan (a mock-up and six points) was presented; Will changed one line of it.
+- **Will's change.** The plan's access step said to ask the owner of the default allocation to
+  be added. Will: "don't do this. but they can contact dso@tacc.utexas.edu about
+  collaborating." The same advice was on the HPC access page and the dashboard banner, so it
+  changes there too, and in the user guide.
+- **Built.** UX-53: "WebODM at TACC", the four outputs, "Before you sign in" (a TACC account;
+  time on Lonestar6, or contact the support address about collaborating), "Sign in with TACC",
+  and links to the guide, Getting started, Getting help and the support address. The
+  "no sign-in client" error, which the page used to drop, is shown. SEC-1's text-only errors
+  and the single-user redirect are kept.
+- **Examples: open.** The section is built but hidden until `SIGN_IN_EXAMPLES` lists public
+  tasks. Will picks them; each needs a small image made once and committed, so the page never
+  renders thumbnails per visit.
+
 ## User feedback / decisions
 
 - 2026-12-04, Will: "I think we should build a plan to fix your audit."
@@ -1736,6 +1754,10 @@ Deviations and choices made while building Release 1:
     links inside tinted boxes TACC's main blue #003399; the production Theme's link colour
     becomes #3D6ACC in the Release 2 window; Release 3's theme work matches TACC's portals:
     "do it".
+- 2026-12-07, Will: "we need to improve the landing page": the sign-in page, to explain the
+  service, show how to get access, link the guide and help, and show example outputs.
+- 2026-12-07, Will, on the plan's "ask the allocation owner to add you": "don't do this. but
+  they can contact dso@tacc.utexas.edu about collaborating."
 
 ## Appendix A · Finding register
 

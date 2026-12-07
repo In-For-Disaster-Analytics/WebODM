@@ -74,6 +74,10 @@ describe('<HpcAccessBanner />', () => {
     wrapper.update();
     expect(wrapper.find('.hpc-access-setup').exists()).toBe(false);
     expect(wrapper.text()).toMatch(/allocation/);
+    // UX-53: write to the DSO team about collaborating, not to an allocation's owner
+    expect(wrapper.find('a[href="mailto:dso@tacc.utexas.edu"]').exists()).toBe(true);
+    expect(wrapper.text()).toMatch(/about collaborating/);
+    expect(wrapper.text()).not.toMatch(/owner|BCS26030/);
   });
 
   it('shows a dismissible note for unknown and never a button', () => {

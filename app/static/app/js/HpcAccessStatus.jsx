@@ -182,6 +182,13 @@ class HpcAccessStatus extends React.Component {
     return this.state.allocations !== null && this.state.allocations.length === 0;
   }
 
+  // Fork (UX-53): someone without an allocation writes to the DSO team about collaborating;
+  // the page does not send them to an allocation's owner.
+  supportLink(){
+    const { supportEmail } = this.props;
+    return <a href={`mailto:${supportEmail}`}>{supportEmail}</a>;
+  }
+
   renderSignIn(status){
     const { username, supportEmail } = this.props;
 
@@ -241,7 +248,7 @@ class HpcAccessStatus extends React.Component {
     if (status.status !== HpcAccess.STATUS.MISSING) return null;
 
     if (this.hasNoAllocation()){
-      return <p>{_("You need an active Lonestar6 allocation (for example BCS26030) before WebODM can set up HPC access for your account. Contact the allocation owner to be added.")}</p>;
+      return <p>{_("You need an active Lonestar6 allocation before WebODM can set up HPC access for your account.")} {_("If you don't have one, contact")} {this.supportLink()} {_("about collaborating.")}</p>;
     }
 
     return (
@@ -314,7 +321,7 @@ class HpcAccessStatus extends React.Component {
     if (allocations.length === 0){
       return (
         <Row state={STATE.ACTION} title={title}>
-          <p>{_("You are not on an active Lonestar6 allocation. Ask the owner of an allocation (for example BCS26030) to add you.")}</p>
+          <p>{_("You are not on an active Lonestar6 allocation.")} {_("Contact")} {this.supportLink()} {_("about collaborating.")}</p>
         </Row>
       );
     }

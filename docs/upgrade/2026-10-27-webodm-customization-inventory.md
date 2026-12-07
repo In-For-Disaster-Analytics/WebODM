@@ -114,6 +114,7 @@ Navigation (stable IDs):
 - [UX-50 — Theme admin: contrast warning on save](#ux-50)
 - [UX-51 — A node that stopped reporting on a task](#ux-51)
 - [UX-52 — A task info answer with no image count](#ux-52)
+- [UX-53 — The sign-in page](#ux-53)
 
 <a id="auth-01"></a>
 
@@ -1998,6 +1999,41 @@ the workstream's issue on the fork.
   `app.tests.test_task_create_and_outage` (`UnreadableAnswerTests`).
 - **Upgrade disposition:** Unreviewed.
 
+<a id="ux-53"></a>
+
+### UX-53 — The sign-in page
+
+- **State:** Present (2026-12-07).
+- **What it does:** The sign-in page (`/login/`) says what the service is ("WebODM at TACC"),
+  names the four outputs, and says what someone needs first: a TACC account, with a link to
+  request one, and time on Lonestar6. Someone without an allocation is told to contact the
+  support address about collaborating, never to ask an allocation's owner. The button reads
+  "Sign in with TACC" and uses the same sign-in link and `redirect_after` as before. The page
+  links the user guide, its Getting started and Getting help pages, and the support address;
+  with no guide set, only the address. An examples section, with an image and a public map link
+  for each, appears only when `SIGN_IN_EXAMPLES` lists some (none yet). The view's "no sign-in
+  client" and configuration errors are now shown, without a sign-in button; before, the page
+  dropped them and showed a button with an empty client ID. Kept: an `error` parameter shown
+  as escaped text, OAuth errors from the URL added as text only (SEC-1), and the single-user
+  redirect. The page title is "Sign in". The HPC access page (UX-22) and the dashboard's
+  HPC access banner use the same wording for a user with no allocation.
+- **Why:** The page said only "Login with Tapis" and linked Tapis documentation, so a new
+  visitor could not tell what WebODM does or what access it needs. Will, 2026-12-07: people
+  without an allocation contact the DSO team about collaborating.
+- **How:** Fork template `app/templates/app/registration/login.html`, which now extends
+  `base.html` directly (its own layout; `registration_base.html` is unchanged). The unused
+  `app/templates/app/registration/tapis_login.html` is removed. Fork module `app/fork_nav.py`:
+  `TACC_ACCOUNT_URL`, `SIGN_IN_EXAMPLES`, `guide_page()`, `sign_in_page()`; tag `fork_sign_in`
+  in `app/templatetags/fork_nav.py`. Fork view `app/views/tapis_auth.py` passes the title. Styles
+  in `app/static/app/css/fork.css` (`.fork-signin*`); the `fork.css` link in `base.html` moves to
+  `?v=r4` (UX-49's cache-busting rule). `HpcAccessStatus.jsx` and
+  `components/HpcAccessBanner.jsx`: the no-allocation text, marked `Fork (UX-53)`.
+- **Source:** [app/templates/app/registration/login.html](../../app/templates/app/registration/login.html), [app/fork_nav.py](../../app/fork_nav.py), [app/templatetags/fork_nav.py](../../app/templatetags/fork_nav.py), [app/views/tapis_auth.py](../../app/views/tapis_auth.py), [app/static/app/css/fork.css](../../app/static/app/css/fork.css), [app/static/app/js/HpcAccessStatus.jsx](../../app/static/app/js/HpcAccessStatus.jsx), [app/static/app/js/components/HpcAccessBanner.jsx](../../app/static/app/js/components/HpcAccessBanner.jsx)
+- **Upgrade checks:** Run `app.tests.test_sign_in_page`, `app.tests.test_tapis_login_redirect`
+  and `app.tests.test_theme_render`; Jest `HpcAccessStatus.test.jsx` and
+  `HpcAccessBanner.test.jsx`.
+- **Upgrade disposition:** Unreviewed.
+
 ## Items requiring an explicit decision
 
 1. **Tapis JWT trust:** local JWT claim decoding in the committed backend does not establish signature verification. Preserve the identity workflow while reviewing the trust boundary; this inventory is not a security audit.
@@ -2048,3 +2084,4 @@ the workstream's issue on the fork.
 - 2026-12-05: Added UX-41 to UX-45 and extended UX-06, UX-07 and UX-21 for map and 3D usability: keyboard layer panel and toggles, sidebar buttons in the 3D view, void-link buttons, one "Add data" menu, analysis toolbar, Downloads panel, scale bar, legend and snapshot contents (WS2.2).
 - 2026-12-05: Added UX-49 (Theme-derived `--wo-*` token block in `base.html`) and UX-50 (Theme admin contrast warning); `--fork-*` custom properties renamed to `--wo-*` (WS3.1 phase A).
 - 2026-12-05: UX-49 extended for WS3.1 phase B: Roboto body face, `?v=r3` cache-busting on the `fork.css` and Roboto links, `btn-danger` and `.theme-color-button-danger` on `--wo-danger`, `--wo-on-accent` button text, `btn-secondary` alias; Inter's OFL text added.
+- 2026-12-07: Added UX-53 (the sign-in page; the no-allocation wording on the HPC access page and banner); the `fork.css` link moves to `?v=r4`.

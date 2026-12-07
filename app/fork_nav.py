@@ -19,6 +19,14 @@ HPC_ACCESS_URL = '/hpc-access/'
 # Source of the fork running here.
 FORK_SOURCE_URL = 'https://github.com/In-For-Disaster-Analytics/WebODM'
 
+# Where people without a TACC account request one (sign-in page, UX-53).
+TACC_ACCOUNT_URL = 'https://accounts.tacc.utexas.edu/register'
+
+# Example results on the sign-in page (UX-53): public tasks only, since anyone can open them.
+# Each entry is {'title': ..., 'image': <static path, e.g. 'app/img/sign-in/site.jpg'>,
+# 'url': <the task's public map>}. Empty: the page has no examples section.
+SIGN_IN_EXAMPLES = ()
+
 # Plugins whose pages only superusers may open. Their menu entry is hidden from everyone
 # else instead of leading to a 403.
 SUPERUSER_ONLY_MENU_PLUGINS = ('embeddings',)
@@ -26,6 +34,24 @@ SUPERUSER_ONLY_MENU_PLUGINS = ('embeddings',)
 
 def help_url():
     return USER_GUIDE_URL or ABOUT_HELP_URL
+
+
+def guide_page(slug):
+    """A page of the user guide, or '' when no guide is set."""
+    return USER_GUIDE_URL + slug + '/' if USER_GUIDE_URL else ''
+
+
+def sign_in_page():
+    """What the sign-in page links to (UX-53). Signed-out people cannot open the About page,
+    so without a guide the page offers only the support address."""
+    return {
+        'support_email': SUPPORT_EMAIL,
+        'account_url': TACC_ACCOUNT_URL,
+        'guide_url': USER_GUIDE_URL,
+        'getting_started_url': guide_page('getting-started'),
+        'getting_help_url': guide_page('getting-help'),
+        'examples': SIGN_IN_EXAMPLES,
+    }
 
 
 def can_see_processing_nodes(user):

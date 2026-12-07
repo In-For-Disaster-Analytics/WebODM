@@ -111,8 +111,8 @@
     <!-- Fork (UX-49, STYLE-2): Roboto body face; the preload is the one file every page needs. ?v=r3 busts browser caches (static files are not content-hashed) -->
     <link rel="preload" href="{% static 'app/fonts/Roboto-normal-400-latin.woff2' %}?v=r3" as="font" type="font/woff2" crossorigin>
     <link href="{% static 'app/fonts/Roboto.css' %}?v=r3" rel="stylesheet" type="text/css">
-    <!-- Fork (UX-05, STYLE-1, A11Y-2, UX-49): fork colours and focus ring; last so it wins over the theme CSS -->
-    <link href="{% static 'app/css/fork.css' %}?v=r3" rel="stylesheet" type="text/css">
+    <!-- Fork (UX-05, STYLE-1, A11Y-2, UX-49): fork colours and focus ring; last so it wins over the theme CSS. ?v= changes whenever fork.css does (r4: UX-53) -->
+    <link href="{% static 'app/css/fork.css' %}?v=r4" rel="stylesheet" type="text/css">
 </head>
 <body data-admin-utc-offset="{% now "Z" %}">
 {% if desktop_mode %}
