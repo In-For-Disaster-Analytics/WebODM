@@ -1293,15 +1293,73 @@ def sync_cluster_run(run):
         if SplatRun.objects.filter(pk=run.pk, state=SplatRun.AWAITING_SIGNIN).update(state=SplatRun.PREPARING):
             stage_splat_run.delay(str(run.id))
     elif run.is_active and run.state != SplatRun.PREPARING:
-        client = ClusterClient(run.user)
-        if not run.cluster_task_uuid:
-            # Same signed immutable run is idempotent at ClusterODX, including after timeout.
-            data = client.submit(run, _hash_file(os.path.join(run_input_dir(run), MANIFEST_NAME)))
+        try:
+            client = ClusterClient(run.user)
+            if not run.cluster_task_uuid:
+                # Same signed immutable run is idempotent at ClusterODX, including after timeout.
+                data = client.submit(run, _hash_file(os.path.join(run_input_dir(run), MANIFEST_NAME)))
+            else:
+                data = client.sync(run.cluster_task_uuid)
+        except SigninRequired:
+            # The owner cannot be acted for, but a finished model on shared storage needs no token.
+            if not import_signed_out_result(run):
+                raise
         else:
-            data = client.sync(run.cluster_task_uuid)
-        apply_cluster_status(run, data)
+            apply_cluster_status(run, data)
     run.refresh_from_db()
     return run
+
+
+# States in which a signed-out owner's run may still be imported from shared storage. Not cancel_pending (the
+# owner asked to stop it) and not submission_unknown (WebODM never learned whether ClusterODX accepted it).
+SIGNED_OUT_IMPORT_STATES = (SplatRun.QUEUED, SplatRun.RUNNING, SplatRun.RESULT_READY)
+SIGNED_OUT_REJECT_KEY = 'splat:signed-out-reject:{}'
+SIGNED_OUT_REJECT_SECONDS = 6 * 3600
+
+
+def _result_fingerprint(root):
+    """(mtime, size) of manifest.json and model.ply, or None when either cannot be read."""
+    try:
+        return tuple(v for name in ('manifest.json', 'model.ply')
+                     for st in (os.stat(os.path.join(root, name)),) for v in (st.st_mtime_ns, st.st_size))
+    except OSError:
+        return None
+
+
+def import_signed_out_result(run):
+    """
+    Move a signed-out owner's run to importing when its verified model is already on shared storage.
+    The worker publishes model.ply and manifest.json (0644) when training ends; find_cluster_result binds
+    the manifest to this run, its ClusterODX task, Tapis job, profile and settings, then checks size and
+    sha256. Anything missing or mismatched leaves the run as it is: the owner's next sync decides.
+    Returns True when the run was moved to importing.
+    """
+    if run.backend != 'clusterodx' or run.state not in SIGNED_OUT_IMPORT_STATES \
+            or not run.cluster_task_uuid or not run.tapis_job_uuid:
+        return False
+    root = run_output_dir(run)
+    if not os.path.isfile(os.path.join(root, 'manifest.json')):
+        return False  # still training (or never ran): nothing to check yet
+    # A result that failed verification is not re-hashed (the model can be GBs) until one of its files changes.
+    from django.core.cache import cache
+    key = SIGNED_OUT_REJECT_KEY.format(run.id)
+    fingerprint = _result_fingerprint(root)
+    if fingerprint is not None and cache.get(key) == fingerprint:
+        return False
+    try:
+        find_cluster_result(run)
+    except (OpenSplatError, OSError, ValueError) as e:
+        logger.info("Splat run %s: result on shared storage not importable yet: %s", run.id, e)
+        if fingerprint is not None:
+            cache.set(key, fingerprint, SIGNED_OUT_REJECT_SECONDS)
+        return False
+    if not SplatRun.objects.filter(pk=run.pk, state=run.state).update(
+            state=SplatRun.IMPORTING, phase='Training artifacts ready', error='', updated_at=timezone.now()):
+        return False  # changed concurrently (e.g. the owner signed in and synced)
+    from worker.tasks import import_splat_run
+    import_splat_run.delay(str(run.id))
+    logger.info("Splat run %s: owner signed out; importing the verified model from shared storage", run.id)
+    return True
 
 
 def find_cluster_result(run):

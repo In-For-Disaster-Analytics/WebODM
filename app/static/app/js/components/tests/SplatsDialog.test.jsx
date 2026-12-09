@@ -71,6 +71,25 @@ describe('<SplatsDialog />', () => {
       expect(wrapper.find('.ls6-training button').length).toBe(0);
     });
 
+    it('tells a signed-out owner the model still imports, but progress waits for sign-in', () => {
+      const wrapper = mount(<SplatsDialog task={task} projectId={1} canEdit={true} onClose={() => {}} />);
+      wrapper.setState({checkingShots: false, signinUrl: '/api/oauth2/tapis/authorize/abc/',
+        ls6: {enabled: true, run: {id: 'r', state: 'queued', active: true, is_owner: true, owner_signed_in: false, error: ''}}});
+      const text = wrapper.find('.ls6-signin').text();
+      expect(text).toContain('The model is still imported when training finishes');
+      expect(text).not.toContain('cannot be followed or imported');
+    });
+
+    it('says an ended attempt has no worker output instead of waiting for it', () => {
+      const wrapper = mount(<SplatsDialog task={task} projectId={1} canEdit={true} onClose={() => {}} />);
+      const run = {id: 'r', state: 'failed', active: false, is_owner: true, backend: 'clusterodx', error: 'LS6 ended the GPU job', created_at: '2026-12-07T13:46:30Z'};
+      wrapper.setState({checkingShots: false, ls6: {enabled: true, run, runs: [run]}, consoleOpen: true,
+        consoleLines: [], consoleEof: false});
+      expect(wrapper.find('.splat-console pre').text()).toBe('Waiting for worker output...');
+      wrapper.setState({consoleEof: true});
+      expect(wrapper.find('.splat-console pre').text()).toBe('This attempt has no worker output.');
+    });
+
     it('offers a node size only when there is a choice, and names a non-default node in versions', () => {
       const small = {id: 'nodesplat-v1', label: 'Standard GPU node', queue: 'gpu-a100-small', cores_per_node: 16, memory_mb: 30720, max_minutes: 240, default: true};
       const large = {id: 'nodesplat-a100-node', label: 'Full A100 node', queue: 'gpu-a100', cores_per_node: 128, memory_mb: 245760, max_minutes: 240, default: false};

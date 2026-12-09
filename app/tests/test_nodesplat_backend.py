@@ -492,6 +492,155 @@ class TestFindClusterResult(NodeSplatBase):
                 opensplat.find_result(self.run)
 
 
+class TestSignedOutImport(NodeSplatBase):
+    """A finished model on shared storage is imported even after the owner's Tapis session expired."""
+
+    def setUp(self):
+        super().setUp()
+        self.cluster_uuid = uuid.uuid4()
+        self.run = self.make_run(state=SplatRun.RUNNING, cluster_task_uuid=self.cluster_uuid, tapis_job_uuid=JOB)
+        self.out = opensplat.run_output_dir(self.run)
+        os.makedirs(self.out)
+        self.ply = b'ply\nend_header\n' + b'\x00' * 32
+        self.signed_out = mock.patch.object(nodesplat, 'get_user_token', return_value=(None, None))
+
+    def publish(self, **overrides):
+        with open(os.path.join(self.out, 'model.ply'), 'wb') as f:
+            f.write(self.ply)
+        m = {'schema_version': 1, 'run_id': str(self.run.id), 'source_task_id': str(self.task.id),
+             'cluster_task_uuid': str(self.cluster_uuid), 'tapis_job_uuid': JOB, 'profile_id': 'nodesplat-v1',
+             'settings': self.run.settings, 'app': {'id': 'opensplat-app', 'version': '1.0'},
+             'output': {'bytes': len(self.ply), 'sha256': hashlib.sha256(self.ply).hexdigest()}}
+        m.update(overrides)
+        with open(os.path.join(self.out, 'manifest.json'), 'w') as f:
+            json.dump(m, f)
+
+    def set_state(self, state):
+        SplatRun.objects.filter(pk=self.run.pk).update(state=state)
+        self.run.refresh_from_db()
+
+    def test_verified_result_is_imported_without_a_token(self):
+        self.publish()
+        for state in opensplat.SIGNED_OUT_IMPORT_STATES:
+            self.set_state(state)
+            self.import_mock.reset_mock()
+            with self.signed_out:
+                run = opensplat.sync_run(self.run)
+            self.assertEqual(run.state, SplatRun.IMPORTING, state)
+            self.assertEqual(run.phase, 'Training artifacts ready')
+            self.assertEqual(run.error, '')
+            self.import_mock.assert_called_once_with(str(self.run.id))
+
+    def test_reconciler_imports_a_signed_out_run(self):
+        self.publish()
+        with self.signed_out:
+            opensplat.reconcile_runs()
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.state, SplatRun.IMPORTING)
+        self.import_mock.assert_called_once()
+
+    def test_nothing_on_disk_still_waits_for_signin(self):
+        with self.signed_out, self.assertRaises(opensplat.SigninRequired):
+            opensplat.sync_run(self.run)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.state, SplatRun.RUNNING)
+        self.import_mock.assert_not_called()
+
+    def test_unverifiable_result_is_left_alone(self):
+        from django.core.cache import cache
+        for override in ({'output': {'bytes': len(self.ply), 'sha256': '0' * 64}},
+                         {'cluster_task_uuid': str(uuid.uuid4())}, {'tapis_job_uuid': 'other-job'},
+                         {'run_id': str(uuid.uuid4())}):
+            cache.delete(opensplat.SIGNED_OUT_REJECT_KEY.format(self.run.id))
+            self.publish(**override)
+            with self.signed_out, self.assertRaises(opensplat.SigninRequired, msg=override):
+                opensplat.sync_run(self.run)
+            self.run.refresh_from_db()
+            self.assertEqual(self.run.state, SplatRun.RUNNING, override)
+            self.assertEqual(self.run.error, '')
+        self.import_mock.assert_not_called()
+
+    def test_rejected_result_is_not_rehashed_until_it_changes(self):
+        from django.core.cache import cache
+        cache.delete(opensplat.SIGNED_OUT_REJECT_KEY.format(self.run.id))
+        self.publish(output={'bytes': len(self.ply), 'sha256': '0' * 64})
+        real = opensplat.find_cluster_result
+        with self.signed_out, mock.patch.object(opensplat, 'find_cluster_result', side_effect=real) as find:
+            for _ in range(3):
+                with self.assertRaises(opensplat.SigninRequired):
+                    opensplat.sync_run(self.run)
+            self.assertEqual(find.call_count, 1, 'an unchanged rejected result is checked once')
+            # The worker republishes a good result: the changed files are checked again and imported
+            self.ply = self.ply + b'\x00'
+            self.publish()
+            run = opensplat.sync_run(self.run)
+        self.assertEqual(find.call_count, 2)
+        self.assertEqual(run.state, SplatRun.IMPORTING)
+        self.import_mock.assert_called_once()
+
+    def test_signed_out_submit_still_requires_signin(self):
+        SplatRun.objects.filter(pk=self.run.pk).update(state=SplatRun.SUBMITTING, cluster_task_uuid=None)
+        self.run.refresh_from_db()
+        self.publish()
+        with self.signed_out, self.assertRaises(opensplat.SigninRequired):
+            opensplat.sync_run(self.run)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.state, SplatRun.SUBMITTING)
+        self.import_mock.assert_not_called()
+
+    def test_states_that_need_the_owner_are_not_imported(self):
+        self.publish()
+        for state in (SplatRun.CANCEL_PENDING, SplatRun.SUBMISSION_UNKNOWN):
+            self.set_state(state)
+            with self.signed_out, self.assertRaises(opensplat.SigninRequired, msg=state):
+                opensplat.sync_run(self.run)
+            self.run.refresh_from_db()
+            self.assertEqual(self.run.state, state)
+        self.import_mock.assert_not_called()
+
+    def test_run_without_job_identity_is_not_imported(self):
+        self.publish()
+        SplatRun.objects.filter(pk=self.run.pk).update(tapis_job_uuid='')
+        self.run.refresh_from_db()
+        with self.signed_out, self.assertRaises(opensplat.SigninRequired):
+            opensplat.sync_run(self.run)
+        self.import_mock.assert_not_called()
+
+    def test_signed_in_owner_uses_clusterodx_not_shared_storage(self):
+        self.publish()
+        with mock.patch.object(nodesplat, 'get_user_token', return_value=('tok', mock.Mock())), \
+                mock.patch.object(nodesplat.ClusterClient, 'sync',
+                                  return_value={'uuid': str(self.cluster_uuid), 'state': 'running', 'phase': 'training'}) as sync, \
+                mock.patch.object(opensplat, 'find_cluster_result') as find:
+            run = opensplat.sync_run(self.run)
+        sync.assert_called_once()
+        find.assert_not_called()
+        self.assertEqual(run.state, SplatRun.RUNNING)
+        self.import_mock.assert_not_called()
+
+    def test_session_rejected_by_clusterodx_falls_back_to_shared_storage(self):
+        self.publish()
+        with mock.patch.object(nodesplat, 'get_user_token', return_value=('tok', mock.Mock())), \
+                mock.patch.object(nodesplat.ClusterClient, 'sync',
+                                  side_effect=opensplat.SigninRequired('Your Tapis session was rejected.')):
+            run = opensplat.sync_run(self.run)
+        self.assertEqual(run.state, SplatRun.IMPORTING)
+        self.import_mock.assert_called_once()
+
+    def test_concurrent_state_change_wins(self):
+        self.publish()
+        real = opensplat.find_cluster_result
+
+        def owner_synced_meanwhile(run):
+            result = real(run)
+            SplatRun.objects.filter(pk=run.pk).update(state=SplatRun.IMPORTING)
+            return result
+        with self.signed_out, mock.patch.object(opensplat, 'find_cluster_result', side_effect=owner_synced_meanwhile), \
+                self.assertRaises(opensplat.SigninRequired):
+            opensplat.sync_run(self.run)
+        self.import_mock.assert_not_called()
+
+
 class TestCancelClusterRun(NodeSplatBase):
     def test_cancel_sets_pending_and_calls_cluster(self):
         cu = uuid.uuid4()

@@ -724,7 +724,7 @@ class SplatsDialog extends React.Component {
   selectConsoleRun = (id) => {
     this._consoleGeneration = (this._consoleGeneration || 0) + 1;
     clearTimeout(this._consoleTimer);
-    this.setState({selectedRunId: id, consoleLines: [], consoleCursor: 0,
+    this.setState({selectedRunId: id, consoleLines: [], consoleCursor: 0, consoleEof: false,
       consoleError: "", consoleFollow: true}, () => {
       if (this.state.consoleOpen) this.loadConsole();
     });
@@ -740,7 +740,7 @@ class SplatsDialog extends React.Component {
       if (!this._mounted || generation !== (this._consoleGeneration || 0) || !this.state.consoleOpen ||
           !this.consoleRun() || this.consoleRun().id !== run.id) return;
       this.setState(state => ({consoleLines: state.consoleLines.concat(data.lines || []).slice(-5000),
-        consoleCursor: data.next_line, consoleError: ""}), () => {
+        consoleCursor: data.next_line, consoleEof: !!data.eof, consoleError: ""}), () => {
         if (this.state.consoleFollow && this.consoleElement) this.consoleElement.scrollTop = this.consoleElement.scrollHeight;
       });
       if (!data.eof) this._consoleTimer = setTimeout(this.loadConsole,
@@ -785,7 +785,9 @@ class SplatsDialog extends React.Component {
         <pre ref={el => { this.consoleElement = el; }} tabIndex="0" aria-label={_("Training output")}
           onScroll={e => { const el = e.currentTarget;
             if (el.scrollHeight - el.scrollTop - el.clientHeight > 30 && this.state.consoleFollow) this.setState({consoleFollow: false});
-          }}>{this.state.consoleLines.length ? this.state.consoleLines.join('\n') : _("Waiting for worker output...")}</pre>
+          }}>{this.state.consoleLines.length ? this.state.consoleLines.join('\n') :
+            // A finished attempt with an empty console never got a worker (e.g. LS6 ended the job first).
+            this.state.consoleEof ? _("This attempt has no worker output.") : _("Waiting for worker output...")}</pre>
         <small>{_("The console shows the latest 5000 loaded lines. Download logs for the full retained output.")}</small>
       </div> : null}
     </div>;
@@ -857,7 +859,7 @@ class SplatsDialog extends React.Component {
         : ""}
         {run && run.is_owner && (run.state === 'awaiting_signin' || (active && run.owner_signed_in === false)) ?
           <p className="ls6-signin">
-            {run.state !== 'awaiting_signin' ? <span>{_("Your Tapis session has expired, so this run cannot be followed or imported until you sign in again.")} </span> : null}
+            {run.state !== 'awaiting_signin' ? <span>{_("Your Tapis session has expired. The model is still imported when training finishes, but progress and failures show only after you sign in again.")} </span> : null}
             {signinUrl ? <a href={`${signinUrl}?redirect_after=${encodeURIComponent(window.location.pathname)}`}>{_("Sign in again")}</a> : _("Sign in again to continue.")}
           </p>
         : ""}
