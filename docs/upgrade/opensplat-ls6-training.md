@@ -150,7 +150,12 @@ in-flight run pauses in `awaiting_signin` until the user signs in again and the 
 
 * **Reconciler:** a Celery beat task (`reconcile_splat_runs`, every 60 s) syncs queued, running,
   unknown and importing runs with their owner's stored token, so runs finish with the dialog
-  closed. Owners whose Tapis session expired are skipped until they sign in again.
+  closed. An owner whose Tapis session expired cannot be synced, but a ClusterODX run of theirs
+  that is queued, running or result-ready is still imported once its verified model is on shared
+  storage: the reconciler checks `splats/output/<run>/manifest.json` and `model.ply` with the same
+  provenance and sha256 checks as the import, and moves the run to importing. Progress, failures and
+  cancellations of such a run show only after the owner signs in again (the worker's state file is
+  not readable by WebODM). Runs in `cancel_pending` or `submission_unknown` always wait for sign-in.
 * **Stuck imports:** an import with no progress for 10 minutes (e.g. after a worker restart) is
   re-queued by the next sync or reconciler pass. The import claim makes duplicates harmless.
 * **Cleanup:** snapshots and results are kept until you remove them:
