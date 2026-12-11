@@ -37,8 +37,9 @@ With ``WO_TASK_LIFECYCLE_V2`` on, for Tapis-backed tasks only (Fork UX-34, spec 
 * A node outage (``outage_hold``) never clears the node task of a queued task and never fails a
   running one. A queued task is submitted again only when the node says its Tapis job does not
   exist. A poll that fails, or that gets an error answer, keeps the task as it is.
-* A restart that the node refuses for a ``rerun-from`` stage keeps the node task and its options
-  (``hold_refused_restart``) instead of starting a full run.
+* A restart that the node refuses for a ``rerun-from`` stage after the first keeps the node task and
+  its options (``hold_refused_restart``) instead of starting a full run. A refused restart from the
+  first stage (``dataset``) reruns everything anyway, so it starts a new run.
 
 Staff clear (Fork UX-34, spec D11): ``staff_clear_reason`` says whether a task is held in a way
 only staff can end (a cancel not confirmed within the bound, an unconfirmed submission, a node
@@ -750,13 +751,18 @@ def outage_hold(task):
 
 # -- restart refused by the node (task lifecycle, flag on) ---------------------------------
 
+# The first ODM pipeline stage: a restart from it is a full rerun, not a resume.
+FIRST_STAGE = 'dataset'
+
 def hold_refused_restart(task, error):
     """
     The node refused a restart of a Tapis-backed task (flag on). Returns True when the task is
     held: with a ``rerun-from`` stage the node task and the options are kept and the reason is
     shown, instead of starting a full run (spec section F). An answer that names the owner
     (``not_owner``) leads to the sign-in state, as a declined request does. Returns False when
-    the restart has no stage: the caller starts a new run, as before.
+    the restart has no stage, or starts from the first stage (``dataset``), which reruns
+    everything: the caller starts a new run, as before. ClusterODX refuses every restart of a
+    task that never reached a worker, so holding those would leave no way to run it again.
     """
     if not (lifecycle_v2() and is_tapis_task(task)):
         return False
@@ -764,7 +770,7 @@ def hold_refused_restart(task, error):
         hold_for_login(task, pending_actions.RESTART)
         return True
     stages = [o.get('value') for o in (task.options or []) if isinstance(o, dict) and o.get('name') == 'rerun-from']
-    if not stages:
+    if not stages or stages[0] == FIRST_STAGE:
         return False
     logger.warning("{} was not restarted from {}: {}".format(task, stages[0], error))
     save_fields(task, clear_pending=pending_actions.RESTART,

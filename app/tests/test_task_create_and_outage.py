@@ -594,6 +594,15 @@ class RefusedRestartTests(V2Case):
         task = self.restart({'side_effect': NodeServerError('no')}, status=status_codes.CANCELED)
         self.assertEqual((task.status, task.uuid), (status_codes.CANCELED, 'node-task-1'))
 
+    def test_a_refused_restart_from_the_first_stage_starts_a_new_run(self):
+        # "From Load Dataset" reruns everything; ClusterODX refuses it for a task that never
+        # reached a worker, which must not leave the task with no way to run again.
+        refusal = NodeServerError('ClusterODM restart returned error: Action not supported. Please create a new task.')
+        task = self.restart({'side_effect': refusal}, options=[{'name': 'rerun-from', 'value': 'dataset'}])
+        self.assertEqual((task.uuid, task.options, task.status, task.last_error), ('', [], None, None))
+        self.assertIsNone(task.pending_action)
+        self.assertEqual((task.tapis_job_id, task.create_attempts), (None, None))
+
     def test_a_restart_with_no_stage_that_the_node_forgot_still_starts_a_new_run(self):
         task = self.restart({'side_effect': NodeServerError('no task table entry')}, options=[])
         self.assertEqual((task.uuid, task.status), ('', None))

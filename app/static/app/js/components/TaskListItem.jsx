@@ -481,8 +481,10 @@ class TaskListItem extends React.Component {
     let items = task.can_rerun_from
             .map(rf => rfMap[rf])
             .filter(rf => rf !== undefined);
+    let resumeOffered = false;
 
     if (items.length > 0 && [statusCodes.CANCELED, statusCodes.FAILED].indexOf(task.status) !== -1){
+        resumeOffered = true;
         // Add resume "pseudo button" to help users understand
         // how to resume a task that failed for memory/disk issues.
         // Fork (UX-34): when the server will refuse a resume (`gated`, flag on), say why instead
@@ -498,6 +500,16 @@ class TaskListItem extends React.Component {
                   signin ? (check.signin_self ? _("Sign in again to resume: your Tapis session has expired.") :
                             _("To resume, the user who started this task needs to sign in again: their Tapis session has expired.")) : null,
             onClick: this.genRestartAction(task.can_rerun_from[task.can_rerun_from.length - 1])
+        });
+    }
+
+    // Fork: with sub items the Restart button only opens this menu, so its own full restart
+    // (a new run: no rerun-from, node uuid cleared) is offered here, after Resume Processing.
+    if (items.length > 0){
+        items.splice(resumeOffered ? 1 : 0, 0, {
+            label: _("From the beginning (new run)"),
+            icon: "glyphicon glyphicon-repeat",
+            onClick: this.genRestartAction(null, {confirm: _("Restart this task from the beginning as a new run?")})
         });
     }
 
