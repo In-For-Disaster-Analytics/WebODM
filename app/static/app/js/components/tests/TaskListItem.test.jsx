@@ -220,6 +220,20 @@ describe('<TaskListItem />', () => {
       });
     });
 
+    it('offers a new run from the beginning in the Restart menu, which the button only opens', () => {
+      jest.spyOn(window, 'confirm').mockReturnValue(true);
+      const labels = w => w.instance().getRestartSubmenuItems().map(i => i.label);
+      expect(labels(mount(finished))).toEqual(['From the beginning (new run)', 'From DEM']);
+      const failedWrapper = mount(Object.assign({}, finished, { status: 30, can_rerun_from: ['dataset', 'odm_dem'] }));
+      expect(labels(failedWrapper).slice(0, 2)).toEqual(['Resume Processing', 'From the beginning (new run)']);
+      failedWrapper.instance().getRestartSubmenuItems()[1].onClick();
+      return new Promise(resolve => setImmediate(resolve)).then(() => {
+        expect(window.confirm).toHaveBeenCalled();
+        expect(JSON.parse(calls[0].data)).toEqual({ options: [{ name: 'dtm', value: true }], uuid: '' });
+        expect(calls[1].url).toMatch(/restart\/$/);
+      });
+    });
+
     it('a full restart clears the uuid', () => {
       const wrapper = mount(finished);
       wrapper.instance().genRestartAction(null)();
